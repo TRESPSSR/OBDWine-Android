@@ -102,6 +102,7 @@ jobs:
           path: ~/.ccache
           key: ccache-wine-11.18-${{ hashFiles('wine-bionic-patches/**') }}
           restore-keys: ccache-wine-11.18-
+          save-always: true
 
       - name: Build host wine-tools
         run: |
@@ -187,7 +188,20 @@ jobs:
             --without-sane \
             --without-v4l2 \
             --without-xshm \
-            --without-inotify
+            --without-inotify \
+            --without-opencl \
+            --without-pcap \
+            --without-pcsclite \
+            --without-gphoto \
+            --without-capi \
+            --without-oss \
+            --without-coreaudio \
+            --without-netapi \
+            --without-usb \
+            --without-gssapi \
+            --without-hwloc \
+            --without-va \
+            --without-gettextpo
 
           make -j"$(nproc)"
           make install
