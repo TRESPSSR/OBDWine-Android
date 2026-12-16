@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       WINE_TAG: wine-11.18
-      WINE_COMMIT: ccf4f04c3d4b58856e9e6db6e202409622420d5e
+      WINE_COMMIT: 7b3fff76fa5178f6ce0141b2c776afa2a822f101
       NDK_VERSION: "27.3.13750724"
       LLVM_MINGW_TAG: "20250920"
       LLVM_MINGW_TAR: "llvm-mingw-20250920-ucrt-ubuntu-22.04-x86_64.tar.xz"

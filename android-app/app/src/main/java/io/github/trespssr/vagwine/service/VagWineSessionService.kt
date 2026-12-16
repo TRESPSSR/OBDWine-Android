@@ -147,7 +147,7 @@ class VagWineSessionService : Service() {
                 it.copy(
                     status = SessionStatus.STARTING,
                     diagnosticBanners = emptyList(),
-                    statusMessage = "Starting ${engine.backend.displayName}...",
+                    statusMessage = "Starting ${engine.backend.label}...",
                 )
             }
 
@@ -285,7 +285,7 @@ class VagWineSessionService : Service() {
             activeProcess = null
             rc = outcome.exitCode
             appliedNoDynarec = outcome.appliedNoDynarec
-            LogRepository.append("session", "${engine.backend.displayName} session exited with code $rc")
+            LogRepository.append("session", "${engine.backend.label} session exited with code $rc")
 
             val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
             _sessionState.update {
