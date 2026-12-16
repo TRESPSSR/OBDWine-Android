@@ -325,6 +325,33 @@ jobs:
           fi
           find /usr/share/fonts/truetype/dejavu -name 'DejaVu*.ttf' -exec cp -a {} "$STAGE_DIR/share/fonts/" \;
 
+          # Strip heavy unused 3D/media/gaming/legacy-browser PE bloat while keeping 2D Win32,
+          # HID/serial, crypt32/wintrust, and Cyrillic/NLS support intact.
+          rm -rf "$STAGE_DIR/include" "$STAGE_DIR/share/man" "$STAGE_DIR/share/doc" "$STAGE_DIR/share/wine/winmd"
+          find "$STAGE_DIR/lib/wine" -name '*.a' -delete
+          BLOAT_PATTERNS=(
+            'd3dx9_*.dll' 'd3dx10_*.dll' 'd3dx11_*.dll' 'd3dcompiler_*.dll'
+            'd3d10*.dll' 'd3d11*.dll' 'd3d12*.dll' 'd3d9.dll' 'd3d8.dll'
+            'dxgi.dll' 'dxva2.dll' 'wined3d.dll' 'winevulkan.dll' 'opencl.dll'
+            'opengl32.dll' 'glu32.dll' 'xaudio2_*.dll' 'xactengine*.dll'
+            'x3daudio*.dll' 'xapofx*.dll' 'xinput*.dll' 'dinput*.dll' 'dplay*.dll'
+            'dmusic*.dll' 'dmime.dll' 'dmband.dll' 'dmcompos.dll' 'dmscript.dll'
+            'dmstyle.dll' 'dmsynth.dll' 'dmloader.dll' 'dswave.dll' 'dsound.dll'
+            'mf.dll' 'mfplat.dll' 'mfreadwrite.dll' 'mfplay.dll' 'mfmediaengine.dll'
+            'evr.dll' 'quartz.dll' 'qcap.dll' 'qedit.dll' 'qdvd.dll' 'qasf.dll'
+            'amstream.dll' 'devenum.dll' 'wmp.dll' 'wmphoto.dll' 'wmvcore.dll'
+            'wmadmod.dll' 'winegstreamer.dll' 'mshtml.dll' 'mshtml.tlb'
+            'ieframe.dll' 'jscript.dll' 'vbscript.dll' 'sapi.dll' 'winedbg.exe'
+            'winemine.exe' 'iexplore.exe' 'wordpad.exe' 'winhlp32.exe' 'hh.exe'
+            'aero.msstyles'
+          )
+          for pe_dir in "$STAGE_DIR/lib/wine/aarch64-windows" "$STAGE_DIR/lib/wine/i386-windows"; do
+            [ -d "$pe_dir" ] || continue
+            for pat in "${BLOAT_PATTERNS[@]}"; do
+              find "$pe_dir" -maxdepth 1 -iname "$pat" -delete
+            done
+          done
+
           # Extract WOWBox64 and FEXCore PE CPU emulator DLLs
           mkdir -p /tmp/wcp-wowbox /tmp/wcp-fex
           tar -xf "$DEPS_CACHE/WOWBox64.wcp" -C /tmp/wcp-wowbox
@@ -390,6 +417,10 @@ jobs:
           XZ_OPT="-T0 -6" tar -C "$STAGE_DIR" -cJf "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" .
           (cd "$HOME/dist" && sha256sum vagwine-11.18-bionic-arm64ec.tar.xz > vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
           ls -lh "$HOME/dist"
+          SIZE_BYTES=$(stat -c '%s' "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz")
+          SIZE_MB=$((SIZE_BYTES / 1048576))
+          echo "Compressed Bionic Wine runtime size: ${SIZE_MB} MB (${SIZE_BYTES} bytes)"
+          test "$SIZE_BYTES" -le 136314880
           cat "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256"
 
       - name: Upload Bionic Wine 11.18 runtime artifact
