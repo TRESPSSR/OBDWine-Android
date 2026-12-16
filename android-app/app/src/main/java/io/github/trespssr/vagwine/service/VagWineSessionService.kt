@@ -14,19 +14,21 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import io.github.trespssr.vagwine.MainActivity
 import io.github.trespssr.vagwine.R
+import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
 import io.github.trespssr.vagwine.core.CableCatalog
 import io.github.trespssr.vagwine.core.CableDetector
-import io.github.trespssr.vagwine.core.DirectGlibcRuntime
 import io.github.trespssr.vagwine.core.ExitCodeClassifier
 import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.NonRootRuntimeBootstrapper
 import io.github.trespssr.vagwine.core.NsisExtractOutcome
 import io.github.trespssr.vagwine.core.NsisPackageExtractor
+import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.SixStageProbeRunner
 import io.github.trespssr.vagwine.core.WineLocaleManager
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableType
+import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
@@ -135,7 +137,8 @@ class VagWineSessionService : Service() {
         var rc = 1
 
         try {
-            if (!NonRootRuntimeBootstrapper.isRuntimeReady(this, settings)) {
+            val engine = RuntimeEngineRegistry.forSettings(settings)
+            if (!engine.isReady(this, settings)) {
                 updateStateError("Runtime not installed yet. Tap Install Runtime Engine to continue.")
                 return
             }
@@ -144,16 +147,15 @@ class VagWineSessionService : Service() {
                 it.copy(
                     status = SessionStatus.STARTING,
                     diagnosticBanners = emptyList(),
-                    statusMessage = "Starting runtime...",
+                    statusMessage = "Starting ${engine.backend.displayName}...",
                 )
             }
 
-            val rootfs = File(settings.effectiveRootfsPath(this))
             if (!installerHostPath.isNullOrBlank()) {
                 val installerFile = File(installerHostPath)
                 if (installerFile.isFile) {
                     if (NsisPackageExtractor.isHelperExecutableName(installerFile.name)) {
-                        val appDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings).apply { mkdirs() }
+                        val appDir = engine.appDir(this, settings).apply { mkdirs() }
                         val dst = File(appDir, installerFile.name)
                         if (installerFile.canonicalPath != dst.canonicalPath) {
                             installerFile.copyTo(dst, overwrite = true)
@@ -174,7 +176,7 @@ class VagWineSessionService : Service() {
                     _sessionState.update { it.copy(statusMessage = "Extracting 32-bit app from ${installerFile.name}...") }
                     when (NsisPackageExtractor.tryExtractWin32FromNsis(this, settings, installerFile) { LogRepository.appendRaw(it) }) {
                         NsisExtractOutcome.INSTALLED_32BIT -> {
-                            val appDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings)
+                            val appDir = engine.appDir(this, settings)
                             val detectedLocale = WineLocaleManager.resolveEffectiveLocale(
                                 settings.localeMode,
                                 appDir,
@@ -202,8 +204,8 @@ class VagWineSessionService : Service() {
                     }
                 }
             }
-            val winePrefixHost = File(rootfs, settings.winePrefix.trimStart('/'))
-            val tmpDir = File(rootfs, "tmp").apply { mkdirs() }
+            val winePrefixHost = engine.winePrefixDir(this, settings).apply { mkdirs() }
+            val tmpDir = engine.tmpDir(this, settings).apply { mkdirs() }
             val hidSockPath = File(tmpDir, "vcds-hid.sock").absolutePath
 
             val cables = CableDetector(androidUsbTransport).detectAll()
@@ -268,7 +270,7 @@ class VagWineSessionService : Service() {
             updateNotification("${effectiveMode.title} active on :${x11Session.displayNumber}")
             x11Host.bringToForeground(this)
 
-            val outcome = DirectGlibcRuntime.launchApp(
+            val outcome = engine.launchTargetApp(
                 context = this,
                 settings = settings,
                 effectiveMode = effectiveMode,
@@ -283,7 +285,7 @@ class VagWineSessionService : Service() {
             activeProcess = null
             rc = outcome.exitCode
             appliedNoDynarec = outcome.appliedNoDynarec
-            LogRepository.append("session", "Non-root session exited with code $rc")
+            LogRepository.append("session", "${engine.backend.displayName} session exited with code $rc")
 
             val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
             _sessionState.update {
@@ -381,7 +383,7 @@ class VagWineSessionService : Service() {
             activeJob = null
             stopUsbBridges()
 
-            DirectGlibcRuntime.killWineserver(this@VagWineSessionService, settings)
+            RuntimeEngineRegistry.forSettings(settings).killWineserver(this@VagWineSessionService, settings)
             LogRepository.append("session", "Stopped Wine/Box64 processes and USB bridges")
 
             activeX11Session?.let { sess ->
@@ -507,11 +509,16 @@ class VagWineSessionService : Service() {
             val lorieOk = PrebuiltLorieX11Host.findLorieLibrary(context) != null
             val termuxX11Ok = TermuxX11Host().isAvailable(context)
             val shizukuStatus = ShizukuHelper(context).queryStatus()
-            val nonRootReady = NonRootRuntimeBootstrapper.isRuntimeReady(context, settings)
-            val summary = NonRootRuntimeBootstrapper.inspectNonRootInstall(context, settings)
+            val bionicReady = BionicRuntimeBootstrapper.isRuntimeReady(context, settings)
+            val legacyReady = NonRootRuntimeBootstrapper.isRuntimeReady(context, settings)
+            val engine = RuntimeEngineRegistry.forSettings(settings)
+            val nonRootReady = engine.isReady(context, settings)
+            val summary = engine.inspectInstall(context, settings)
             _sessionState.update {
                 it.copy(
                     nonRootRuntimeReady = nonRootReady,
+                    bionicRuntimeReady = bionicReady,
+                    legacyRuntimeReady = legacyReady,
                     lorieLibraryAvailable = lorieOk,
                     termuxX11Installed = termuxX11Ok,
                     installSummary = summary,

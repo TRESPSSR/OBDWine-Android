@@ -152,7 +152,8 @@ object NsisPackageExtractor {
             return NsisExtractOutcome.NOT_NSIS_32BIT_APP
         }
 
-        val appDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings).apply { mkdirs() }
+        val engine = RuntimeEngineRegistry.forSettings(settings)
+        val appDir = engine.appDir(context, settings).apply { mkdirs() }
         // Remove stale primary binaries (e.g. EN VCDS.exeL) before extracting a fresh build, keeping loaders intact.
         deleteConflictingPrimaryBinaries(appDir)
         onLog("[installer] Extracting 32-bit app files from ${installerFile.name} into ${appDir.absolutePath}...")

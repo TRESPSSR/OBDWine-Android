@@ -15,8 +15,7 @@ class AppFileImporter {
     suspend fun importAppFolder(
         context: Context,
         treeUri: Uri,
-        rootfs: String,
-        winePrefix: String,
+        settings: AppSettings,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: run {
@@ -24,7 +23,8 @@ class AppFileImporter {
             return@withContext false
         }
 
-        val destDir = File("${rootfs.trimEnd('/')}$winePrefix/drive_c/Ross-Tech/VCDS")
+        val engine = RuntimeEngineRegistry.forSettings(settings)
+        val destDir = File(engine.winePrefixDir(context, settings), "drive_c/Ross-Tech/VCDS")
         destDir.mkdirs()
         try {
             val fileCount = copyDocTreeNonRoot(context, rootDoc, destDir)
@@ -94,8 +94,8 @@ class AppFileImporter {
         val displayName = queryDisplayName(context, fileUri) ?: "Helper.exe"
         val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         try {
-            val rootfs = File(settings.effectiveRootfsPath(context))
-            val targetDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings).apply { mkdirs() }
+            val engine = RuntimeEngineRegistry.forSettings(settings)
+            val targetDir = engine.appDir(context, settings).apply { mkdirs() }
             val dstFile = File(targetDir, safeName)
             context.contentResolver.openInputStream(fileUri)?.use { input ->
                 dstFile.outputStream().use { output -> input.copyTo(output) }
@@ -117,10 +117,10 @@ class AppFileImporter {
     suspend fun importRootfsTarball(
         context: Context,
         fileUri: Uri,
-        rootfs: String,
+        settings: AppSettings,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
-        val displayName = queryDisplayName(context, fileUri) ?: "vcds-rootfs.tar.gz"
+        val displayName = queryDisplayName(context, fileUri) ?: "runtime-archive.tar.xz"
         val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val stageFile = File(context.cacheDir, safeName)
         stageFile.delete()
@@ -133,10 +133,10 @@ class AppFileImporter {
                 return@withContext false
             }
 
-            NonRootRuntimeBootstrapper.importArchiveIntoRootfs(
+            RuntimeEngineRegistry.forSettings(settings).importArchive(
                 context = context,
                 archiveFile = stageFile,
-                rootfs = File(rootfs),
+                settings = settings,
                 onLog = onLog,
             )
         } finally {

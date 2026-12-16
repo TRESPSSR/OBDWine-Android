@@ -64,24 +64,6 @@ object DirectGlibcRuntime {
             ?: error("Missing ld-linux-aarch64.so.1 inside ${rootfs.absolutePath}")
         val libPath = glibcLibraryPath(rootfs)
 
-        if (settings.executionBackend == ExecutionBackend.PROOT_FALLBACK) {
-            val prootBin = listOf(
-                File(context.applicationInfo.nativeLibraryDir, "libproot.so"),
-                File(context.filesDir, "bin/proot"),
-                File(rootfs, "usr/bin/proot"),
-            ).firstOrNull { it.isFile && it.canExecute() }
-            if (prootBin != null) {
-                return listOf(
-                    prootBin.absolutePath,
-                    "-S",
-                    rootfs.absolutePath,
-                    "-w",
-                    "/root",
-                    targetBinary.absolutePath,
-                ) + args
-            }
-        }
-
         val arm64CompatSo = File(rootfs, "opt/vagwine-shims/aarch64/libvagwine_arm64_compat.so")
         val preloadArgs = if (arm64CompatSo.isFile) {
             listOf("--preload", arm64CompatSo.absolutePath)
@@ -282,7 +264,7 @@ object DirectGlibcRuntime {
         return executeProcess(pb, timeoutMs, null, onLog)
     }
 
-    private fun executeProcess(
+    internal fun executeProcess(
         pb: ProcessBuilder,
         timeoutMs: Long,
         onProcessStarted: ((Process) -> Unit)?,
@@ -573,7 +555,7 @@ object DirectGlibcRuntime {
         }
     }
 
-    private fun stageFtdiDllOverride(
+    internal fun stageFtdiDllOverride(
         targetDir: File,
         shimDll: File,
         dllName: String,

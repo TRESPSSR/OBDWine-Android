@@ -29,10 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.SessionState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -43,7 +45,7 @@ fun DisplayScreen(
     onStopSession: () -> Unit,
 ) {
     val hostView = LocalView.current
-    var touchMode by remember { mutableStateOf("Tap/Click") }
+    var rightClickMode by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (session.lorieLibraryAvailable) {
@@ -63,22 +65,27 @@ fun DisplayScreen(
                     },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Text("Keyboard", maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.display_keyboard), maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(
-                    onClick = {
-                        touchMode = if (touchMode == "Tap/Click") "Right-Click" else "Tap/Click"
-                    },
+                    onClick = { rightClickMode = !rightClickMode },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Text(touchMode, maxLines = 1, softWrap = false)
+                    Text(
+                        text = stringResource(
+                            if (rightClickMode) R.string.display_right_click else R.string.display_tap_click,
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
                 Button(
                     onClick = onStopSession,
+                    enabled = session.isBusy,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 ) {
-                    Text("Stop", maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.display_stop), maxLines = 1, softWrap = false)
                 }
             }
         } else {
@@ -91,16 +98,19 @@ fun DisplayScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (session.isBusy) "App is Running" else "Display",
+                    text = stringResource(
+                        if (session.isBusy) R.string.display_header_running else R.string.display_header_idle,
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )
                 Button(
                     onClick = onStopSession,
+                    enabled = session.isBusy,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 ) {
-                    Text("Stop", maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.display_stop), maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -133,26 +143,30 @@ fun DisplayScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = if (session.isBusy) "Session is Running" else "Ready for Display",
+                        text = stringResource(
+                            if (session.isBusy) R.string.display_state_running else R.string.display_state_idle,
+                        ),
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = when {
-                            !session.termuxX11Installed ->
-                                "Install the Termux:X11 app to display the Windows UI."
-                            session.isBusy ->
-                                "Session is active in the Termux:X11 window. Tap below to switch to it."
-                            else ->
-                                "Launch the app from Home, then tap below to open the Termux:X11 display."
-                        },
+                        text = stringResource(
+                            when {
+                                !session.termuxX11Installed -> R.string.display_hint_no_termux
+                                session.isBusy -> R.string.display_hint_active
+                                else -> R.string.display_hint_idle
+                            },
+                        ),
                         color = Color.LightGray,
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                     )
-                    Button(onClick = onOpenTermuxX11) {
-                        Text("Open Display", maxLines = 1, softWrap = false)
+                    Button(
+                        onClick = onOpenTermuxX11,
+                        enabled = session.termuxX11Installed,
+                    ) {
+                        Text(stringResource(R.string.display_open_termux), maxLines = 1, softWrap = false)
                     }
                 }
             }

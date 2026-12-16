@@ -1,0 +1,325 @@
+name: Build Bionic ARM64EC Wine 11.18
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Upload tarball to runtime-bionic-11.18 GitHub pre-release"
+        required: false
+        default: false
+        type: boolean
+  push:
+    paths:
+      - "wine-bionic-patches/**"
+      - ".github/workflows/build-wine-bionic-arm64ec.yml"
+  pull_request:
+    paths:
+      - "wine-bionic-patches/**"
+      - ".github/workflows/build-wine-bionic-arm64ec.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-wine-bionic:
+    runs-on: ubuntu-24.04
+    env:
+      WINE_TAG: wine-11.18
+      WINE_COMMIT: ccf4f04c3d4b58856e9e6db6e202409622420d5e
+      NDK_VERSION: "27.3.13750724"
+      LLVM_MINGW_TAG: "20250920"
+      LLVM_MINGW_TAR: "llvm-mingw-20250920-ucrt-ubuntu-22.04-x86_64.tar.xz"
+      TERMUXFS_URL: "https://github.com/GameNative/termux-on-gha/releases/download/build-20260218/termuxfs-aarch64.tar"
+      WOWBOX64_WCP_URL: "https://github.com/Xnick417x/winlator-nightly-wcp/releases/download/wowbox64-nightly-0.4.5-f9d704df5/WOWBox64-0.4.5-f9d704df5.wcp"
+      FEXCORE_WCP_URL: "https://github.com/Xnick417x/winlator-nightly-wcp/releases/download/fex-nightly-2612-5c82a4d3c/FEXCore-2612-5c82a4d3c.wcp"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Shell syntax checks
+        run: |
+          bash -n wine-bionic-patches/apply-and-verify.sh
+          shellcheck wine-bionic-patches/apply-and-verify.sh
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bison flex gettext xz-utils zstd p7zip-full ccache \
+            gcc-multilib g++-multilib libfreetype-dev libxml2-dev \
+            binutils-dev curl file patchelf fonts-dejavu-core
+
+      - name: Setup Android NDK r27d
+        run: |
+          NDK_DIR="/usr/local/lib/android/sdk/ndk/${NDK_VERSION}"
+          if [ ! -d "$NDK_DIR" ]; then
+            sudo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}"
+          fi
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Download toolchains and Bionic sysroot (cached)
+        uses: actions/cache@v4
+        id: cache-deps
+        with:
+          path: |
+            ~/.cache/vagwine-bionic-deps
+          key: bionic-deps-${{ env.LLVM_MINGW_TAG }}-termuxfs-20260218
+
+      - name: Fetch llvm-mingw, termuxfs, and WCP CPU DLLs
+        run: |
+          DEPS_CACHE="$HOME/.cache/vagwine-bionic-deps"
+          mkdir -p "$DEPS_CACHE" "$HOME/toolchains" "$HOME/termuxfs"
+
+          if [ ! -f "$DEPS_CACHE/${LLVM_MINGW_TAR}" ]; then
+            curl -fsSL -o "$DEPS_CACHE/${LLVM_MINGW_TAR}" \
+              "https://github.com/bylaws/llvm-mingw/releases/download/${LLVM_MINGW_TAG}/${LLVM_MINGW_TAR}"
+          fi
+          tar -xf "$DEPS_CACHE/${LLVM_MINGW_TAR}" -C "$HOME/toolchains"
+
+          if [ ! -f "$DEPS_CACHE/termuxfs-aarch64.tar" ]; then
+            curl -fsSL -o "$DEPS_CACHE/termuxfs-aarch64.tar" "${TERMUXFS_URL}"
+          fi
+          tar -xf "$DEPS_CACHE/termuxfs-aarch64.tar" -C "$HOME/termuxfs"
+
+          if [ ! -f "$DEPS_CACHE/WOWBox64.wcp" ]; then
+            curl -fsSL -o "$DEPS_CACHE/WOWBox64.wcp" "${WOWBOX64_WCP_URL}"
+          fi
+          if [ ! -f "$DEPS_CACHE/FEXCore.wcp" ]; then
+            curl -fsSL -o "$DEPS_CACHE/FEXCore.wcp" "${FEXCORE_WCP_URL}"
+          fi
+
+      - name: Checkout pinned Wine 11.18 and apply patches
+        run: |
+          git clone --depth 1 --branch "${WINE_TAG}" https://github.com/wine-mirror/wine.git "$HOME/wine-src"
+          ACTUAL_SHA=$(git -C "$HOME/wine-src" rev-parse HEAD)
+          echo "Wine SHA: $ACTUAL_SHA"
+          test "$ACTUAL_SHA" = "${WINE_COMMIT}"
+          bash wine-bionic-patches/apply-and-verify.sh "$HOME/wine-src"
+
+      - name: Setup ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-wine-11.18-${{ hashFiles('wine-bionic-patches/**') }}
+          restore-keys: ccache-wine-11.18-
+
+      - name: Build host wine-tools
+        run: |
+          mkdir -p "$HOME/wine-tools"
+          cd "$HOME/wine-tools"
+          "$HOME/wine-src/configure" --enable-win64 --without-x --without-freetype
+          make -j"$(nproc)" __tooldeps__
+
+      - name: Configure and build Wine 11.18 Bionic ARM64EC
+        run: |
+          SYSROOT_USR="$HOME/termuxfs/aarch64/data/data/com.termux/files/usr"
+          if [ ! -d "$SYSROOT_USR" ]; then
+            SYSROOT_USR=$(find "$HOME/termuxfs" -type d -name "usr" | head -n 1)
+          fi
+          test -d "$SYSROOT_USR/include"
+          echo "SYSROOT_USR=$SYSROOT_USR" >> "$GITHUB_ENV"
+
+          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LLVM_MINGW="$HOME/toolchains/llvm-mingw-${LLVM_MINGW_TAG}-ucrt-ubuntu-22.04-x86_64/bin"
+          TARGET="aarch64-linux-android28"
+          STAGE_DIR="$HOME/vagwine-bionic-stage"
+          mkdir -p "$STAGE_DIR" "$HOME/wine-bionic-build" "$HOME/ccache-bin"
+
+          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/clang"
+          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/clang++"
+          export PATH="$HOME/ccache-bin:$LLVM_MINGW:$PATH"
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache -M 3G
+
+          export CC="ccache $TOOLCHAIN/$TARGET-clang"
+          export CXX="ccache $TOOLCHAIN/$TARGET-clang++"
+          export AS="$TOOLCHAIN/$TARGET-clang"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export LD="$TOOLCHAIN/ld.lld"
+          export RANLIB="$TOOLCHAIN/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/llvm-strip"
+          export DLLTOOL="$LLVM_MINGW/llvm-dlltool"
+
+          export CPPFLAGS="-I$SYSROOT_USR/include -I$SYSROOT_USR/include/freetype2 --sysroot=$TOOLCHAIN/../sysroot"
+          export CFLAGS="-g0 -O2 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES -Wno-declaration-after-statement -Wno-implicit-function-declaration -Wno-int-conversion"
+          export CXXFLAGS="$CFLAGS"
+          export CROSSCFLAGS="-g0 -O2"
+          export LDFLAGS="-L$SYSROOT_USR/lib -Wl,-z,max-page-size=16384 -Wl,-rpath,\$ORIGIN/../lib"
+          export ac_cv_lib_soname_X11="libX11.so"
+          export FREETYPE_CFLAGS="-I$SYSROOT_USR/include/freetype2"
+          export FREETYPE_LIBS="-L$SYSROOT_USR/lib -lfreetype"
+          export FONTCONFIG_CFLAGS="-I$SYSROOT_USR/include"
+          export FONTCONFIG_LIBS="-L$SYSROOT_USR/lib -lfontconfig -lfreetype -lexpat"
+          export X_CFLAGS="-I$SYSROOT_USR/include/X11"
+          export X_LIBS="-L$SYSROOT_USR/lib -lX11 -lXext"
+
+          cd "$HOME/wine-bionic-build"
+          "$HOME/wine-src/configure" \
+            --enable-archs=arm64ec,aarch64,i386 \
+            --host="$TARGET" \
+            --prefix="$STAGE_DIR" \
+            --with-mingw=clang \
+            --with-wine-tools="$HOME/wine-tools" \
+            --enable-win64 \
+            --disable-win16 \
+            --enable-nls \
+            --enable-wineandroid_drv=no \
+            --disable-tests \
+            --with-x \
+            --with-freetype \
+            --with-fontconfig \
+            --without-udev \
+            --without-sdl \
+            --without-pulse \
+            --without-alsa \
+            --without-gstreamer \
+            --without-ffmpeg \
+            --without-opengl \
+            --without-vulkan \
+            --without-wayland \
+            --without-cups \
+            --without-dbus \
+            --without-krb5 \
+            --without-gnutls \
+            --without-sane \
+            --without-v4l2 \
+            --without-xshm \
+            --without-unwind \
+            --without-inotify
+
+          make -j"$(nproc)"
+          make install
+
+      - name: Stage dependencies, CPU emulator DLLs, fonts, XKB, and verify 16 KB alignment
+        run: |
+          STAGE_DIR="$HOME/vagwine-bionic-stage"
+          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LLVM_STRIP="$TOOLCHAIN/llvm-strip"
+          LLVM_READELF="$TOOLCHAIN/llvm-readelf"
+          DEPS_CACHE="$HOME/.cache/vagwine-bionic-deps"
+
+          mkdir -p "$STAGE_DIR/lib/wine/aarch64-windows" "$STAGE_DIR/share/X11/xkb" "$STAGE_DIR/share/fonts"
+
+          # Bundle minimal Bionic shared libraries needed by Wine X11/freetype/fontconfig
+          BUNDLE_LIBS=(
+            libX11.so libXext.so libXrender.so libXrandr.so libXcursor.so libXi.so libXfixes.so
+            libxcb.so libXau.so libXdmcp.so libfreetype.so libfontconfig.so libexpat.so
+            libpng16.so libbz2.so libbrotlidec.so libbrotlicommon.so libharfbuzz.so
+            libglib-2.0.so libpcre2-8.so libiconv.so libandroid-support.so libz.so
+          )
+          for libname in "${BUNDLE_LIBS[@]}"; do
+            find "$SYSROOT_USR/lib" -maxdepth 1 \( -name "${libname}*" \) -exec cp -a {} "$STAGE_DIR/lib/" \; || true
+          done
+
+          # Inspect libxcb Unix socket path behavior
+          echo "=== Checking libxcb Unix socket behavior ==="
+          XCB_SO=$(find "$STAGE_DIR/lib" -name 'libxcb.so*' | head -n 1 || true)
+          if [ -n "$XCB_SO" ]; then
+            strings "$XCB_SO" | grep -E 'X11-unix|TMPDIR|/data/data' || true
+          fi
+
+          # Bundle XKB definitions and Cyrillic DejaVu fonts
+          if [ -d "$SYSROOT_USR/share/X11/xkb" ]; then
+            cp -a "$SYSROOT_USR/share/X11/xkb/." "$STAGE_DIR/share/X11/xkb/"
+          fi
+          find /usr/share/fonts/truetype/dejavu -name 'DejaVu*.ttf' -exec cp -a {} "$STAGE_DIR/share/fonts/" \;
+
+          # Extract WOWBox64 and FEXCore PE CPU emulator DLLs
+          mkdir -p /tmp/wcp-wowbox /tmp/wcp-fex
+          tar -xf "$DEPS_CACHE/WOWBox64.wcp" -C /tmp/wcp-wowbox
+          tar -xf "$DEPS_CACHE/FEXCore.wcp" -C /tmp/wcp-fex
+          cp -f "$(find /tmp/wcp-wowbox -name 'wowbox64.dll' | head -n 1)" "$STAGE_DIR/lib/wine/aarch64-windows/wowbox64.dll"
+          cp -f "$(find /tmp/wcp-fex -name 'libwow64fex.dll' | head -n 1)" "$STAGE_DIR/lib/wine/aarch64-windows/libwow64fex.dll"
+          cp -f "$(find /tmp/wcp-fex -name 'libarm64ecfex.dll' | head -n 1)" "$STAGE_DIR/lib/wine/aarch64-windows/libarm64ecfex.dll"
+
+          for dll in wowbox64.dll libwow64fex.dll libarm64ecfex.dll; do
+            test -s "$STAGE_DIR/lib/wine/aarch64-windows/$dll"
+            MAGIC=$(head -c 2 "$STAGE_DIR/lib/wine/aarch64-windows/$dll")
+            test "$MAGIC" = "MZ"
+          done
+
+          # Strip AArch64 ELFs (avoid patchelf without --page-size 16384; LD_LIBRARY_PATH resolves lib/)
+          find "$STAGE_DIR/bin" "$STAGE_DIR/lib" -type f ! -name '*.dll' ! -name '*.exe' ! -name '*.a' | while read -r f; do
+            if file "$f" | grep -q 'ELF 64-bit LSB.*aarch64'; then
+              "$LLVM_STRIP" --strip-unneeded "$f" || true
+            fi
+          done
+
+          # Verify 16 KB ELF LOAD alignment on Wine-compiled binaries and unixlibs
+          python3 - "$STAGE_DIR" << 'PYEOF'
+          import os, subprocess, sys
+          root = sys.argv[1]
+          wine_bad = []
+          dep_warn = []
+          for dirpath, _, files in os.walk(root):
+              for fn in files:
+                  path = os.path.join(dirpath, fn)
+                  if os.path.islink(path) or fn.endswith(('.dll', '.exe', '.a', '.ttf', '.nls')):
+                      continue
+                  with open(path, 'rb') as fp:
+                      if fp.read(4) != b'\x7fELF':
+                          continue
+                  out = subprocess.check_output(['readelf', '-lW', path], text=True, stderr=subprocess.DEVNULL)
+                  for line in out.splitlines():
+                      if 'LOAD' in line:
+                          align = int(line.split()[-1], 16)
+                          if align < 0x4000:
+                              rel = os.path.relpath(path, root)
+                              if rel.startswith('bin/') or rel.startswith('lib/wine/'):
+                                  wine_bad.append((rel, hex(align)))
+                              else:
+                                  dep_warn.append((rel, hex(align)))
+          if dep_warn:
+              print("Note: prebuilt termuxfs libs below 16KB align (loaded via dlopen/LD_LIBRARY_PATH):")
+              for p, a in dep_warn[:20]:
+                  print(f"  {p}: {a}")
+          if wine_bad:
+              print("16KB ELF alignment check failed on Wine binaries:")
+              for p, a in wine_bad[:20]:
+                  print(f"  {p}: {a}")
+              sys.exit(1)
+          print("16KB ELF alignment passed for all Wine binaries and unixlibs.")
+          PYEOF
+
+          # Remove static archives/headers/manpages to keep bundle slim
+          rm -rf "$STAGE_DIR/include" "$STAGE_DIR/share/man" "$STAGE_DIR/share/doc"
+          find "$STAGE_DIR/lib" -name '*.a' -delete
+
+          mkdir -p "$HOME/dist"
+          tar -C "$STAGE_DIR" -cJf "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" .
+          (cd "$HOME/dist" && sha256sum vagwine-11.18-bionic-arm64ec.tar.xz > vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
+          ls -lh "$HOME/dist"
+          cat "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256"
+
+      - name: Upload Bionic Wine 11.18 runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vagwine-11.18-bionic-arm64ec
+          path: ~/dist/vagwine-11.18-bionic-arm64ec.tar.xz*
+
+      - name: Publish runtime-bionic-11.18 pre-release (when requested)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHA=$(awk '{print $1}' "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256")
+          NOTES="Native Android Bionic ARM64EC Wine 11.18 bundle (commit \`${{ github.sha }}\`).
+
+- Wine source: \`wine-11.18\` (\`${WINE_COMMIT}\`)
+- CPU translators: \`wowbox64.dll\`, \`libwow64fex.dll\`, \`libarm64ecfex.dll\`
+- Built-in \`winebus.so\` Android USB HID broker (\`VCDS_HID_SOCK\`) & \`ws2_32\` DNS filter (\`VCDS_BLOCK_ROSSTECH\`)
+- SHA-256: \`${SHA}\`"
+          if gh release view runtime-bionic-11.18 >/dev/null 2>&1; then
+            gh release upload runtime-bionic-11.18 \
+              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" \
+              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256" \
+              --clobber
+            gh release edit runtime-bionic-11.18 --notes "$NOTES"
+          else
+            gh release create runtime-bionic-11.18 \
+              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" \
+              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256" \
+              --prerelease \
+              --title "Wine 11.18 Bionic ARM64EC Runtime" \
+              --notes "$NOTES"
+          fi

@@ -767,7 +767,7 @@ object NonRootRuntimeBootstrapper {
         runCatching { Os.chmod(file.absolutePath, mode) }
     }
 
-    private fun downloadFile(urlStr: String, dst: File) {
+    internal fun downloadFile(urlStr: String, dst: File) {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 20_000
@@ -778,7 +778,7 @@ object NonRootRuntimeBootstrapper {
         }
     }
 
-    private fun downloadText(urlStr: String): String {
+    internal fun downloadText(urlStr: String): String {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 20_000
@@ -787,7 +787,7 @@ object NonRootRuntimeBootstrapper {
         return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 
-    private fun sha256File(file: File): String {
+    internal fun sha256File(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(16 * 1024)
         FileInputStream(file).use { fis ->
@@ -800,7 +800,7 @@ object NonRootRuntimeBootstrapper {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun hasVcdsExe(dir: File): Boolean =
+    internal fun hasVcdsExe(dir: File): Boolean =
         findCaseInsensitive(dir, "VCDS.exe") != null || findCaseInsensitive(dir, "VCDS.exeL") != null
 
     fun findCaseInsensitive(dir: File, targetName: String): File? {

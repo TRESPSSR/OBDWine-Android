@@ -24,7 +24,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.trespssr.vagwine.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,33 +68,33 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("VagWine-Android") })
+            TopAppBar(title = { Text(stringResource(R.string.app_name)) })
         },
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    icon = { Icon(Icons.Filled.PlayArrow, contentDescription = "Home") },
-                    label = { Text("Home") },
+                    icon = { Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.nav_home)) },
+                    label = { Text(stringResource(R.string.nav_home)) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.DesktopWindows, contentDescription = "Display") },
-                    label = { Text("Display") },
+                    icon = { Icon(Icons.Filled.DesktopWindows, contentDescription = stringResource(R.string.nav_display)) },
+                    label = { Text(stringResource(R.string.nav_display)) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
-                    label = { Text("Settings") },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.nav_settings)) },
+                    label = { Text(stringResource(R.string.nav_settings)) },
                 )
                 NavigationBarItem(
                     selected = tab == 3,
                     onClick = { tab = 3 },
-                    icon = { Icon(Icons.Filled.Build, contentDescription = "Logs") },
-                    label = { Text("Logs") },
+                    icon = { Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.nav_logs)) },
+                    label = { Text(stringResource(R.string.nav_logs)) },
                 )
             }
         },
@@ -128,6 +130,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                     onSelectLocaleMode = viewModel::setLocaleMode,
                     onSelectExecutionBackend = viewModel::setExecutionBackend,
+                    onSelectCpuTranslator = viewModel::setCpuTranslator,
                     onSelectGeometry = viewModel::setGeometryPreset,
                     onToggleSafeDynarec = viewModel::setSafeDynarec,
                     onToggleInterpreter = viewModel::setInterpreter,

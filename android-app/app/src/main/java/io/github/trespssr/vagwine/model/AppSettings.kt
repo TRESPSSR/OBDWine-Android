@@ -40,19 +40,43 @@ enum class AppLocaleMode(
 }
 
 enum class ExecutionBackend(val id: String, val label: String, val description: String) {
+    BIONIC_ARM64EC(
+        id = "bionic",
+        label = "Native Bionic ARM64EC",
+        description = "Single-layer Android Bionic Wine 11.18 with native USB HID & pluggable WowBox64 / FEXCore.",
+    ),
     DIRECT_GLIBC(
         id = "glibc",
-        label = "Standard",
-        description = "Recommended mode. Runs directly via bundled glibc.",
-    ),
-    PROOT_FALLBACK(
-        id = "proot",
-        label = "Compatibility Sandbox",
-        description = "Fallback mode if Standard mode has file path issues.",
+        label = "Legacy Direct Glibc",
+        description = "Stable fallback mode using bundled Bookworm glibc + Box64 + Wine 11.18.",
     );
 
     companion object {
-        fun fromId(id: String?): ExecutionBackend = entries.firstOrNull { it.id == id } ?: DIRECT_GLIBC
+        fun fromId(id: String?): ExecutionBackend = when (id) {
+            "bionic" -> BIONIC_ARM64EC
+            else -> DIRECT_GLIBC
+        }
+    }
+}
+
+enum class CpuTranslator(
+    val id: String,
+    val hoDll32: String,
+    val hoDll64: String,
+) {
+    WOWBOX64(
+        id = "wowbox64",
+        hoDll32 = "wowbox64.dll",
+        hoDll64 = "libarm64ecfex.dll",
+    ),
+    FEXCORE(
+        id = "fexcore",
+        hoDll32 = "libwow64fex.dll",
+        hoDll64 = "libarm64ecfex.dll",
+    );
+
+    companion object {
+        fun fromId(id: String?): CpuTranslator = entries.firstOrNull { it.id == id } ?: WOWBOX64
     }
 }
 
@@ -81,10 +105,13 @@ data class AppSettings(
     val winePrefix: String = DEFAULT_WINE_PREFIX,
     val x11Preference: X11Preference = X11Preference.AUTO,
     val executionBackend: ExecutionBackend = ExecutionBackend.DIRECT_GLIBC,
+    val cpuTranslator: CpuTranslator = CpuTranslator.WOWBOX64,
     val diagnosticPreset: DiagnosticPreset = DiagnosticPreset.NORMAL,
     val localeMode: AppLocaleMode = AppLocaleMode.AUTO,
 ) {
     fun effectiveRootfsPath(context: Context): String = File(context.filesDir, "rootfs").absolutePath
+    fun effectiveBionicWineDir(context: Context): String = File(context.filesDir, "wine").absolutePath
+    fun effectiveBionicPrefixDir(context: Context): String = File(context.filesDir, "wine-prefix").absolutePath
 
     companion object {
         const val DEFAULT_WINE_DIR = "/opt/wine-11.18"

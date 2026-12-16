@@ -9,12 +9,13 @@ import androidx.lifecycle.viewModelScope
 import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.LogRepository
-import io.github.trespssr.vagwine.core.NonRootRuntimeBootstrapper
+import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.AppFileImporter
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableInfo
+import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
@@ -93,9 +94,10 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun bootstrapNonRootRuntime() {
         viewModelScope.launch {
             val s = _settings.value
+            val engine = RuntimeEngineRegistry.forSettings(s)
             try {
                 VagWineSessionService.updateBootstrapProgress("Starting runtime download...")
-                val ok = NonRootRuntimeBootstrapper.bootstrapFromNetwork(
+                val ok = engine.bootstrapFromNetwork(
                     context = appContext,
                     settings = s,
                     onProgress = { msg -> VagWineSessionService.updateBootstrapProgress(msg) },
@@ -131,6 +133,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setLocaleMode(mode: AppLocaleMode) = updateSettings { it.copy(localeMode = mode) }
     fun setX11Preference(pref: X11Preference) = updateSettings { it.copy(x11Preference = pref) }
     fun setExecutionBackend(backend: ExecutionBackend) = updateSettings { it.copy(executionBackend = backend) }
+    fun setCpuTranslator(translator: CpuTranslator) = updateSettings { it.copy(cpuTranslator = translator) }
     fun setDiagnosticPreset(preset: DiagnosticPreset) = updateSettings { it.copy(diagnosticPreset = preset) }
 
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -174,8 +177,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 importer.importAppFolder(
                     context = appContext,
                     treeUri = treeUri,
-                    rootfs = s.effectiveRootfsPath(appContext),
-                    winePrefix = s.winePrefix,
+                    settings = s,
                     onLog = { LogRepository.append("import", it) },
                 )
             }.onSuccess { ok ->
@@ -244,8 +246,8 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 importer.importRootfsTarball(
                     context = appContext,
                     fileUri = fileUri,
-                    rootfs = s.effectiveRootfsPath(appContext),
-                    onLog = { LogRepository.append("rootfs", it) },
+                    settings = s,
+                    onLog = { LogRepository.append("runtime", it) },
                 )
             }.onSuccess { ok ->
                 if (ok) VagWineSessionService.refreshStatusNow(appContext, s)

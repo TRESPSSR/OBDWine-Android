@@ -42,6 +42,7 @@ class TermuxX11Host : X11Host {
     ): X11Session? {
         val xkbDir = listOf(
             File(context.filesDir, "xkb"),
+            File(context.filesDir, "wine/share/X11/xkb"),
             File(context.filesDir, "rootfs/usr/share/X11/xkb"),
         ).firstOrNull { File(it, "rules").isDirectory }
             ?: NonRootRuntimeBootstrapper.ensureXkbDataAvailable(context, onLog)

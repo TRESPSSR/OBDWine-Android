@@ -1,0 +1,590 @@
+diff --git a/dlls/winebus.sys/Makefile.in b/dlls/winebus.sys/Makefile.in
+index 1111111..2222222 100644
+--- a/dlls/winebus.sys/Makefile.in
++++ b/dlls/winebus.sys/Makefile.in
+@@ -7,6 +7,7 @@ UNIX_CFLAGS  = $(INOTIFY_CFLAGS) $(UDEV_CFLAGS) $(SDL2_CFLAGS)
+ EXTRADLLFLAGS = -Wl,--subsystem,native
+ 
+ SOURCES = \
++	bus_android_usb.c \
+ 	bus_iohid.c \
+ 	bus_sdl.c \
+ 	bus_udev.c \
+diff --git a/dlls/winebus.sys/bus_android_usb.c b/dlls/winebus.sys/bus_android_usb.c
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/dlls/winebus.sys/bus_android_usb.c
+@@ -0,0 +1,518 @@
++/*
++ * WineBus backend for Android UsbManager Unix socket HID broker
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <errno.h>
++#include <poll.h>
++#include <pthread.h>
++#include <stdarg.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++
++#include "ddk/hidclass.h"
++
++#include "wine/debug.h"
++#include "wine/list.h"
++#include "wine/unixlib.h"
++
++#include "unix_private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(winebus);
++
++#define ANDROID_HID_ROLE_DATA    'D'
++#define ANDROID_HID_ROLE_CONTROL 'C'
++#define ANDROID_HID_ROLE_ACK     'K'
++
++#define ANDROID_HID_OP_GET_INFO    1
++#define ANDROID_HID_OP_GET_RDESC   2
++#define ANDROID_HID_OP_GET_NAME    3
++#define ANDROID_HID_OP_WRITE_OUT   4
++#define ANDROID_HID_OP_SET_FEATURE 5
++#define ANDROID_HID_OP_GET_FEATURE 6
++
++struct android_hid_device
++{
++    struct unix_device unix_device;
++    int ctrl_fd;
++    int data_fd;
++    BYTE *rdesc;
++    UINT rdesc_len;
++    pthread_mutex_t lock;
++};
++
++static struct list android_event_queue = LIST_INIT(android_event_queue);
++static int android_control_pipe[2] = { -1, -1 };
++static struct android_hid_device *active_android_device = NULL;
++
++static inline struct android_hid_device *impl_from_unix_device(struct unix_device *iface)
++{
++    return CONTAINING_RECORD(iface, struct android_hid_device, unix_device);
++}
++
++static int read_exact(int fd, void *buf, size_t len)
++{
++    BYTE *p = (BYTE *)buf;
++    size_t done = 0;
++    while (done < len)
++    {
++        ssize_t n = read(fd, p + done, len - done);
++        if (n < 0)
++        {
++            if (errno == EINTR) continue;
++            return -1;
++        }
++        if (n == 0) return -1;
++        done += (size_t)n;
++    }
++    return 0;
++}
++
++static int write_exact(int fd, const void *buf, size_t len)
++{
++    const BYTE *p = (const BYTE *)buf;
++    size_t done = 0;
++    while (done < len)
++    {
++        ssize_t n = write(fd, p + done, len - done);
++        if (n < 0)
++        {
++            if (errno == EINTR) continue;
++            return -1;
++        }
++        if (n == 0) return -1;
++        done += (size_t)n;
++    }
++    return 0;
++}
++
++static int connect_broker_socket(const char *sock_path, char role)
++{
++    struct sockaddr_un addr;
++    char ack = 0;
++    int fd;
++
++    if (!sock_path || strlen(sock_path) >= sizeof(addr.sun_path))
++        return -1;
++
++    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    if (fd < 0)
++        return -1;
++
++    memset(&addr, 0, sizeof(addr));
++    addr.sun_family = AF_UNIX;
++    strcpy(addr.sun_path, sock_path);
++
++    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
++        write_exact(fd, &role, 1) != 0 ||
++        read_exact(fd, &ack, 1) != 0 ||
++        ack != ANDROID_HID_ROLE_ACK)
++    {
++        close(fd);
++        return -1;
++    }
++
++    return fd;
++}
++
++static int broker_rpc_call(int ctrl_fd, BYTE op, uint32_t arg,
++                           const BYTE *req_payload, size_t req_len,
++                           int32_t *out_status, BYTE *resp_buf, size_t resp_cap, uint32_t *out_len)
++{
++    BYTE hdr[5];
++    BYTE rhdr[8];
++    uint32_t rlen;
++    int32_t status;
++
++    hdr[0] = op;
++    memcpy(hdr + 1, &arg, 4);
++    if (write_exact(ctrl_fd, hdr, sizeof(hdr)) != 0)
++        return -1;
++    if (req_len > 0 && req_payload && write_exact(ctrl_fd, req_payload, req_len) != 0)
++        return -1;
++    if (read_exact(ctrl_fd, rhdr, sizeof(rhdr)) != 0)
++        return -1;
++
++    memcpy(&status, rhdr, 4);
++    memcpy(&rlen, rhdr + 4, 4);
++    if (out_status) *out_status = status;
++    if (out_len) *out_len = rlen;
++
++    if (rlen > 0)
++    {
++        size_t copy_len = rlen < resp_cap ? rlen : resp_cap;
++        if (copy_len > 0 && resp_buf && read_exact(ctrl_fd, resp_buf, copy_len) != 0)
++            return -1;
++        if (rlen > copy_len)
++        {
++            BYTE drain[256];
++            size_t rem = rlen - copy_len;
++            while (rem > 0)
++            {
++                size_t chunk = rem > sizeof(drain) ? sizeof(drain) : rem;
++                if (read_exact(ctrl_fd, drain, chunk) != 0) return -1;
++                rem -= chunk;
++            }
++        }
++    }
++    return 0;
++}
++
++static void android_hid_device_destroy(struct unix_device *iface)
++{
++    struct android_hid_device *impl = impl_from_unix_device(iface);
++    if (impl->ctrl_fd >= 0) close(impl->ctrl_fd);
++    if (impl->data_fd >= 0) close(impl->data_fd);
++    impl->ctrl_fd = -1;
++    impl->data_fd = -1;
++    free(impl->rdesc);
++    impl->rdesc = NULL;
++    pthread_mutex_destroy(&impl->lock);
++    if (active_android_device == impl) active_android_device = NULL;
++}
++
++static NTSTATUS android_hid_device_start(struct unix_device *iface)
++{
++    return STATUS_SUCCESS;
++}
++
++static void android_hid_device_stop(struct unix_device *iface)
++{
++}
++
++static NTSTATUS android_hid_device_get_report_descriptor(struct unix_device *iface, BYTE *buffer,
++                                                         UINT length, UINT *out_length)
++{
++    struct android_hid_device *impl = impl_from_unix_device(iface);
++    *out_length = impl->rdesc_len;
++    if (length < impl->rdesc_len)
++        return STATUS_BUFFER_TOO_SMALL;
++    if (impl->rdesc_len > 0 && impl->rdesc)
++        memcpy(buffer, impl->rdesc, impl->rdesc_len);
++    return STATUS_SUCCESS;
++}
++
++static void android_hid_device_set_output_report(struct unix_device *iface, HID_XFER_PACKET *packet,
++                                                 IO_STATUS_BLOCK *io)
++{
++    struct android_hid_device *impl = impl_from_unix_device(iface);
++    unsigned int length = packet->reportBufferLen;
++    int32_t status = -1;
++    int ok;
++
++    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length > 4096)
++    {
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++        return;
++    }
++
++    pthread_mutex_lock(&impl->lock);
++    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_WRITE_OUT, (uint32_t)length,
++                         packet->reportBuffer, length, &status, NULL, 0, NULL);
++    pthread_mutex_unlock(&impl->lock);
++
++    if (ok == 0 && status >= 0)
++    {
++        io->Information = (ULONG_PTR)status;
++        io->Status = STATUS_SUCCESS;
++    }
++    else
++    {
++        ERR("android_usb output report failed ok=%d status=%d\n", ok, status);
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++    }
++}
++
++static void android_hid_device_get_feature_report(struct unix_device *iface, HID_XFER_PACKET *packet,
++                                                  IO_STATUS_BLOCK *io)
++{
++    struct android_hid_device *impl = impl_from_unix_device(iface);
++    unsigned int length = packet->reportBufferLen;
++    int32_t status = -1;
++    uint32_t rlen = 0;
++    BYTE report_id = packet->reportId;
++    int ok;
++
++    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length == 0 || length > 4096)
++    {
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++        return;
++    }
++
++    pthread_mutex_lock(&impl->lock);
++    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_GET_FEATURE, (uint32_t)length,
++                         &report_id, 1, &status, packet->reportBuffer, length, &rlen);
++    pthread_mutex_unlock(&impl->lock);
++
++    if (ok == 0 && status >= 0)
++    {
++        io->Information = rlen;
++        io->Status = STATUS_SUCCESS;
++    }
++    else
++    {
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++    }
++}
++
++static void android_hid_device_set_feature_report(struct unix_device *iface, HID_XFER_PACKET *packet,
++                                                  IO_STATUS_BLOCK *io)
++{
++    struct android_hid_device *impl = impl_from_unix_device(iface);
++    unsigned int length = packet->reportBufferLen;
++    BYTE buf[4096];
++    const BYTE *send_buf = packet->reportBuffer;
++    unsigned int send_len = length;
++    int32_t status = -1;
++    int ok;
++
++    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length >= sizeof(buf))
++    {
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++        return;
++    }
++
++    if (packet->reportId == 0 && (length == 0 || packet->reportBuffer[0] != 0))
++    {
++        buf[0] = 0;
++        if (length > 0) memcpy(buf + 1, packet->reportBuffer, length);
++        send_buf = buf;
++        send_len = length + 1;
++    }
++
++    pthread_mutex_lock(&impl->lock);
++    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_SET_FEATURE, (uint32_t)send_len,
++                         send_buf, send_len, &status, NULL, 0, NULL);
++    pthread_mutex_unlock(&impl->lock);
++
++    if (ok == 0 && status >= 0)
++    {
++        io->Information = (ULONG_PTR)status;
++        io->Status = STATUS_SUCCESS;
++    }
++    else
++    {
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++    }
++}
++
++static const struct raw_device_vtbl android_hid_device_vtbl =
++{
++    android_hid_device_destroy,
++    android_hid_device_start,
++    android_hid_device_stop,
++    android_hid_device_get_report_descriptor,
++    android_hid_device_set_output_report,
++    android_hid_device_get_feature_report,
++    android_hid_device_set_feature_report,
++};
++
++NTSTATUS android_usb_bus_init(void *args)
++{
++    static const WCHAR mfgW[] = {'A','n','d','r','o','i','d',' ','U','S','B',0};
++    static const WCHAR prodW[] = {'U','S','B',' ','H','I','D',' ','D','e','v','i','c','e',0};
++    static const WCHAR serW[] = {'0','0','0','1',0};
++    const char *sock_path = getenv("VCDS_HID_SOCK");
++    struct android_hid_device *impl;
++    struct device_desc desc;
++    BYTE raw_info[8];
++    char name_utf8[256];
++    BYTE rdesc_tmp[4096];
++    int32_t status = 0;
++    uint32_t rlen = 0;
++    uint16_t vid = 0, pid = 0;
++    int ctrl_fd, data_fd;
++
++    if (!sock_path || !*sock_path) sock_path = getenv("VAGWINE_HID_SOCK");
++    if (!sock_path || !*sock_path)
++    {
++        WARN("VCDS_HID_SOCK not set; Android USB HID broker inactive\n");
++        return STATUS_NOT_IMPLEMENTED;
++    }
++
++    if (pipe(android_control_pipe) != 0)
++        return STATUS_UNSUCCESSFUL;
++
++    ctrl_fd = connect_broker_socket(sock_path, ANDROID_HID_ROLE_CONTROL);
++    data_fd = connect_broker_socket(sock_path, ANDROID_HID_ROLE_DATA);
++    if (ctrl_fd < 0 || data_fd < 0)
++    {
++        WARN("Failed to connect to Android HID socket %s\n", debugstr_a(sock_path));
++        if (ctrl_fd >= 0) close(ctrl_fd);
++        if (data_fd >= 0) close(data_fd);
++        close(android_control_pipe[0]);
++        close(android_control_pipe[1]);
++        android_control_pipe[0] = android_control_pipe[1] = -1;
++        return STATUS_UNSUCCESSFUL;
++    }
++
++    memset(&desc, 0, sizeof(desc));
++    desc.version = 0x0100;
++    desc.input = (UINT)-1;
++    desc.bus_type = BUS_TYPE_USB;
++    desc.bus_id = (UINT)-1;
++    desc.is_hidraw = TRUE;
++    memcpy(desc.manufacturer, mfgW, sizeof(mfgW));
++    memcpy(desc.product, prodW, sizeof(prodW));
++    memcpy(desc.serialnumber, serW, sizeof(serW));
++
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_INFO, 0, NULL, 0, &status, raw_info, sizeof(raw_info), &rlen) == 0 && rlen >= 8)
++    {
++        memcpy(&vid, raw_info + 4, 2);
++        memcpy(&pid, raw_info + 6, 2);
++        desc.vid = vid;
++        desc.pid = pid;
++    }
++
++    memset(name_utf8, 0, sizeof(name_utf8));
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_NAME, 0, NULL, 0, &status, (BYTE *)name_utf8, sizeof(name_utf8) - 1, &rlen) == 0 && rlen > 0)
++    {
++        name_utf8[min(rlen, (uint32_t)(sizeof(name_utf8) - 1))] = 0;
++        ntdll_umbstowcs(name_utf8, strlen(name_utf8) + 1, desc.product, ARRAY_SIZE(desc.product));
++    }
++
++    rlen = 0;
++    status = 0;
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_RDESC, 0, NULL, 0, &status, rdesc_tmp, sizeof(rdesc_tmp), &rlen) != 0 || status <= 0 || rlen == 0)
++    {
++        close(ctrl_fd);
++        close(data_fd);
++        close(android_control_pipe[0]);
++        close(android_control_pipe[1]);
++        android_control_pipe[0] = android_control_pipe[1] = -1;
++        return STATUS_UNSUCCESSFUL;
++    }
++
++    if (!(impl = raw_device_create(&android_hid_device_vtbl, sizeof(*impl))))
++    {
++        close(ctrl_fd);
++        close(data_fd);
++        close(android_control_pipe[0]);
++        close(android_control_pipe[1]);
++        android_control_pipe[0] = android_control_pipe[1] = -1;
++        return STATUS_NO_MEMORY;
++    }
++
++    impl->ctrl_fd = ctrl_fd;
++    impl->data_fd = data_fd;
++    impl->rdesc_len = rlen;
++    impl->rdesc = malloc(rlen);
++    if (!impl->rdesc)
++    {
++        android_hid_device_destroy(&impl->unix_device);
++        return STATUS_NO_MEMORY;
++    }
++    memcpy(impl->rdesc, rdesc_tmp, rlen);
++    pthread_mutex_init(&impl->lock, NULL);
++    active_android_device = impl;
++
++    TRACE("Registered Android USB HID device vid=%04x pid=%04x rdesc=%uB\n", desc.vid, desc.pid, impl->rdesc_len);
++    bus_event_queue_device_created(&android_event_queue, &impl->unix_device, &desc);
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS android_usb_bus_wait(void *args)
++{
++    struct bus_event *result = args;
++    char ctrl = 0;
++
++    bus_event_cleanup(result);
++
++    while (ctrl != 'q')
++    {
++        struct pollfd pfd[2];
++        int nfds = 1;
++
++        if (bus_event_queue_pop(&android_event_queue, result))
++            return STATUS_PENDING;
++
++        pfd[0].fd = android_control_pipe[0];
++        pfd[0].events = POLLIN;
++        pfd[0].revents = 0;
++        if (active_android_device && active_android_device->data_fd >= 0)
++        {
++            pfd[1].fd = active_android_device->data_fd;
++            pfd[1].events = POLLIN;
++            pfd[1].revents = 0;
++            nfds = 2;
++        }
++
++        if (poll(pfd, nfds, -1) <= 0) continue;
++
++        if (pfd[0].revents)
++        {
++            if (read(android_control_pipe[0], &ctrl, 1) <= 0) ctrl = 'q';
++        }
++        if (nfds == 2 && pfd[1].revents && active_android_device)
++        {
++            BYTE hdr[2];
++            BYTE pkt[4096];
++            uint16_t pkt_len;
++            if (read_exact(active_android_device->data_fd, hdr, sizeof(hdr)) != 0)
++            {
++                close(active_android_device->data_fd);
++                active_android_device->data_fd = -1;
++                bus_event_queue_device_removed(&android_event_queue, &active_android_device->unix_device);
++                continue;
++            }
++            pkt_len = (uint16_t)hdr[0] | ((uint16_t)hdr[1] << 8);
++            if (pkt_len == 0 || pkt_len > sizeof(pkt) ||
++                read_exact(active_android_device->data_fd, pkt, pkt_len) != 0)
++            {
++                close(active_android_device->data_fd);
++                active_android_device->data_fd = -1;
++                bus_event_queue_device_removed(&android_event_queue, &active_android_device->unix_device);
++                continue;
++            }
++            bus_event_queue_input_report(&android_event_queue, &active_android_device->unix_device, pkt, pkt_len);
++        }
++    }
++
++    bus_event_queue_destroy(&android_event_queue);
++    if (android_control_pipe[0] >= 0) close(android_control_pipe[0]);
++    if (android_control_pipe[1] >= 0) close(android_control_pipe[1]);
++    android_control_pipe[0] = android_control_pipe[1] = -1;
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS android_usb_bus_stop(void *args)
++{
++    if (android_control_pipe[1] >= 0)
++        write(android_control_pipe[1], "q", 1);
++    return STATUS_SUCCESS;
++}
+diff --git a/dlls/winebus.sys/bus_udev.c b/dlls/winebus.sys/bus_udev.c
+index 1111111..2222222 100644
+--- a/dlls/winebus.sys/bus_udev.c
++++ b/dlls/winebus.sys/bus_udev.c
+@@ -1744,22 +1744,34 @@ NTSTATUS udev_bus_stop(void *args)
+ 
+ #else
+ 
+ NTSTATUS udev_bus_init(void *args)
+ {
++#ifdef __ANDROID__
++    return android_usb_bus_init(args);
++#else
+     WARN("UDEV support not compiled in!\n");
+     return STATUS_NOT_IMPLEMENTED;
++#endif
+ }
+ 
+ NTSTATUS udev_bus_wait(void *args)
+ {
++#ifdef __ANDROID__
++    return android_usb_bus_wait(args);
++#else
+     WARN("UDEV support not compiled in!\n");
+     return STATUS_NOT_IMPLEMENTED;
++#endif
+ }
+ 
+ NTSTATUS udev_bus_stop(void *args)
+ {
++#ifdef __ANDROID__
++    return android_usb_bus_stop(args);
++#else
+     WARN("UDEV support not compiled in!\n");
+     return STATUS_NOT_IMPLEMENTED;
++#endif
+ }
+ 
+ #endif /* HAVE_UDEV */
+diff --git a/dlls/winebus.sys/unix_private.h b/dlls/winebus.sys/unix_private.h
+index 1111111..2222222 100644
+--- a/dlls/winebus.sys/unix_private.h
++++ b/dlls/winebus.sys/unix_private.h
+@@ -220,6 +220,10 @@ extern NTSTATUS iohid_bus_init(void *);
+ extern NTSTATUS iohid_bus_wait(void *);
+ extern NTSTATUS iohid_bus_stop(void *);
+ 
++extern NTSTATUS android_usb_bus_init(void *);
++extern NTSTATUS android_usb_bus_wait(void *);
++extern NTSTATUS android_usb_bus_stop(void *);
++
+ extern void bus_event_cleanup(struct bus_event *event);
+ extern void bus_event_queue_destroy(struct list *queue);
+ extern BOOL bus_event_queue_device_removed(struct list *queue, struct unix_device *device);

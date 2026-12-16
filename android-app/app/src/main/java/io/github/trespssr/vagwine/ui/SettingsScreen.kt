@@ -30,10 +30,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
+import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.SessionState
@@ -47,6 +50,7 @@ fun SettingsScreen(
     onBootstrapRuntime: () -> Unit,
     onSelectLocaleMode: (AppLocaleMode) -> Unit,
     onSelectExecutionBackend: (ExecutionBackend) -> Unit,
+    onSelectCpuTranslator: (CpuTranslator) -> Unit,
     onSelectGeometry: (String) -> Unit,
     onToggleSafeDynarec: (Boolean) -> Unit,
     onToggleInterpreter: (Boolean) -> Unit,
@@ -65,19 +69,23 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // General everyday settings
+        // General settings
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("General", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = stringResource(R.string.settings_general_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
 
-                Text("Screen Size", style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.settings_screen_size), style = MaterialTheme.typography.bodyLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     AppSettings.GEOMETRY_PRESETS.forEach { preset ->
                         val label = when (preset) {
-                            "" -> "Full Screen"
+                            "" -> stringResource(R.string.settings_fullscreen)
                             else -> preset.replace("x", "×")
                         }
                         FilterChip(
@@ -90,7 +98,7 @@ fun SettingsScreen(
 
                 HorizontalDivider()
 
-                Text("App Language / Encoding", style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.settings_app_language), style = MaterialTheme.typography.bodyLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -99,12 +107,12 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.localeMode == mode,
                             onClick = { onSelectLocaleMode(mode) },
-                            label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
                         )
                     }
                 }
                 Text(
-                    text = settings.localeMode.description,
+                    text = stringResource(settings.localeMode.descriptionRes()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -112,30 +120,38 @@ fun SettingsScreen(
                 HorizontalDivider()
 
                 SettingSwitchRow(
-                    title = "Allow Online Update Checks",
-                    subtitle = "Disabled by default for offline use. Enable if your interface requires online updates.",
+                    title = stringResource(R.string.settings_allow_net_title),
+                    subtitle = stringResource(R.string.settings_allow_net_desc),
                     checked = settings.allowNet,
                     onCheckedChange = onToggleAllowNet,
                 )
             }
         }
 
-        // Wine / Box64 Runtime installer / backup
+        // Runtime installer / archive import
         val activeEngineReady = session.nonRootRuntimeReady
+        val activeBackendName = stringResource(settings.executionBackend.labelRes())
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Wine / Box64 Runtime", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = if (activeEngineReady) {
-                        "Installed and ready to launch Windows executables."
-                    } else {
-                        "Required before launching. Downloads the compatibility runtime (~250 MB)."
-                    },
+                    text = stringResource(R.string.settings_runtime_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(
+                        if (activeEngineReady) R.string.settings_runtime_ready else R.string.settings_runtime_missing,
+                        activeBackendName,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 session.bootstrapProgress?.let { prog ->
-                    Text(text = prog, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = prog,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -147,17 +163,19 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(
-                            text = if (activeEngineReady) "Repair Engine" else "Install Engine",
+                            text = stringResource(
+                                if (activeEngineReady) R.string.settings_runtime_repair else R.string.settings_runtime_install,
+                            ),
                             maxLines = 1,
                             softWrap = false,
                         )
                     }
                     OutlinedButton(
                         onClick = onImportRootfsTarball,
-                        enabled = !session.isBusy,
+                        enabled = !session.isBusy && session.bootstrapProgress == null,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Import Backup", maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.settings_runtime_import), maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -175,34 +193,85 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            text = "Advanced & Troubleshooting",
+                            text = stringResource(R.string.settings_advanced_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Compatibility modes, logs, and expert options",
+                            text = stringResource(R.string.settings_advanced_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Icon(
                         imageVector = if (showAdvanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (showAdvanced) "Collapse" else "Expand",
+                        contentDescription = stringResource(
+                            if (showAdvanced) R.string.action_collapse else R.string.action_expand,
+                        ),
                     )
                 }
 
                 if (showAdvanced) {
                     HorizontalDivider()
 
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.settings_engine_mode), style = MaterialTheme.typography.bodyLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ExecutionBackend.entries.forEach { backend ->
+                                FilterChip(
+                                    selected = settings.executionBackend == backend,
+                                    onClick = { onSelectExecutionBackend(backend) },
+                                    enabled = !session.isBusy,
+                                    label = { Text(stringResource(backend.labelRes()), maxLines = 1, softWrap = false) },
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(settings.executionBackend.descriptionRes()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    if (settings.executionBackend == ExecutionBackend.BIONIC_ARM64EC) {
+                        HorizontalDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(stringResource(R.string.settings_cpu_translator), style = MaterialTheme.typography.bodyLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CpuTranslator.entries.forEach { translator ->
+                                    FilterChip(
+                                        selected = settings.cpuTranslator == translator,
+                                        onClick = { onSelectCpuTranslator(translator) },
+                                        enabled = !session.isBusy,
+                                        label = {
+                                            Text(
+                                                text = stringResource(translator.labelRes()),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(settings.cpuTranslator.descriptionRes()),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
                     SettingSwitchRow(
-                        title = "Compatibility Mode",
-                        subtitle = "More stable for helper tools if startup freezes.",
+                        title = stringResource(R.string.settings_safe_dynarec_title),
+                        subtitle = stringResource(R.string.settings_safe_dynarec_desc),
                         checked = settings.safeDynarec,
                         onCheckedChange = onToggleSafeDynarec,
                     )
                     SettingSwitchRow(
-                        title = "Slow Fallback Mode",
-                        subtitle = "Much slower. Use only if Compatibility Mode still crashes.",
+                        title = stringResource(R.string.settings_interpreter_title),
+                        subtitle = stringResource(R.string.settings_interpreter_desc),
                         checked = settings.interpreter,
                         onCheckedChange = onToggleInterpreter,
                     )
@@ -210,23 +279,18 @@ fun SettingsScreen(
                     HorizontalDivider()
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Log Detail Level", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_log_level), style = MaterialTheme.typography.bodyLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DiagnosticPreset.entries.forEach { preset ->
                                 FilterChip(
                                     selected = settings.diagnosticPreset == preset,
                                     onClick = { onSelectDiagnosticPreset(preset) },
-                                    label = { Text(preset.label, maxLines = 1, softWrap = false) },
+                                    label = { Text(stringResource(preset.labelRes()), maxLines = 1, softWrap = false) },
                                 )
                             }
                         }
-                        val presetHelp = when (settings.diagnosticPreset) {
-                            DiagnosticPreset.NORMAL -> "Standard error logging for everyday use."
-                            DiagnosticPreset.LOADER_CRASH -> "Records extra startup details for troubleshooting crashes."
-                            DiagnosticPreset.USB_HID_SERIAL -> "Records detailed USB cable traffic for troubleshooting connections."
-                        }
                         Text(
-                            text = presetHelp,
+                            text = stringResource(settings.diagnosticPreset.descriptionRes()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -235,38 +299,24 @@ fun SettingsScreen(
                     HorizontalDivider()
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Engine Mode", style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExecutionBackend.entries.forEach { backend ->
-                                FilterChip(
-                                    selected = settings.executionBackend == backend,
-                                    onClick = { onSelectExecutionBackend(backend) },
-                                    label = { Text(backend.label, maxLines = 1, softWrap = false) },
-                                )
-                            }
-                        }
-                        Text(
-                            text = settings.executionBackend.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    HorizontalDivider()
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Screen Mode", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_screen_mode), style = MaterialTheme.typography.bodyLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             X11Preference.entries.forEach { pref ->
                                 FilterChip(
                                     selected = settings.x11Preference == pref,
                                     onClick = { onSelectX11Preference(pref) },
-                                    label = { Text(pref.label, maxLines = 1, softWrap = false) },
+                                    label = { Text(stringResource(pref.labelRes()), maxLines = 1, softWrap = false) },
                                 )
                             }
                         }
                         Text(
-                            text = if (session.lorieLibraryAvailable) "Built-in screen support available." else "Uses Termux:X11 to show the app window.",
+                            text = stringResource(
+                                if (session.lorieLibraryAvailable) {
+                                    R.string.settings_screen_lorie_ok
+                                } else {
+                                    R.string.settings_screen_termux_only
+                                },
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -275,13 +325,15 @@ fun SettingsScreen(
                     HorizontalDivider()
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Prevent Background Kills (Shizuku)", style = MaterialTheme.typography.bodyLarge)
-                        val shizukuSummary = when {
-                            !session.shizukuStatus.installed -> "Optional: install Shizuku if Android closes the runtime in the background."
-                            !session.shizukuStatus.binderAlive -> "Shizuku is installed but not running. Start Shizuku via Wireless Debugging."
-                            !session.shizukuStatus.permissionGranted -> "Shizuku is running. Tap below to grant permission and apply the fix."
-                            else -> "Shizuku is ready."
-                        }
+                        Text(stringResource(R.string.settings_shizuku_title), style = MaterialTheme.typography.bodyLarge)
+                        val shizukuSummary = stringResource(
+                            when {
+                                !session.shizukuStatus.installed -> R.string.settings_shizuku_not_installed
+                                !session.shizukuStatus.binderAlive -> R.string.settings_shizuku_not_running
+                                !session.shizukuStatus.permissionGranted -> R.string.settings_shizuku_needs_perm
+                                else -> R.string.settings_shizuku_ready
+                            },
+                        )
                         Text(
                             text = shizukuSummary,
                             style = MaterialTheme.typography.bodySmall,
@@ -290,8 +342,11 @@ fun SettingsScreen(
                         if (session.shizukuStatus.lastResult.isNotBlank()) {
                             Text(text = session.shizukuStatus.lastResult, style = MaterialTheme.typography.bodySmall)
                         }
-                        OutlinedButton(onClick = onApplyShizukuFix) {
-                            Text("Apply Background Fix", maxLines = 1, softWrap = false)
+                        OutlinedButton(
+                            onClick = onApplyShizukuFix,
+                            enabled = session.shizukuStatus.installed && session.shizukuStatus.binderAlive,
+                        ) {
+                            Text(stringResource(R.string.settings_shizuku_apply), maxLines = 1, softWrap = false)
                         }
                     }
                 }

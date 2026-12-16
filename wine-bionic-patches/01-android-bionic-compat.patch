@@ -1,0 +1,312 @@
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 1111111..2222222 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4287,15 +4287,24 @@ static void load_arm64ec_module(void)
+     UNICODE_STRING nameW = RTL_CONSTANT_STRING( L"\\Registry\\Machine\\Software\\Microsoft\\Wow64\\amd64" );
+     WCHAR module[64] = L"C:\\windows\\system32\\xtajit64.dll";
+     OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING env_name = RTL_CONSTANT_STRING( L"HODLL64" );
++    UNICODE_STRING env_val;
+     WINE_MODREF *wm;
+     NTSTATUS status;
+     HANDLE key;
++    ULONG dirlen = wcslen( L"C:\\windows\\system32\\" );
+ 
+-    InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL );
+-    if (!NtOpenKey( &key, KEY_READ | KEY_WOW64_64KEY, &attr ))
++    env_val.Length = 0;
++    env_val.MaximumLength = (ARRAY_SIZE(module) - dirlen - 1) * sizeof(WCHAR);
++    env_val.Buffer = module + dirlen;
++    if (!RtlQueryEnvironmentVariable_U( NULL, &env_name, &env_val ) && env_val.Length)
++    {
++        module[dirlen + env_val.Length / sizeof(WCHAR)] = 0;
++    }
++    else if ((InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL ),
++              !NtOpenKey( &key, KEY_READ | KEY_WOW64_64KEY, &attr )))
+     {
+         UNICODE_STRING valueW = RTL_CONSTANT_STRING( L"" );
+-        ULONG dirlen = wcslen( L"C:\\windows\\system32\\" );
+         ULONG size = sizeof(buffer);
+ 
+         if (!NtQueryValueKey( key, &valueW, KeyValuePartialInformation, buffer, size, &size ) && info->Type == REG_SZ)
+diff --git a/dlls/ntdll/unix/env.c b/dlls/ntdll/unix/env.c
+index 1111111..2222222 100644
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -34,5 +34,7 @@
+ #include <fcntl.h>
+ #include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <sys/types.h>
+ #include <sys/ioctl.h>
+ #include <sys/stat.h>
+@@ -735,6 +737,22 @@ static void init_locale(void)
+     setlocale( LC_ALL, "" );
+     if (!unix_to_win_locale( setlocale( LC_CTYPE, NULL ), system_locale )) system_locale[0] = 0;
+     if (!unix_to_win_locale( setlocale( LC_MESSAGES, NULL ), user_locale )) user_locale[0] = 0;
++
++#ifdef __ANDROID__
++    {
++        const char *loc = getenv( "VAGWINE_LOCALE" );
++        if (!loc || !*loc) loc = getenv( "VCDS_LOCALE" );
++        if (!loc || !*loc) loc = getenv( "LC_ALL" );
++        if (!loc || !*loc) loc = getenv( "LANG" );
++        if (loc && *loc)
++        {
++            if (!unix_to_win_locale( loc, system_locale )) strcpy( system_locale, "en-US" );
++            if (!unix_to_win_locale( loc, user_locale )) strcpy( user_locale, system_locale );
++        }
++        if (!system_locale[0]) strcpy( system_locale, "en-US" );
++        if (!user_locale[0]) strcpy( user_locale, system_locale );
++    }
++#endif
+ 
+ #ifdef __APPLE__
+     if (!system_locale[0])
+@@ -826,6 +844,10 @@ void init_environment(void)
+ {
+     USHORT *case_table;
+ 
++#ifdef __ANDROID__
++    setenv( "LC_ALL", "C.UTF-8", 0 );
++#endif
++
+     init_unix_codepage();
+     init_locale();
+ 
+diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
+index 1111111..2222222 100644
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -267,7 +267,11 @@ static const char *get_pe_dir( WORD machine )
+     switch(machine)
+     {
+     case IMAGE_FILE_MACHINE_I386:  return "/i386-windows";
++#ifdef __aarch64__
++    case IMAGE_FILE_MACHINE_AMD64: return "/aarch64-windows";
++#else
+     case IMAGE_FILE_MACHINE_AMD64: return "/x86_64-windows";
++#endif
+     case IMAGE_FILE_MACHINE_ARMNT: return "/arm-windows";
+     case IMAGE_FILE_MACHINE_ARM64: return "/aarch64-windows";
+     default: return "";
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 1111111..2222222 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -184,9 +184,15 @@
+ /* Note: these are Windows limits, you cannot change them. */
+ static void *address_space_start = (void *)0x10000;
+ #ifdef _WIN64
++#ifdef __ANDROID__
++static void *address_space_limit = (void *)0x7fffff0000;  /* top of the total available address space */
++static void *user_space_limit    = (void *)0x7fffff0000;  /* top of the user address space */
++static void *working_set_limit   = (void *)0x7fffff0000;  /* top of the current working set */
++#else
+ static void *address_space_limit = (void *)0x7fffffff0000;  /* top of the total available address space */
+ static void *user_space_limit    = (void *)0x7fffffff0000;  /* top of the user address space */
+ static void *working_set_limit   = (void *)0x7fffffff0000;  /* top of the current working set */
++#endif
+ #else
+ static void *address_space_limit = (void *)0xc0000000;
+ static void *user_space_limit    = (void *)0x7fff0000;
+@@ -285,6 +291,11 @@ static void *anon_mmap_alloc( size_t size, int prot )
+ #ifdef USE_UFFD_WRITEWATCH
+ static void kernel_writewatch_init(void)
+ {
++#ifdef __ANDROID__
++    TRACE( "Kernel writewatches disabled on Android\n" );
++    use_kernel_writewatch = 0;
++    return;
++#else
+     struct uffdio_api uffdio_api;
+ 
+     uffd_fd = syscall( __NR_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY );
+@@ -307,6 +318,7 @@ static void kernel_writewatch_init(void)
+     }
+     use_kernel_writewatch = 1;
+     TRACE( "Using kernel write watches.\n" );
++#endif
+ }
+ 
+ static void kernel_writewatch_reset( void *start, SIZE_T len )
+diff --git a/dlls/wow64/syscall.c b/dlls/wow64/syscall.c
+index 1111111..2222222 100644
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -903,6 +903,26 @@ static HMODULE load_64bit_module( const WCHAR *name )
+     return module;
+ }
+ 
++static DWORD wow64GetEnvironmentVariableW( LPCWSTR name, LPWSTR val, DWORD size )
++{
++    UNICODE_STRING us_name, us_value;
++    NTSTATUS status;
++    DWORD len;
++
++    RtlInitUnicodeString( &us_name, name );
++    us_value.Length = 0;
++    us_value.MaximumLength = (size ? size - 1 : 0) * sizeof(WCHAR);
++    us_value.Buffer = val;
++
++    status = RtlQueryEnvironmentVariable_U( NULL, &us_name, &us_value );
++    len = us_value.Length / sizeof(WCHAR);
++    if (status == STATUS_BUFFER_TOO_SMALL) return len + 1;
++    if (status) return 0;
++    if (!size) return len + 1;
++    val[len] = 0;
++    return len;
++}
++
+ 
+ /**********************************************************************
+  *           get_cpu_dll_name
+@@ -916,6 +936,11 @@ static const WCHAR *get_cpu_dll_name(void)
+     HANDLE key;
+     ULONG size;
+ 
++    WCHAR *cpu_dll = (WCHAR *)buffer;
++    UINT res = wow64GetEnvironmentVariableW( L"HODLL", cpu_dll, ARRAY_SIZE(buffer) );
++    if (res && res < ARRAY_SIZE(buffer))
++        return cpu_dll;
++
+     switch (current_machine)
+     {
+     case IMAGE_FILE_MACHINE_I386:
+diff --git a/dlls/ws2_32/unixlib.c b/dlls/ws2_32/unixlib.c
+index 1111111..2222222 100644
+--- a/dlls/ws2_32/unixlib.c
++++ b/dlls/ws2_32/unixlib.c
+@@ -30,6 +30,9 @@
+ #include <errno.h>
+ #include <pthread.h>
+ #include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
+ #include <unistd.h>
+ #include <sys/types.h>
+ #include <sys/socket.h>
+@@ -693,6 +696,36 @@ static BOOL addrinfo_in_list( const struct WS_addrinfo *list, const struct WS_ad
+     return FALSE;
+ }
+ 
++static BOOL vagwine_is_domain_match( const char *host, const char *domain )
++{
++    size_t hlen, dlen;
++    if (!host || !*host) return FALSE;
++    hlen = strlen( host );
++    while (hlen > 0 && host[hlen - 1] == '.') hlen--;
++    dlen = strlen( domain );
++    if (hlen == dlen && !strncasecmp( host, domain, dlen )) return TRUE;
++    if (hlen > dlen && host[hlen - dlen - 1] == '.' &&
++        !strncasecmp( host + hlen - dlen, domain, dlen )) return TRUE;
++    return FALSE;
++}
++
++static BOOL vagwine_should_block_host( const char *host )
++{
++    const char *block = getenv( "VCDS_BLOCK_ROSSTECH" );
++    const char *allow;
++    if (block && *block)
++    {
++        if (!strcmp( block, "0" )) return FALSE;
++    }
++    else
++    {
++        allow = getenv( "VAGWINE_ALLOW_NET" );
++        if (!allow || !strcmp( allow, "1" )) return FALSE;
++    }
++    return vagwine_is_domain_match( host, "ross-tech.com" ) ||
++           vagwine_is_domain_match( host, "ross-tech.de" );
++}
++
+ static NTSTATUS unix_getaddrinfo( void *args )
+ {
+ #ifdef HAVE_GETADDRINFO
+@@ -704,12 +748,21 @@ static NTSTATUS unix_getaddrinfo( void *args )
+     unsigned int needed_size = 0;
+     int ret;
+ 
++    if (vagwine_should_block_host( params->node ))
++    {
++        TRACE( "blocked update host %s\n", debugstr_a(params->node) );
++        return addrinfo_err_from_unix( EAI_NONAME );
++    }
++
+     /* servname tweak required by OSX and BSD kernels */
+     if (service && !service[0]) service = "0";
+ 
+     if (hints)
+     {
+         unix_hints.ai_flags = addrinfo_flags_to_unix( hints->ai_flags );
++#ifdef __ANDROID__
++        unix_hints.ai_flags &= ~(AI_V4MAPPED | AI_ALL);
++#endif
+ 
+         if (hints->ai_family)
+             unix_hints.ai_family = family_to_unix( hints->ai_family );
+@@ -986,6 +1039,12 @@ static NTSTATUS unix_gethostbyname( void *args )
+     int locerr;
+     int ret;
+ 
++    if (vagwine_should_block_host( params->name ))
++    {
++        TRACE( "blocked update host %s\n", debugstr_a(params->name) );
++        return WSAHOST_NOT_FOUND;
++    }
++
+     if (!(unix_buffer = malloc( unix_size )))
+         return WSAENOBUFS;
+ 
+@@ -1021,6 +1080,12 @@ static NTSTATUS unix_gethostbyname( void *args )
+     struct hostent *unix_host;
+     int ret;
+ 
++    if (vagwine_should_block_host( params->name ))
++    {
++        TRACE( "blocked update host %s\n", debugstr_a(params->name) );
++        return WSAHOST_NOT_FOUND;
++    }
++
+     pthread_mutex_lock( &host_mutex );
+ 
+     if (!(unix_host = gethostbyname( params->name )))
+diff --git a/loader/preloader.c b/loader/preloader.c
+index 1111111..2222222 100644
+--- a/loader/preloader.c
++++ b/loader/preloader.c
+@@ -1449,6 +1449,8 @@ void* wld_start( void **stack )
+             if (preload_info[i].addr >= (void *)0x10000
+ #ifdef __aarch64__
+                 && preload_info[i].addr < (void *)0x7fffffffff /* ARM64 address space might end here*/
++#elif defined(__ANDROID__)
++                && preload_info[i].addr < (void *)0x7fffffffff /* Android VA space limit */
+ #endif
+             )
+                 wld_printf( "preloader: Warning: failed to reserve range %p-%p\n",
+diff --git a/server/unicode.c b/server/unicode.c
+index 1111111..2222222 100644
+--- a/server/unicode.c
++++ b/server/unicode.c
+@@ -349,6 +349,18 @@ struct fd *load_intl_file(void)
+                            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT ))) break;
+         free( path );
+     }
++    if (!fd && getenv( "XDG_DATA_DIRS" ))
++    {
++        const char *share_dir = getenv( "XDG_DATA_DIRS" );
++        if (share_dir && *share_dir &&
++            asprintf( &path, "%s/wine/nls/l_intl.nls", share_dir ) != -1)
++        {
++            fd = open_fd( NULL, path, nt_name, O_RDONLY, &mode, FILE_READ_DATA,
++                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT );
++            free( path );
++        }
++    }
+     if (!fd) fatal_error( "failed to load l_intl.nls\n" );
+     unix_fd = get_unix_fd( fd );
+     /* read initial offset */

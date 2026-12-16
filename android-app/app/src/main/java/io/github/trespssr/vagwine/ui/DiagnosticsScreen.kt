@@ -21,10 +21,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.SessionState
 
@@ -48,6 +50,8 @@ fun DiagnosticsScreen(
         }
     }
 
+    val hasLogs = logLines.isNotEmpty()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -60,29 +64,32 @@ fun DiagnosticsScreen(
         ) {
             Button(
                 onClick = onRunProbe,
-                enabled = !session.isBusy,
+                enabled = !session.isBusy && session.nonRootRuntimeReady,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Text("Run Check", maxLines = 1, softWrap = false)
+                Text(stringResource(R.string.diag_run_check), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = onShareLog,
+                enabled = hasLogs,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Text("Share", maxLines = 1, softWrap = false)
+                Text(stringResource(R.string.diag_share), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = onExportLog,
+                enabled = hasLogs,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Text("Save", maxLines = 1, softWrap = false)
+                Text(stringResource(R.string.diag_save), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = onClearLog,
+                enabled = hasLogs,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Text("Clear", maxLines = 1, softWrap = false)
+                Text(stringResource(R.string.diag_clear), maxLines = 1, softWrap = false)
             }
         }
 
@@ -93,12 +100,14 @@ fun DiagnosticsScreen(
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "System Check",
+                        text = stringResource(R.string.diag_probe_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     session.probeStages.forEach { st ->
-                        val mark = if (st.passed) "PASS" else "FAIL"
+                        val mark = stringResource(
+                            if (st.passed) R.string.diag_probe_pass else R.string.diag_probe_fail,
+                        )
                         Text(
                             text = "${st.stage}. [$mark] ${st.name}: ${st.detail}",
                             style = MaterialTheme.typography.bodySmall,
@@ -140,7 +149,7 @@ fun DiagnosticsScreen(
             if (logLines.isEmpty()) {
                 item {
                     Text(
-                        text = "No logs yet. Tap Run Check to test your setup, or tap Launch on Home.",
+                        text = stringResource(R.string.diag_empty_logs),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

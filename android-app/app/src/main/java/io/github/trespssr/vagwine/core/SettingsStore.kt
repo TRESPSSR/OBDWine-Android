@@ -3,6 +3,7 @@ package io.github.trespssr.vagwine.core
 import android.content.Context
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
+import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
@@ -21,6 +22,9 @@ class SettingsStore(context: Context) {
         executionBackend = ExecutionBackend.fromId(
             prefs.getString(KEY_EXEC_BACKEND, ExecutionBackend.DIRECT_GLIBC.id),
         ),
+        cpuTranslator = CpuTranslator.fromId(
+            prefs.getString(KEY_CPU_TRANSLATOR, CpuTranslator.WOWBOX64.id),
+        ),
         diagnosticPreset = DiagnosticPreset.fromId(
             prefs.getString(KEY_DIAG_PRESET, DiagnosticPreset.NORMAL.id),
         ),
@@ -38,6 +42,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_ALLOW_NET, settings.allowNet)
             .putString(KEY_X11_PREF, settings.x11Preference.id)
             .putString(KEY_EXEC_BACKEND, settings.executionBackend.id)
+            .putString(KEY_CPU_TRANSLATOR, settings.cpuTranslator.id)
             .putString(KEY_DIAG_PRESET, settings.diagnosticPreset.id)
             .putString(KEY_LOCALE_MODE, settings.localeMode.id)
             .apply()
@@ -52,6 +57,7 @@ class SettingsStore(context: Context) {
         const val KEY_ALLOW_NET = "allow_net"
         const val KEY_X11_PREF = "x11_preference"
         const val KEY_EXEC_BACKEND = "execution_backend"
+        const val KEY_CPU_TRANSLATOR = "cpu_translator"
         const val KEY_DIAG_PRESET = "diagnostic_preset"
         const val KEY_LOCALE_MODE = "locale_mode"
     }
