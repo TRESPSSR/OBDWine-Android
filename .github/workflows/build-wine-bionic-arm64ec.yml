@@ -96,19 +96,20 @@ jobs:
           test "$ACTUAL_SHA" = "${WINE_COMMIT}"
           bash wine-bionic-patches/apply-and-verify.sh "$HOME/wine-src"
 
-      - name: Setup ccache
-        uses: actions/cache@v4
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
-          key: ccache-wine-11.18-${{ hashFiles('wine-bionic-patches/**') }}
-          restore-keys: ccache-wine-11.18-
-          save-always: true
+          key: ccache-wine-11.18-${{ hashFiles('wine-bionic-patches/**') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-wine-11.18-${{ hashFiles('wine-bionic-patches/**') }}-
+            ccache-wine-11.18-
 
       - name: Build host wine-tools
         run: |
           mkdir -p "$HOME/wine-tools"
           cd "$HOME/wine-tools"
-          "$HOME/wine-src/configure" --enable-win64 --without-x --without-freetype
+          "$HOME/wine-src/configure" --enable-win64 --without-x --with-freetype
           make -j"$(nproc)" __tooldeps__ nls/locale.nls
           mkdir -p "$HOME/wine-tools/nls"
           ln -sf "$HOME/wine-src/nls/"*.nls "$HOME/wine-tools/nls/"
@@ -205,6 +206,13 @@ jobs:
 
           make -j"$(nproc)"
           make install
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-wine-11.18-${{ hashFiles('wine-bionic-patches/**') }}-${{ github.run_id }}
 
       - name: Stage dependencies, CPU emulator DLLs, fonts, XKB, and verify 16 KB alignment
         run: |
@@ -372,7 +380,7 @@ jobs:
           find "$STAGE_DIR/lib" -name '*.a' -delete
 
           mkdir -p "$HOME/dist"
-          tar -C "$STAGE_DIR" -cJf "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" .
+          XZ_OPT="-T0 -6" tar -C "$STAGE_DIR" -cJf "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" .
           (cd "$HOME/dist" && sha256sum vagwine-11.18-bionic-arm64ec.tar.xz > vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
           ls -lh "$HOME/dist"
           cat "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256"
