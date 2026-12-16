@@ -303,12 +303,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SHA=$(awk '{print $1}' "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256")
-          NOTES="Native Android Bionic ARM64EC Wine 11.18 bundle (commit \`${{ github.sha }}\`).
-
-- Wine source: \`wine-11.18\` (\`${WINE_COMMIT}\`)
-- CPU translators: \`wowbox64.dll\`, \`libwow64fex.dll\`, \`libarm64ecfex.dll\`
-- Built-in \`winebus.so\` Android USB HID broker (\`VCDS_HID_SOCK\`) & \`ws2_32\` DNS filter (\`VCDS_BLOCK_ROSSTECH\`)
-- SHA-256: \`${SHA}\`"
+          NOTES=$(printf '%s\n' \
+            "Native Android Bionic ARM64EC Wine 11.18 bundle (commit \`${{ github.sha }}\`)." \
+            "" \
+            "- Wine source: \`wine-11.18\` (\`${WINE_COMMIT}\`)" \
+            "- CPU translators: \`wowbox64.dll\`, \`libwow64fex.dll\`, \`libarm64ecfex.dll\`" \
+            "- Built-in \`winebus.so\` Android USB HID broker (\`VCDS_HID_SOCK\`) & \`ws2_32\` DNS filter (\`VCDS_BLOCK_ROSSTECH\`)" \
+            "- SHA-256: \`${SHA}\`")
           if gh release view runtime-bionic-11.18 >/dev/null 2>&1; then
             gh release upload runtime-bionic-11.18 \
               "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" \
