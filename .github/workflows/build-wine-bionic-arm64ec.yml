@@ -108,8 +108,10 @@ jobs:
           mkdir -p "$HOME/wine-tools"
           cd "$HOME/wine-tools"
           "$HOME/wine-src/configure" --enable-win64 --without-x --without-freetype
-          make -j"$(nproc)" __tooldeps__
-          ln -sfn "$HOME/wine-src/nls" "$HOME/wine-tools/nls"
+          make -j"$(nproc)" __tooldeps__ nls/locale.nls
+          mkdir -p "$HOME/wine-tools/nls"
+          ln -sf "$HOME/wine-src/nls/"*.nls "$HOME/wine-tools/nls/"
+          test -s "$HOME/wine-tools/nls/locale.nls"
 
       - name: Configure and build Wine 11.18 Bionic ARM64EC
         run: |
@@ -185,7 +187,6 @@ jobs:
             --without-sane \
             --without-v4l2 \
             --without-xshm \
-            --without-unwind \
             --without-inotify
 
           make -j"$(nproc)"
@@ -204,13 +205,83 @@ jobs:
           # Bundle minimal Bionic shared libraries needed by Wine X11/freetype/fontconfig
           BUNDLE_LIBS=(
             libX11.so libXext.so libXrender.so libXrandr.so libXcursor.so libXi.so libXfixes.so
+            libXcomposite.so libXinerama.so libXxf86vm.so libandroid-shmem.so
             libxcb.so libXau.so libXdmcp.so libfreetype.so libfontconfig.so libexpat.so
             libpng16.so libbz2.so libbrotlidec.so libbrotlicommon.so libharfbuzz.so
-            libglib-2.0.so libpcre2-8.so libiconv.so libandroid-support.so libz.so
+            libglib-2.0.so libpcre2-8.so libiconv.so libandroid-support.so
           )
           for libname in "${BUNDLE_LIBS[@]}"; do
             find "$SYSROOT_USR/lib" -maxdepth 1 \( -name "${libname}*" \) -exec cp -a {} "$STAGE_DIR/lib/" \; || true
           done
+
+          # Resolve transitive DT_NEEDED shared libraries from termuxfs sysroot
+          python3 - "$STAGE_DIR" "$SYSROOT_USR/lib" << 'PYEOF'
+          import os, shutil, subprocess, sys
+
+          stage_dir, sysroot_lib = sys.argv[1], sys.argv[2]
+          stage_lib = os.path.join(stage_dir, 'lib')
+          android_sys_libs = {
+              'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libz.so',
+              'libandroid.so', 'libstdc++.so', 'libOpenSLES.so',
+              'libEGL.so', 'libGLESv2.so', 'libvulkan.so', 'libnativewindow.so',
+          }
+          scan_roots = [os.path.join(stage_dir, 'bin'), os.path.join(stage_dir, 'lib', 'wine'), stage_lib]
+          visited = set()
+          copied = []
+          missing = set()
+
+          def read_needed(path):
+              out = subprocess.check_output(['readelf', '-d', path], text=True, stderr=subprocess.DEVNULL)
+              deps = []
+              for line in out.splitlines():
+                  if '(NEEDED)' in line and '[' in line and ']' in line:
+                      deps.append(line.split('[', 1)[1].split(']', 1)[0])
+              return deps
+
+          def is_aarch64_elf(path):
+              if os.path.islink(path) or not os.path.isfile(path):
+                  return False
+              fn = os.path.basename(path)
+              if fn.endswith(('.dll', '.exe', '.a', '.ttf', '.nls')):
+                  return False
+              with open(path, 'rb') as fp:
+                  return fp.read(4) == b'\x7fELF'
+
+          queue = []
+          for r in scan_roots:
+              if not os.path.isdir(r):
+                  continue
+              for dp, _, files in os.walk(r):
+                  for fn in files:
+                      p = os.path.join(dp, fn)
+                      if is_aarch64_elf(p):
+                          queue.append(p)
+
+          while queue:
+              elf = queue.pop(0)
+              if elf in visited:
+                  continue
+              visited.add(elf)
+              for dep in read_needed(elf):
+                  if dep in android_sys_libs:
+                      continue
+                  dst = os.path.join(stage_lib, dep)
+                  if os.path.exists(dst):
+                      if os.path.isfile(dst) and dst not in visited:
+                          queue.append(dst)
+                      continue
+                  src = os.path.join(sysroot_lib, dep)
+                  if os.path.exists(src):
+                      real_src = os.path.realpath(src)
+                      shutil.copy2(real_src, os.path.join(stage_lib, dep))
+                      copied.append(dep)
+                      queue.append(dst)
+                  else:
+                      missing.add(dep)
+
+          print("Transitive DT_NEEDED copied:", ", ".join(sorted(copied)) or "none")
+          print("Unresolved non-system DT_NEEDED:", ", ".join(sorted(missing)) or "none")
+          PYEOF
 
           # Inspect libxcb Unix socket path behavior
           echo "=== Checking libxcb Unix socket behavior ==="
