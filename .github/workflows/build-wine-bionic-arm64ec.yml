@@ -109,6 +109,7 @@ jobs:
           cd "$HOME/wine-tools"
           "$HOME/wine-src/configure" --enable-win64 --without-x --without-freetype
           make -j"$(nproc)" __tooldeps__
+          ln -sfn "$HOME/wine-src/nls" "$HOME/wine-tools/nls"
 
       - name: Configure and build Wine 11.18 Bionic ARM64EC
         run: |
