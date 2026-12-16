@@ -13,7 +13,7 @@ index 1111111..2222222 100644
      HANDLE key;
 +    ULONG dirlen = wcslen( L"C:\\windows\\system32\\" );
  
--    InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL );
+     InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL );
 -    if (!NtOpenKey( &key, KEY_READ | KEY_WOW64_64KEY, &attr ))
 +    env_val.Length = 0;
 +    env_val.MaximumLength = (ARRAY_SIZE(module) - dirlen - 1) * sizeof(WCHAR);
@@ -22,8 +22,7 @@ index 1111111..2222222 100644
 +    {
 +        module[dirlen + env_val.Length / sizeof(WCHAR)] = 0;
 +    }
-+    else if ((InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL ),
-+              !NtOpenKey( &key, KEY_READ | KEY_WOW64_64KEY, &attr )))
++    else if (!NtOpenKey( &key, KEY_READ | KEY_WOW64_64KEY, &attr ))
      {
          UNICODE_STRING valueW = RTL_CONSTANT_STRING( L"" );
 -        ULONG dirlen = wcslen( L"C:\\windows\\system32\\" );
