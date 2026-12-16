@@ -114,6 +114,18 @@ class TermuxX11Host : X11Host {
         return null
     }
 
+    override fun bringToForeground(context: Context) {
+        try {
+            val intent = Intent().apply {
+                setClassName(TERMUX_X11_PKG, "$TERMUX_X11_PKG.MainActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // User can tap Termux:X11 or Display tab if background activity start is blocked.
+        }
+    }
+
     override suspend fun stopDisplay(session: X11Session) {
         if (!session.startedByUs) return
         val tmpDir = session.socketDir.substringBeforeLast("/.X11-unix")
