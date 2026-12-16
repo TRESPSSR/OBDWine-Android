@@ -1,0 +1,116 @@
+name: android-apk
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shell-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check bash syntax and shellcheck
+        run: |
+          bash -n android-app/native-shims/build-shims.sh
+          shellcheck android-app/native-shims/build-shims.sh
+
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Box64/glibc and Win32 PE shims against Debian Bookworm (glibc 2.36)
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work debian:bookworm-slim bash -lc '
+            apt-get update &&
+            apt-get install -y --no-install-recommends gcc libc6-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 python3 binutils &&
+            ./android-app/native-shims/build-shims.sh
+          '
+
+      - name: Test, lint, and build debug APK
+        working-directory: android-app
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+
+      - name: Verify 16 KB APK alignment and ELF headers
+        run: |
+          python3 - <<'PY'
+          import struct, sys, zipfile
+
+          apk_path = "android-app/app/build/outputs/apk/debug/app-debug.apk"
+          with zipfile.ZipFile(apk_path, "r") as zf, open(apk_path, "rb") as raw:
+              libs = [info for info in zf.infolist() if info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")]
+              if not libs:
+                  raise SystemExit("No arm64-v8a .so files found in APK")
+              for info in libs:
+                  if info.compress_type != zipfile.ZIP_STORED:
+                      raise SystemExit(f"{info.filename}: expected ZIP_STORED (0), got {info.compress_type}")
+                  raw.seek(info.header_offset)
+                  sig, _ver, _flags, _comp, _mtime, _mdate, _crc, _csize, _usize, fname_len, extra_len = struct.unpack("<IHHHHHIIIHH", raw.read(30))
+                  if sig != 0x04034B50:
+                      raise SystemExit(f"{info.filename}: bad local file header signature {sig:#x}")
+                  data_offset = info.header_offset + 30 + fname_len + extra_len
+                  if data_offset % 16384 != 0:
+                      raise SystemExit(f"{info.filename}: data_offset {data_offset:#x} is not 16 KB aligned")
+
+                  elf = zf.read(info.filename)
+                  if elf[:4] != b"\x7fELF" or elf[4] != 2:
+                      raise SystemExit(f"{info.filename}: not a valid ELF64 binary")
+                  e_phoff = struct.unpack_from("<Q", elf, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from("<HH", elf, 54)
+                  loads = []
+                  relros = []
+                  for i in range(e_phnum):
+                      off = e_phoff + i * e_phentsize
+                      p_type, _p_flags, p_offset, p_vaddr, _p_paddr, _p_filesz, p_memsz, p_align = struct.unpack_from("<IIQQQQQQ", elf, off)
+                      if p_type == 1:
+                          if p_align < 16384:
+                              raise SystemExit(f"{info.filename}: PT_LOAD p_align={p_align:#x} < 0x4000")
+                          if (p_offset % 16384) != (p_vaddr % 16384):
+                              raise SystemExit(f"{info.filename}: PT_LOAD p_offset%16k={p_offset % 16384:#x} != p_vaddr%16k={p_vaddr % 16384:#x}")
+                          loads.append((p_vaddr, p_vaddr + p_memsz))
+                      elif p_type == 0x6474E552:
+                          relros.append((p_vaddr, p_vaddr + p_memsz))
+                  for r_start, r_end in relros:
+                      if not any(l_start <= r_start and r_end <= l_end for l_start, l_end in loads):
+                          raise SystemExit(f"{info.filename}: PT_GNU_RELRO [{r_start:#x}, {r_end:#x}] exceeds PT_LOAD {loads}")
+                      relro_page_end = (r_end + 16383) & ~16383
+                      for l_start, l_end in loads:
+                          if l_end > r_end and l_start < relro_page_end:
+                              raise SystemExit(
+                                  f"{info.filename}: PT_GNU_RELRO end {r_end:#x} shares 16 KB page (< {relro_page_end:#x}) with LOAD [{l_start:#x}, {l_end:#x}]"
+                              )
+                  print(f"OK {info.filename}: STORED offset={data_offset:#x} loads={len(loads)} relro={len(relros)}")
+          PY
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vagwine-android-debug-apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports
+          path: |
+            android-app/app/build/reports/
+            android-app/app/build/test-results/
+          if-no-files-found: ignore

@@ -1,0 +1,1161 @@
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef PVOID FT_HANDLE;
+typedef ULONG FT_STATUS;
+typedef ULONG FT_DEVICE;
+
+enum {
+    FT_OK = 0,
+    FT_INVALID_HANDLE = 1,
+    FT_DEVICE_NOT_FOUND = 2,
+    FT_DEVICE_NOT_OPENED = 3,
+    FT_IO_ERROR = 4,
+    FT_INSUFFICIENT_RESOURCES = 5,
+    FT_INVALID_PARAMETER = 6,
+    FT_INVALID_BAUD_RATE = 7,
+    FT_NOT_SUPPORTED = 17,
+    FT_OTHER_ERROR = 18
+};
+
+#define FT_LIST_NUMBER_ONLY 0x80000000u
+#define FT_LIST_BY_INDEX    0x40000000u
+#define FT_LIST_ALL         0x20000000u
+#define FT_OPEN_BY_SERIAL_NUMBER 1u
+#define FT_OPEN_BY_DESCRIPTION   2u
+#define FT_OPEN_BY_LOCATION      4u
+
+#define FT_EVENT_RXCHAR 1u
+#define FT_EVENT_MODEM_STATUS 2u
+
+#define RPC_MAGIC 0x56465444u /* "VFTD" */
+
+enum {
+    CMD_LIST_INFO        = 0x01,
+    CMD_OPEN             = 0x02,
+    CMD_CLOSE            = 0x03,
+    CMD_RESET            = 0x04,
+    CMD_PURGE            = 0x05,
+    CMD_SET_BAUD         = 0x06,
+    CMD_SET_DIVISOR      = 0x07,
+    CMD_SET_DATA         = 0x08,
+    CMD_SET_FLOW         = 0x09,
+    CMD_SET_MODEM_CTRL   = 0x0A,
+    CMD_SET_LATENCY      = 0x0B,
+    CMD_GET_LATENCY      = 0x0C,
+    CMD_SET_CHARS        = 0x0D,
+    CMD_SET_BITMODE      = 0x0E,
+    CMD_GET_BITMODE      = 0x0F,
+    CMD_GET_MODEM_STATUS = 0x10,
+    CMD_GET_STATUS       = 0x11,
+    CMD_READ             = 0x12,
+    CMD_WRITE            = 0x13,
+    CMD_READ_EE          = 0x14,
+    CMD_WAIT_EVENT       = 0x15
+};
+
+#pragma pack(push, 1)
+typedef struct {
+    uint32_t magic;
+    uint16_t cmd;
+    uint16_t flags;
+    uint32_t handle;
+    uint32_t len;
+} RpcReqHeader;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t status;
+    uint32_t len;
+} RpcRespHeader;
+
+typedef struct {
+    uint32_t count;
+    uint32_t flags;
+    uint32_t type;
+    uint32_t id;
+    uint32_t loc_id;
+    char serial[16];
+    char description[64];
+} RpcDeviceInfoPayload;
+#pragma pack(pop)
+
+typedef struct {
+    DWORD Flags;
+    DWORD Type;
+    DWORD ID;
+    DWORD LocId;
+    char SerialNumber[16];
+    char Description[64];
+    FT_HANDLE ftHandle;
+} FT_DEVICE_LIST_INFO_NODE_COMPAT;
+
+typedef struct {
+    DWORD Signature1;
+    DWORD Signature2;
+    DWORD Version;
+    WORD VendorId;
+    WORD ProductId;
+    char *Manufacturer;
+    char *ManufacturerId;
+    char *Description;
+    char *SerialNumber;
+    WORD MaxPower;
+    WORD PnP;
+    WORD SelfPowered;
+    WORD RemoteWakeup;
+} FT_PROGRAM_DATA_COMPAT;
+
+#define MAX_FT_SLOTS 16u
+#define RX_BUF_CAP 65536u
+#define FT_HANDLE_TAG_MASK 0xFFFF0000u
+#define FT_HANDLE_TAG_VAL  0x46540000u
+
+typedef struct FtDeviceCtx {
+    int in_use;
+    int cs_inited;
+    uint32_t slot_idx;
+    uint32_t gen;
+    uint32_t broker_handle;
+    SOCKET ctrl_sock;
+    SOCKET rx_sock;
+    SOCKET ev_sock;
+    CRITICAL_SECTION ctrl_cs;
+    CRITICAL_SECTION rx_cs;
+    CRITICAL_SECTION ev_cs;
+    DWORD read_timeout_ms;
+    DWORD write_timeout_ms;
+    HANDLE event_handle;
+    DWORD event_mask;
+    volatile LONG closing;
+    HANDLE event_thread;
+    uint32_t rx_head;
+    uint32_t rx_tail;
+    uint32_t rx_count;
+    uint8_t rx_buf[RX_BUF_CAP];
+    uint8_t rx_rpc_buf[RX_BUF_CAP];
+} FtDeviceCtx;
+
+static CRITICAL_SECTION g_lock;
+static FtDeviceCtx g_slots[MAX_FT_SLOTS];
+static volatile LONG g_wsa_ready = 0;
+static volatile LONG g_debug_enabled = -1;
+
+static void copy_cstr_bounded(char *dst, const char *src, size_t max_bytes) {
+    if (!dst || max_bytes == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t len = strnlen(src, max_bytes - 1);
+    if (len > 0) memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+static FT_HANDLE encode_handle(uint32_t slot, uint32_t gen) {
+    uint32_t val = FT_HANDLE_TAG_VAL | ((gen & 0xFFFu) << 4) | (slot & 0xFu);
+    return (FT_HANDLE)(uintptr_t)val;
+}
+
+static FtDeviceCtx *lookup_handle(FT_HANDLE h) {
+    if (!h || h == INVALID_HANDLE_VALUE) return NULL;
+    uint64_t raw64 = (uint64_t)(uintptr_t)h;
+    if ((raw64 >> 32) != 0) return NULL;
+    uint32_t val = (uint32_t)raw64;
+    if ((val & FT_HANDLE_TAG_MASK) != FT_HANDLE_TAG_VAL) return NULL;
+    uint32_t slot = val & 0xFu;
+    uint32_t gen = (val >> 4) & 0xFFFu;
+    if (slot >= MAX_FT_SLOTS || gen == 0u) return NULL;
+    FtDeviceCtx *ctx = &g_slots[slot];
+    if (!ctx->in_use || ctx->closing || ctx->gen != gen) return NULL;
+    return ctx;
+}
+
+static void local_rx_clear(FtDeviceCtx *ctx) {
+    ctx->rx_head = 0;
+    ctx->rx_tail = 0;
+    ctx->rx_count = 0;
+}
+
+static uint32_t local_rx_pop(FtDeviceCtx *ctx, uint8_t *dst, uint32_t want) {
+    uint32_t n = (want < ctx->rx_count) ? want : ctx->rx_count;
+    if (n == 0) return 0;
+    uint32_t first = RX_BUF_CAP - ctx->rx_head;
+    if (n < first) first = n;
+    memcpy(dst, ctx->rx_buf + ctx->rx_head, first);
+    uint32_t second = n - first;
+    if (second > 0) {
+        memcpy(dst + first, ctx->rx_buf, second);
+    }
+    ctx->rx_head = (ctx->rx_head + n) % RX_BUF_CAP;
+    ctx->rx_count -= n;
+    return n;
+}
+
+static void local_rx_push(FtDeviceCtx *ctx, const uint8_t *src, uint32_t len) {
+    if (len == 0) return;
+    if (len >= RX_BUF_CAP) {
+        src += (len - RX_BUF_CAP);
+        len = RX_BUF_CAP;
+        local_rx_clear(ctx);
+    } else if (ctx->rx_count + len > RX_BUF_CAP) {
+        uint32_t drop = ctx->rx_count + len - RX_BUF_CAP;
+        ctx->rx_head = (ctx->rx_head + drop) % RX_BUF_CAP;
+        ctx->rx_count -= drop;
+    }
+    uint32_t first = RX_BUF_CAP - ctx->rx_tail;
+    if (len < first) first = len;
+    memcpy(ctx->rx_buf + ctx->rx_tail, src, first);
+    uint32_t second = len - first;
+    if (second > 0) {
+        memcpy(ctx->rx_buf, src + first, second);
+    }
+    ctx->rx_tail = (ctx->rx_tail + len) % RX_BUF_CAP;
+    ctx->rx_count += len;
+}
+
+static int debug_on(void) {
+    LONG cur = g_debug_enabled;
+    if (cur >= 0) return (int)cur;
+    char buf[16] = {0};
+    DWORD n = GetEnvironmentVariableA("VAGWINE_FTDI_DEBUG", buf, sizeof(buf));
+    int on = (n > 0 && buf[0] == '1') ? 1 : 0;
+    g_debug_enabled = on;
+    return on;
+}
+
+static uint16_t get_broker_port(void) {
+    char buf[32] = {0};
+    DWORD n = GetEnvironmentVariableA("VAGWINE_FTDI_PORT", buf, sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) return 0;
+    unsigned long port = strtoul(buf, NULL, 10);
+    if (port == 0 || port > 65535) return 0;
+    return (uint16_t)port;
+}
+
+static void ensure_wsa(void) {
+    if (InterlockedCompareExchange(&g_wsa_ready, 1, 0) == 0) {
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+    }
+}
+
+static SOCKET connect_broker(void) {
+    uint16_t port = get_broker_port();
+    if (port == 0) return INVALID_SOCKET;
+    ensure_wsa();
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return INVALID_SOCKET;
+    BOOL one = TRUE;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        closesocket(s);
+        return INVALID_SOCKET;
+    }
+    return s;
+}
+
+static int send_all(SOCKET s, const void *buf, uint32_t len) {
+    const char *p = (const char *)buf;
+    uint32_t off = 0;
+    while (off < len) {
+        int n = send(s, p + off, (int)(len - off), 0);
+        if (n <= 0) return -1;
+        off += (uint32_t)n;
+    }
+    return 0;
+}
+
+static int recv_all(SOCKET s, void *buf, uint32_t len) {
+    char *p = (char *)buf;
+    uint32_t off = 0;
+    while (off < len) {
+        int n = recv(s, p + off, (int)(len - off), 0);
+        if (n <= 0) return -1;
+        off += (uint32_t)n;
+    }
+    return 0;
+}
+
+static FT_STATUS rpc_call_sock(
+    SOCKET s,
+    uint16_t cmd,
+    uint16_t flags,
+    uint32_t handle,
+    const void *req_payload,
+    uint32_t req_len,
+    void *resp_buf,
+    uint32_t resp_cap,
+    uint32_t *out_resp_len
+) {
+    if (s == INVALID_SOCKET) return FT_DEVICE_NOT_FOUND;
+    RpcReqHeader req;
+    req.magic = RPC_MAGIC;
+    req.cmd = cmd;
+    req.flags = flags;
+    req.handle = handle;
+    req.len = req_len;
+    if (send_all(s, &req, sizeof(req)) != 0) return FT_IO_ERROR;
+    if (req_len > 0 && req_payload != NULL) {
+        if (send_all(s, req_payload, req_len) != 0) return FT_IO_ERROR;
+    }
+    RpcRespHeader resp;
+    if (recv_all(s, &resp, sizeof(resp)) != 0) return FT_IO_ERROR;
+    if (resp.magic != RPC_MAGIC) return FT_IO_ERROR;
+    uint32_t to_read = resp.len;
+    uint32_t copied = 0;
+    if (to_read > 0) {
+        uint32_t direct = (resp_buf != NULL && resp_cap > 0) ? (to_read < resp_cap ? to_read : resp_cap) : 0;
+        if (direct > 0) {
+            if (recv_all(s, resp_buf, direct) != 0) return FT_IO_ERROR;
+            copied = direct;
+        }
+        uint32_t rem = to_read - direct;
+        char drain[256];
+        while (rem > 0) {
+            uint32_t chunk = rem < sizeof(drain) ? rem : (uint32_t)sizeof(drain);
+            if (recv_all(s, drain, chunk) != 0) return FT_IO_ERROR;
+            rem -= chunk;
+        }
+    }
+    if (out_resp_len) *out_resp_len = copied;
+    return (FT_STATUS)resp.status;
+}
+
+static FT_STATUS rpc_oneshot(
+    uint16_t cmd,
+    uint16_t flags,
+    uint32_t handle,
+    const void *req_payload,
+    uint32_t req_len,
+    void *resp_buf,
+    uint32_t resp_cap,
+    uint32_t *out_resp_len
+) {
+    EnterCriticalSection(&g_lock);
+    SOCKET s = connect_broker();
+    if (s == INVALID_SOCKET) {
+        LeaveCriticalSection(&g_lock);
+        return FT_DEVICE_NOT_FOUND;
+    }
+    FT_STATUS st = rpc_call_sock(s, cmd, flags, handle, req_payload, req_len, resp_buf, resp_cap, out_resp_len);
+    closesocket(s);
+    LeaveCriticalSection(&g_lock);
+    return st;
+}
+
+static FT_STATUS rpc_ctrl(
+    FtDeviceCtx *ctx,
+    uint16_t cmd,
+    uint16_t flags,
+    const void *req_payload,
+    uint32_t req_len,
+    void *resp_buf,
+    uint32_t resp_cap,
+    uint32_t *out_resp_len
+) {
+    if (!ctx) return FT_INVALID_HANDLE;
+    EnterCriticalSection(&ctx->ctrl_cs);
+    if (ctx->ctrl_sock == INVALID_SOCKET) {
+        ctx->ctrl_sock = connect_broker();
+    }
+    FT_STATUS st = rpc_call_sock(ctx->ctrl_sock, cmd, flags, ctx->broker_handle, req_payload, req_len, resp_buf, resp_cap, out_resp_len);
+    if (st == FT_IO_ERROR && ctx->ctrl_sock != INVALID_SOCKET) {
+        closesocket(ctx->ctrl_sock);
+        ctx->ctrl_sock = INVALID_SOCKET;
+    }
+    LeaveCriticalSection(&ctx->ctrl_cs);
+    return st;
+}
+
+static DWORD WINAPI event_watch_thread(LPVOID arg) {
+    FtDeviceCtx *ctx = (FtDeviceCtx *)arg;
+    while (!ctx->closing) {
+        EnterCriticalSection(&ctx->rx_cs);
+        uint32_t local_rx = ctx->rx_count;
+        LeaveCriticalSection(&ctx->rx_cs);
+
+        EnterCriticalSection(&ctx->ev_cs);
+        HANDLE ev = ctx->event_handle;
+        DWORD mask = ctx->event_mask;
+        if (!ev || mask == 0) {
+            LeaveCriticalSection(&ctx->ev_cs);
+            Sleep(25);
+            continue;
+        }
+        if ((mask & FT_EVENT_RXCHAR) && local_rx > 0) {
+            LeaveCriticalSection(&ctx->ev_cs);
+            SetEvent(ev);
+            Sleep(10);
+            continue;
+        }
+        if (ctx->ev_sock == INVALID_SOCKET) {
+            ctx->ev_sock = connect_broker();
+        }
+        SOCKET s = ctx->ev_sock;
+        LeaveCriticalSection(&ctx->ev_cs);
+        if (s == INVALID_SOCKET) {
+            Sleep(50);
+            continue;
+        }
+        uint32_t wait_req[2] = {mask, 200u};
+        uint32_t signaled_mask = 0;
+        uint32_t rlen = 0;
+        FT_STATUS st = rpc_call_sock(s, CMD_WAIT_EVENT, 0, ctx->broker_handle, wait_req, sizeof(wait_req), &signaled_mask, sizeof(signaled_mask), &rlen);
+        if (ctx->closing) break;
+        if (st == FT_OK && rlen == 4 && (signaled_mask & mask)) {
+            SetEvent(ev);
+        } else if (st == FT_IO_ERROR) {
+            EnterCriticalSection(&ctx->ev_cs);
+            if (ctx->ev_sock != INVALID_SOCKET) {
+                closesocket(ctx->ev_sock);
+                ctx->ev_sock = INVALID_SOCKET;
+            }
+            LeaveCriticalSection(&ctx->ev_cs);
+            Sleep(25);
+        }
+    }
+    return 0;
+}
+
+static FT_STATUS query_device_info(RpcDeviceInfoPayload *info) {
+    memset(info, 0, sizeof(*info));
+    uint32_t rlen = 0;
+    FT_STATUS st = rpc_oneshot(CMD_LIST_INFO, 0, 0, NULL, 0, info, sizeof(*info), &rlen);
+    if (st != FT_OK || rlen < sizeof(*info)) return st != FT_OK ? st : FT_DEVICE_NOT_FOUND;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_CreateDeviceInfoList(LPDWORD lpdwNumDevs) {
+    if (!lpdwNumDevs) return FT_INVALID_PARAMETER;
+    RpcDeviceInfoPayload info;
+    FT_STATUS st = query_device_info(&info);
+    if (st != FT_OK) {
+        *lpdwNumDevs = 0;
+        return FT_OK;
+    }
+    *lpdwNumDevs = info.count;
+    if (debug_on()) {
+        OutputDebugStringA("[vagwine-ftd2xx] FT_CreateDeviceInfoList\n");
+    }
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_GetDeviceInfoList(FT_DEVICE_LIST_INFO_NODE_COMPAT *pDest, LPDWORD lpdwNumDevs) {
+    if (!lpdwNumDevs) return FT_INVALID_PARAMETER;
+    RpcDeviceInfoPayload info;
+    if (query_device_info(&info) != FT_OK || info.count == 0) {
+        *lpdwNumDevs = 0;
+        return FT_OK;
+    }
+    if (pDest && *lpdwNumDevs >= 1) {
+        memset(pDest, 0, sizeof(*pDest));
+        pDest[0].Flags = info.flags;
+        pDest[0].Type = info.type;
+        pDest[0].ID = info.id;
+        pDest[0].LocId = info.loc_id;
+        copy_cstr_bounded(pDest[0].SerialNumber, info.serial, sizeof(pDest[0].SerialNumber));
+        copy_cstr_bounded(pDest[0].Description, info.description, sizeof(pDest[0].Description));
+    }
+    *lpdwNumDevs = info.count;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_GetDeviceInfoDetail(
+    DWORD dwIndex,
+    LPDWORD lpdwFlags,
+    LPDWORD lpdwType,
+    LPDWORD lpdwID,
+    LPDWORD lpdwLocId,
+    LPVOID lpSerialNumber,
+    LPVOID lpDescription,
+    FT_HANDLE *pftHandle
+) {
+    RpcDeviceInfoPayload info;
+    if (query_device_info(&info) != FT_OK || dwIndex >= info.count) {
+        return FT_DEVICE_NOT_FOUND;
+    }
+    if (lpdwFlags) *lpdwFlags = info.flags;
+    if (lpdwType) *lpdwType = info.type;
+    if (lpdwID) *lpdwID = info.id;
+    if (lpdwLocId) *lpdwLocId = info.loc_id;
+    if (lpSerialNumber) copy_cstr_bounded((char *)lpSerialNumber, info.serial, 16);
+    if (lpDescription) copy_cstr_bounded((char *)lpDescription, info.description, 64);
+    if (pftHandle) *pftHandle = NULL;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_ListDevices(PVOID pArg1, PVOID pArg2, DWORD Flags) {
+    RpcDeviceInfoPayload info;
+    if (query_device_info(&info) != FT_OK) {
+        if ((Flags & FT_LIST_NUMBER_ONLY) && pArg1) {
+            *(DWORD *)pArg1 = 0;
+            return FT_OK;
+        }
+        return FT_DEVICE_NOT_FOUND;
+    }
+    if (Flags & FT_LIST_NUMBER_ONLY) {
+        if (!pArg1) return FT_INVALID_PARAMETER;
+        *(DWORD *)pArg1 = info.count;
+        return FT_OK;
+    }
+    if (info.count == 0) return FT_DEVICE_NOT_FOUND;
+    if (Flags & FT_LIST_BY_INDEX) {
+        DWORD idx = (DWORD)(uintptr_t)pArg1;
+        if (idx >= info.count || !pArg2) return FT_DEVICE_NOT_FOUND;
+        if (Flags & FT_OPEN_BY_SERIAL_NUMBER) {
+            copy_cstr_bounded((char *)pArg2, info.serial, 16);
+        } else if (Flags & FT_OPEN_BY_DESCRIPTION) {
+            copy_cstr_bounded((char *)pArg2, info.description, 64);
+        } else if (Flags & FT_OPEN_BY_LOCATION) {
+            *(DWORD *)pArg2 = info.loc_id;
+        } else {
+            return FT_INVALID_PARAMETER;
+        }
+        return FT_OK;
+    }
+    if (Flags & FT_LIST_ALL) {
+        if (!pArg1 || !pArg2) return FT_INVALID_PARAMETER;
+        if (Flags & FT_OPEN_BY_LOCATION) {
+            DWORD *locs = (DWORD *)pArg1;
+            locs[0] = info.loc_id;
+        } else {
+            char **ptrs = (char **)pArg1;
+            if (ptrs[0]) {
+                if (Flags & FT_OPEN_BY_SERIAL_NUMBER) {
+                    copy_cstr_bounded(ptrs[0], info.serial, 16);
+                } else {
+                    copy_cstr_bounded(ptrs[0], info.description, 64);
+                }
+            }
+            if (ptrs[1]) ptrs[1] = NULL;
+        }
+        *(DWORD *)pArg2 = info.count;
+        return FT_OK;
+    }
+    return FT_INVALID_PARAMETER;
+}
+
+static FT_STATUS open_by_index(uint32_t idx, FT_HANDLE *pHandle) {
+    if (!pHandle) return FT_INVALID_PARAMETER;
+    *pHandle = NULL;
+    SOCKET ctrl = connect_broker();
+    if (ctrl == INVALID_SOCKET) return FT_DEVICE_NOT_FOUND;
+    uint32_t handle_out = 0;
+    uint32_t rlen = 0;
+    FT_STATUS st = rpc_call_sock(ctrl, CMD_OPEN, 0, 0, &idx, sizeof(idx), &handle_out, sizeof(handle_out), &rlen);
+    if (st != FT_OK || rlen != 4 || handle_out == 0) {
+        closesocket(ctrl);
+        return st != FT_OK ? st : FT_DEVICE_NOT_FOUND;
+    }
+    SOCKET rx = connect_broker();
+
+    EnterCriticalSection(&g_lock);
+    int found = -1;
+    for (uint32_t i = 0; i < MAX_FT_SLOTS; i++) {
+        if (!g_slots[i].in_use) {
+            found = (int)i;
+            break;
+        }
+    }
+    if (found < 0) {
+        LeaveCriticalSection(&g_lock);
+        rpc_call_sock(ctrl, CMD_CLOSE, 0, handle_out, NULL, 0, NULL, 0, NULL);
+        closesocket(ctrl);
+        if (rx != INVALID_SOCKET) closesocket(rx);
+        return FT_INSUFFICIENT_RESOURCES;
+    }
+
+    uint32_t slot = (uint32_t)found;
+    FtDeviceCtx *ctx = &g_slots[slot];
+    if (!ctx->cs_inited) {
+        InitializeCriticalSection(&ctx->ctrl_cs);
+        InitializeCriticalSection(&ctx->rx_cs);
+        InitializeCriticalSection(&ctx->ev_cs);
+        ctx->cs_inited = 1;
+    }
+    ctx->slot_idx = slot;
+    if (ctx->gen == 0u) ctx->gen = 1u;
+    ctx->broker_handle = handle_out;
+    ctx->ctrl_sock = ctrl;
+    ctx->rx_sock = rx;
+    ctx->ev_sock = INVALID_SOCKET;
+    ctx->read_timeout_ms = 5000;
+    ctx->write_timeout_ms = 5000;
+    ctx->event_handle = NULL;
+    ctx->event_mask = 0;
+    ctx->closing = 0;
+    ctx->event_thread = NULL;
+    local_rx_clear(ctx);
+    ctx->in_use = 1;
+    FT_HANDLE h = encode_handle(slot, ctx->gen);
+    LeaveCriticalSection(&g_lock);
+
+    *pHandle = h;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_Open(int deviceNumber, FT_HANDLE *pHandle) {
+    if (deviceNumber != 0) return FT_DEVICE_NOT_FOUND;
+    return open_by_index(0, pHandle);
+}
+
+FT_STATUS WINAPI FT_OpenEx(PVOID pArg1, DWORD Flags, FT_HANDLE *pHandle) {
+    if (!pHandle) return FT_INVALID_PARAMETER;
+    RpcDeviceInfoPayload info;
+    if (query_device_info(&info) != FT_OK || info.count == 0) return FT_DEVICE_NOT_FOUND;
+    if (Flags & FT_OPEN_BY_SERIAL_NUMBER) {
+        if (!pArg1 || _stricmp((const char *)pArg1, info.serial) != 0) return FT_DEVICE_NOT_FOUND;
+    } else if (Flags & FT_OPEN_BY_DESCRIPTION) {
+        if (!pArg1 || _stricmp((const char *)pArg1, info.description) != 0) return FT_DEVICE_NOT_FOUND;
+    } else if (Flags & FT_OPEN_BY_LOCATION) {
+        if ((DWORD)(uintptr_t)pArg1 != info.loc_id) return FT_DEVICE_NOT_FOUND;
+    }
+    return open_by_index(0, pHandle);
+}
+
+FT_STATUS WINAPI FT_Close(FT_HANDLE ftHandle) {
+    EnterCriticalSection(&g_lock);
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) {
+        LeaveCriticalSection(&g_lock);
+        return FT_INVALID_HANDLE;
+    }
+    InterlockedExchange(&ctx->closing, 1);
+    LeaveCriticalSection(&g_lock);
+
+    EnterCriticalSection(&ctx->ev_cs);
+    HANDLE ev_th = ctx->event_thread;
+    ctx->event_thread = NULL;
+    if (ctx->ev_sock != INVALID_SOCKET) {
+        shutdown(ctx->ev_sock, SD_BOTH);
+        closesocket(ctx->ev_sock);
+        ctx->ev_sock = INVALID_SOCKET;
+    }
+    LeaveCriticalSection(&ctx->ev_cs);
+
+    if (ev_th) {
+        WaitForSingleObject(ev_th, 1000);
+        CloseHandle(ev_th);
+    }
+
+    rpc_ctrl(ctx, CMD_CLOSE, 0, NULL, 0, NULL, 0, NULL);
+
+    EnterCriticalSection(&ctx->ctrl_cs);
+    if (ctx->ctrl_sock != INVALID_SOCKET) {
+        closesocket(ctx->ctrl_sock);
+        ctx->ctrl_sock = INVALID_SOCKET;
+    }
+    LeaveCriticalSection(&ctx->ctrl_cs);
+
+    EnterCriticalSection(&ctx->rx_cs);
+    if (ctx->rx_sock != INVALID_SOCKET) {
+        closesocket(ctx->rx_sock);
+        ctx->rx_sock = INVALID_SOCKET;
+    }
+    local_rx_clear(ctx);
+    LeaveCriticalSection(&ctx->rx_cs);
+
+    EnterCriticalSection(&g_lock);
+    ctx->broker_handle = 0;
+    ctx->event_handle = NULL;
+    ctx->event_mask = 0;
+    ctx->in_use = 0;
+    ctx->gen = (ctx->gen + 1u) & 0xFFFu;
+    if (ctx->gen == 0u) ctx->gen = 1u;
+    LeaveCriticalSection(&g_lock);
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_ResetDevice(FT_HANDLE ftHandle) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    EnterCriticalSection(&ctx->rx_cs);
+    local_rx_clear(ctx);
+    FT_STATUS st = rpc_ctrl(ctx, CMD_RESET, 0, NULL, 0, NULL, 0, NULL);
+    LeaveCriticalSection(&ctx->rx_cs);
+    return st;
+}
+
+FT_STATUS WINAPI FT_ResetPort(FT_HANDLE ftHandle) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    return rpc_ctrl(ctx, CMD_RESET, 1, NULL, 0, NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_CyclePort(FT_HANDLE ftHandle) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    return rpc_ctrl(ctx, CMD_RESET, 1, NULL, 0, NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_Rescan(void) { return FT_OK; }
+FT_STATUS WINAPI FT_Reload(WORD wVid, WORD wPid) { (void)wVid; (void)wPid; return FT_OK; }
+FT_STATUS WINAPI FT_GetComPortNumber(FT_HANDLE ftHandle, LPLONG lplComPortNumber) {
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    if (!lplComPortNumber) return FT_INVALID_PARAMETER;
+    *lplComPortNumber = -1;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_GetLibraryVersion(LPDWORD lpdwVersion) {
+    if (!lpdwVersion) return FT_INVALID_PARAMETER;
+    *lpdwVersion = 0x00030207u; /* 03.02.07 matching Ross-Tech VCDS RT-USB.dll */
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_GetDriverVersion(FT_HANDLE ftHandle, LPDWORD lpdwVersion) {
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    if (!lpdwVersion) return FT_INVALID_PARAMETER;
+    *lpdwVersion = 0x00021000u; /* 2.10.00 */
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_GetDeviceInfo(FT_HANDLE ftHandle, FT_DEVICE *lpftDevice, LPDWORD lpdwID, PCHAR SerialNumber, PCHAR Description, LPVOID Dummy) {
+    (void)Dummy;
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    RpcDeviceInfoPayload info;
+    FT_STATUS st = query_device_info(&info);
+    if (st != FT_OK) return st;
+    if (lpftDevice) *lpftDevice = info.type;
+    if (lpdwID) *lpdwID = info.id;
+    if (SerialNumber) copy_cstr_bounded(SerialNumber, info.serial, 16);
+    if (Description) copy_cstr_bounded(Description, info.description, 64);
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_SetBaudRate(FT_HANDLE ftHandle, ULONG BaudRate) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint32_t b = (uint32_t)BaudRate;
+    return rpc_ctrl(ctx, CMD_SET_BAUD, 0, &b, sizeof(b), NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_SetDivisor(FT_HANDLE ftHandle, USHORT Divisor) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint16_t d = (uint16_t)Divisor;
+    return rpc_ctrl(ctx, CMD_SET_DIVISOR, 0, &d, sizeof(d), NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_SetDataCharacteristics(FT_HANDLE ftHandle, UCHAR WordLength, UCHAR StopBits, UCHAR Parity) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint8_t p[3] = {WordLength, StopBits, Parity};
+    return rpc_ctrl(ctx, CMD_SET_DATA, 0, p, sizeof(p), NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_SetFlowControl(FT_HANDLE ftHandle, USHORT FlowControl, UCHAR XonChar, UCHAR XoffChar) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint8_t p[4] = {(uint8_t)(FlowControl & 0xFF), (uint8_t)((FlowControl >> 8) & 0xFF), XonChar, XoffChar};
+    return rpc_ctrl(ctx, CMD_SET_FLOW, 0, p, sizeof(p), NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_SetDtr(FT_HANDLE ftHandle) { FtDeviceCtx *ctx = lookup_handle(ftHandle); if (!ctx) return FT_INVALID_HANDLE; uint8_t p[2] = {1, 1}; return rpc_ctrl(ctx, CMD_SET_MODEM_CTRL, 0, p, 2, NULL, 0, NULL); }
+FT_STATUS WINAPI FT_ClrDtr(FT_HANDLE ftHandle) { FtDeviceCtx *ctx = lookup_handle(ftHandle); if (!ctx) return FT_INVALID_HANDLE; uint8_t p[2] = {1, 0}; return rpc_ctrl(ctx, CMD_SET_MODEM_CTRL, 0, p, 2, NULL, 0, NULL); }
+FT_STATUS WINAPI FT_SetRts(FT_HANDLE ftHandle) { FtDeviceCtx *ctx = lookup_handle(ftHandle); if (!ctx) return FT_INVALID_HANDLE; uint8_t p[2] = {2, 1}; return rpc_ctrl(ctx, CMD_SET_MODEM_CTRL, 0, p, 2, NULL, 0, NULL); }
+FT_STATUS WINAPI FT_ClrRts(FT_HANDLE ftHandle) { FtDeviceCtx *ctx = lookup_handle(ftHandle); if (!ctx) return FT_INVALID_HANDLE; uint8_t p[2] = {2, 0}; return rpc_ctrl(ctx, CMD_SET_MODEM_CTRL, 0, p, 2, NULL, 0, NULL); }
+FT_STATUS WINAPI FT_SetBreakOn(FT_HANDLE ftHandle) { FtDeviceCtx *ctx = lookup_handle(ftHandle); if (!ctx) return FT_INVALID_HANDLE; uint8_t p[2] = {3, 1}; return rpc_ctrl(ctx, CMD_SET_MODEM_CTRL, 0, p, 2, NULL, 0, NULL); }
+FT_STATUS WINAPI FT_SetBreakOff(FT_HANDLE ftHandle) { FtDeviceCtx *ctx = lookup_handle(ftHandle); if (!ctx) return FT_INVALID_HANDLE; uint8_t p[2] = {3, 0}; return rpc_ctrl(ctx, CMD_SET_MODEM_CTRL, 0, p, 2, NULL, 0, NULL); }
+
+FT_STATUS WINAPI FT_SetLatencyTimer(FT_HANDLE ftHandle, UCHAR ucLatency) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint8_t v = ucLatency;
+    return rpc_ctrl(ctx, CMD_SET_LATENCY, 0, &v, 1, NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_GetLatencyTimer(FT_HANDLE ftHandle, PUCHAR pucLatency) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    if (!pucLatency) return FT_INVALID_PARAMETER;
+    uint32_t rlen = 0;
+    uint8_t v = 16;
+    FT_STATUS st = rpc_ctrl(ctx, CMD_GET_LATENCY, 0, NULL, 0, &v, 1, &rlen);
+    *pucLatency = v;
+    return st;
+}
+
+FT_STATUS WINAPI FT_SetChars(FT_HANDLE ftHandle, UCHAR EventChar, UCHAR EventCharEnabled, UCHAR ErrorChar, UCHAR ErrorCharEnabled) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint8_t p[4] = {EventChar, EventCharEnabled, ErrorChar, ErrorCharEnabled};
+    return rpc_ctrl(ctx, CMD_SET_CHARS, 0, p, sizeof(p), NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_Purge(FT_HANDLE ftHandle, ULONG Mask) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint32_t m = (uint32_t)Mask;
+    if (m & 1u) {
+        EnterCriticalSection(&ctx->rx_cs);
+        local_rx_clear(ctx);
+        FT_STATUS st = rpc_ctrl(ctx, CMD_PURGE, 0, &m, sizeof(m), NULL, 0, NULL);
+        LeaveCriticalSection(&ctx->rx_cs);
+        return st;
+    }
+    return rpc_ctrl(ctx, CMD_PURGE, 0, &m, sizeof(m), NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_SetTimeouts(FT_HANDLE ftHandle, ULONG ReadTimeout, ULONG WriteTimeout) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    ctx->read_timeout_ms = ReadTimeout;
+    ctx->write_timeout_ms = WriteTimeout;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_SetUSBParameters(FT_HANDLE ftHandle, ULONG ulInTransferSize, ULONG ulOutTransferSize) {
+    (void)ulInTransferSize; (void)ulOutTransferSize;
+    return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE;
+}
+
+FT_STATUS WINAPI FT_SetDeadmanTimeout(FT_HANDLE ftHandle, ULONG ulDeadmanTimeout) {
+    (void)ulDeadmanTimeout;
+    return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE;
+}
+
+FT_STATUS WINAPI FT_SetResetPipeRetryCount(FT_HANDLE ftHandle, DWORD dwCount) {
+    (void)dwCount;
+    return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE;
+}
+
+FT_STATUS WINAPI FT_SetBitMode(FT_HANDLE ftHandle, UCHAR ucMask, UCHAR ucEnable) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint8_t p[2] = {ucMask, ucEnable};
+    return rpc_ctrl(ctx, CMD_SET_BITMODE, 0, p, sizeof(p), NULL, 0, NULL);
+}
+
+FT_STATUS WINAPI FT_GetBitMode(FT_HANDLE ftHandle, PUCHAR pucMode) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    if (!pucMode) return FT_INVALID_PARAMETER;
+    uint32_t rlen = 0;
+    uint8_t v = 0;
+    FT_STATUS st = rpc_ctrl(ctx, CMD_GET_BITMODE, 0, NULL, 0, &v, 1, &rlen);
+    *pucMode = v;
+    return st;
+}
+
+FT_STATUS WINAPI FT_GetModemStatus(FT_HANDLE ftHandle, ULONG *pModemStatus) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    if (!pModemStatus) return FT_INVALID_PARAMETER;
+    uint32_t ms = 0;
+    uint32_t rlen = 0;
+    FT_STATUS st = rpc_ctrl(ctx, CMD_GET_MODEM_STATUS, 0, NULL, 0, &ms, sizeof(ms), &rlen);
+    *pModemStatus = ms;
+    return st;
+}
+
+FT_STATUS WINAPI FT_GetStatus(FT_HANDLE ftHandle, DWORD *dwRxBytes, DWORD *dwTxBytes, DWORD *dwEventDWord) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    uint32_t vals[3] = {0, 0, 0};
+    uint32_t rlen = 0;
+    EnterCriticalSection(&ctx->rx_cs);
+    uint32_t local_rx = ctx->rx_count;
+    FT_STATUS st = rpc_ctrl(ctx, CMD_GET_STATUS, 0, NULL, 0, vals, sizeof(vals), &rlen);
+    LeaveCriticalSection(&ctx->rx_cs);
+    if (dwRxBytes) *dwRxBytes = vals[0] + local_rx;
+    if (dwTxBytes) *dwTxBytes = vals[1];
+    if (dwEventDWord) *dwEventDWord = vals[2] | (local_rx > 0 ? FT_EVENT_RXCHAR : 0u);
+    return st;
+}
+
+FT_STATUS WINAPI FT_GetQueueStatus(FT_HANDLE ftHandle, DWORD *dwRxBytes) {
+    if (!dwRxBytes) return FT_INVALID_PARAMETER;
+    return FT_GetStatus(ftHandle, dwRxBytes, NULL, NULL);
+}
+
+FT_STATUS WINAPI FT_GetQueueStatusEx(FT_HANDLE ftHandle, DWORD *dwRxBytes) {
+    return FT_GetQueueStatus(ftHandle, dwRxBytes);
+}
+
+FT_STATUS WINAPI FT_GetEventStatus(FT_HANDLE ftHandle, DWORD *dwEventDWord) {
+    if (!dwEventDWord) return FT_INVALID_PARAMETER;
+    return FT_GetStatus(ftHandle, NULL, NULL, dwEventDWord);
+}
+
+FT_STATUS WINAPI FT_SetEventNotification(FT_HANDLE ftHandle, DWORD Mask, PVOID Param) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    EnterCriticalSection(&ctx->ev_cs);
+    ctx->event_mask = Mask;
+    ctx->event_handle = (HANDLE)Param;
+    if (Mask != 0 && Param != NULL && ctx->event_thread == NULL) {
+        ctx->event_thread = CreateThread(NULL, 0, event_watch_thread, ctx, 0, NULL);
+    }
+    LeaveCriticalSection(&ctx->ev_cs);
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_SetWaitMask(FT_HANDLE ftHandle, DWORD Mask) { (void)Mask; return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE; }
+FT_STATUS WINAPI FT_WaitOnMask(FT_HANDLE ftHandle, DWORD *Mask) {
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    if (Mask) *Mask = 0;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_StopInTask(FT_HANDLE ftHandle) { return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE; }
+FT_STATUS WINAPI FT_RestartInTask(FT_HANDLE ftHandle) { return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE; }
+
+FT_STATUS WINAPI FT_Write(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToWrite, LPDWORD lpBytesWritten) {
+    if (lpBytesWritten) *lpBytesWritten = 0;
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    if (dwBytesToWrite == 0) return FT_OK;
+    if (!lpBuffer) return FT_INVALID_PARAMETER;
+    uint32_t written = 0;
+    uint32_t rlen = 0;
+    FT_STATUS st = rpc_ctrl(ctx, CMD_WRITE, 0, lpBuffer, dwBytesToWrite, &written, sizeof(written), &rlen);
+    if (lpBytesWritten) *lpBytesWritten = (rlen == 4) ? written : 0;
+    return st;
+}
+
+FT_STATUS WINAPI FT_Read(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToRead, LPDWORD lpBytesReturned) {
+    if (lpBytesReturned) *lpBytesReturned = 0;
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    if (dwBytesToRead == 0) return FT_OK;
+    if (!lpBuffer) return FT_INVALID_PARAMETER;
+
+    uint8_t *dst = (uint8_t *)lpBuffer;
+    EnterCriticalSection(&ctx->rx_cs);
+    uint32_t from_local = local_rx_pop(ctx, dst, (uint32_t)dwBytesToRead);
+    if (from_local == (uint32_t)dwBytesToRead) {
+        LeaveCriticalSection(&ctx->rx_cs);
+        if (lpBytesReturned) *lpBytesReturned = from_local;
+        return FT_OK;
+    }
+
+    uint32_t need = (uint32_t)dwBytesToRead - from_local;
+    if (need > RX_BUF_CAP) need = RX_BUF_CAP;
+    uint32_t free_space = RX_BUF_CAP - ctx->rx_count;
+    uint32_t extra = (free_space < 4096u) ? free_space : 4096u;
+    uint32_t fetch_max = need + extra;
+    if (fetch_max > RX_BUF_CAP) fetch_max = RX_BUF_CAP;
+    if (fetch_max < need) fetch_max = need;
+
+    uint32_t req[3] = {need, (uint32_t)ctx->read_timeout_ms, fetch_max};
+    uint32_t rlen = 0;
+    if (ctx->rx_sock == INVALID_SOCKET) {
+        ctx->rx_sock = connect_broker();
+    }
+    FT_STATUS st = rpc_call_sock(
+        ctx->rx_sock,
+        CMD_READ,
+        0,
+        ctx->broker_handle,
+        req,
+        sizeof(req),
+        ctx->rx_rpc_buf,
+        RX_BUF_CAP,
+        &rlen
+    );
+    if (st == FT_IO_ERROR && ctx->rx_sock != INVALID_SOCKET) {
+        closesocket(ctx->rx_sock);
+        ctx->rx_sock = INVALID_SOCKET;
+    }
+
+    uint32_t take = 0;
+    if (rlen > 0) {
+        take = (rlen < need) ? rlen : need;
+        memcpy(dst + from_local, ctx->rx_rpc_buf, take);
+        if (rlen > take) {
+            local_rx_push(ctx, ctx->rx_rpc_buf + take, rlen - take);
+        }
+    }
+    LeaveCriticalSection(&ctx->rx_cs);
+
+    if (lpBytesReturned) *lpBytesReturned = from_local + take;
+    return st;
+}
+
+FT_STATUS WINAPI FT_ReadEE(FT_HANDLE ftHandle, DWORD dwWordOffset, LPWORD lpwValue) {
+    FtDeviceCtx *ctx = lookup_handle(ftHandle);
+    if (!ctx) return FT_INVALID_HANDLE;
+    if (!lpwValue) return FT_INVALID_PARAMETER;
+    uint32_t off = (uint32_t)dwWordOffset;
+    uint16_t word = 0;
+    uint32_t rlen = 0;
+    FT_STATUS st = rpc_ctrl(ctx, CMD_READ_EE, 0, &off, sizeof(off), &word, sizeof(word), &rlen);
+    if (st == FT_OK && rlen == 2) *lpwValue = word;
+    return st;
+}
+
+/* Never mutate hardware EEPROM from Wine */
+FT_STATUS WINAPI FT_WriteEE(FT_HANDLE ftHandle, DWORD dwWordOffset, WORD wValue) { (void)dwWordOffset; (void)wValue; return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE; }
+FT_STATUS WINAPI FT_EraseEE(FT_HANDLE ftHandle) { return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE; }
+FT_STATUS WINAPI FT_EE_Program(FT_HANDLE ftHandle, PVOID pData) { (void)pData; return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE; }
+FT_STATUS WINAPI FT_EE_ProgramEx(FT_HANDLE ftHandle, PVOID pData, char *Manufacturer, char *ManufacturerId, char *Description, char *SerialNumber) {
+    (void)pData; (void)Manufacturer; (void)ManufacturerId; (void)Description; (void)SerialNumber;
+    return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE;
+}
+FT_STATUS WINAPI FT_EEPROM_Program(FT_HANDLE ftHandle, PVOID eepromData, DWORD eepromDataSize, char *Manufacturer, char *ManufacturerId, char *Description, char *SerialNumber) {
+    (void)eepromData; (void)eepromDataSize; (void)Manufacturer; (void)ManufacturerId; (void)Description; (void)SerialNumber;
+    return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE;
+}
+
+FT_STATUS WINAPI FT_EE_ReadEx(FT_HANDLE ftHandle, PVOID pData, char *Manufacturer, char *ManufacturerId, char *Description, char *SerialNumber) {
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    RpcDeviceInfoPayload info;
+    if (query_device_info(&info) != FT_OK) return FT_DEVICE_NOT_FOUND;
+    if (Manufacturer) copy_cstr_bounded(Manufacturer, "Ross-Tech", 32);
+    if (ManufacturerId) copy_cstr_bounded(ManufacturerId, "RT", 16);
+    if (Description) copy_cstr_bounded(Description, info.description, 64);
+    if (SerialNumber) copy_cstr_bounded(SerialNumber, info.serial, 16);
+    if (pData) {
+        FT_PROGRAM_DATA_COMPAT *pd = (FT_PROGRAM_DATA_COMPAT *)pData;
+        pd->VendorId = (WORD)((info.id >> 16) & 0xFFFFu);
+        pd->ProductId = (WORD)(info.id & 0xFFFFu);
+        pd->MaxPower = 100;
+    }
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_EE_Read(FT_HANDLE ftHandle, PVOID pData) {
+    FT_PROGRAM_DATA_COMPAT *pd = (FT_PROGRAM_DATA_COMPAT *)pData;
+    if (pd) {
+        return FT_EE_ReadEx(ftHandle, pData, pd->Manufacturer, pd->ManufacturerId, pd->Description, pd->SerialNumber);
+    }
+    return FT_EE_ReadEx(ftHandle, NULL, NULL, NULL, NULL, NULL);
+}
+
+FT_STATUS WINAPI FT_EEPROM_Read(FT_HANDLE ftHandle, PVOID eepromData, DWORD eepromDataSize, char *Manufacturer, char *ManufacturerId, char *Description, char *SerialNumber) {
+    (void)eepromData; (void)eepromDataSize;
+    return FT_EE_ReadEx(ftHandle, NULL, Manufacturer, ManufacturerId, Description, SerialNumber);
+}
+
+FT_STATUS WINAPI FT_EE_UASize(FT_HANDLE ftHandle, LPDWORD lpdwSize) {
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    if (!lpdwSize) return FT_INVALID_PARAMETER;
+    *lpdwSize = 0;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_EE_UARead(FT_HANDLE ftHandle, PUCHAR pucData, DWORD dwDataLen, LPDWORD lpdwBytesRead) {
+    (void)pucData; (void)dwDataLen;
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    if (lpdwBytesRead) *lpdwBytesRead = 0;
+    return FT_OK;
+}
+
+FT_STATUS WINAPI FT_EE_UAWrite(FT_HANDLE ftHandle, PUCHAR pucData, DWORD dwDataLen) {
+    (void)pucData; (void)dwDataLen;
+    return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE;
+}
+
+FT_STATUS WINAPI FT_EE_ReadConfig(FT_HANDLE ftHandle, UCHAR ucAddress, PUCHAR pucValue) {
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    if (!pucValue) return FT_INVALID_PARAMETER;
+    (void)ucAddress;
+    *pucValue = 0;
+    return FT_NOT_SUPPORTED;
+}
+
+FT_STATUS WINAPI FT_EE_WriteConfig(FT_HANDLE ftHandle, UCHAR ucAddress, UCHAR ucValue) {
+    (void)ucAddress; (void)ucValue;
+    return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE;
+}
+
+FT_STATUS WINAPI FT_EE_ReadECC(FT_HANDLE ftHandle, UCHAR ucOption, LPWORD lpwValue) {
+    (void)ucOption;
+    if (!lookup_handle(ftHandle)) return FT_INVALID_HANDLE;
+    if (!lpwValue) return FT_INVALID_PARAMETER;
+    *lpwValue = 0;
+    return FT_OK;
+}
+
+/* W32 compatibility / stub exports to satisfy full RT-USB.dll export table */
+FT_STATUS WINAPI FT_IoCtl(FT_HANDLE ftHandle, DWORD dwIoControlCode, LPVOID lpInBuf, DWORD nInBufSize, LPVOID lpOutBuf, DWORD nOutBufSize, LPDWORD lpBytesReturned, LPOVERLAPPED lpOverlapped) {
+    (void)dwIoControlCode; (void)lpInBuf; (void)nInBufSize; (void)lpOutBuf; (void)nOutBufSize; (void)lpOverlapped;
+    if (lpBytesReturned) *lpBytesReturned = 0;
+    return lookup_handle(ftHandle) ? FT_NOT_SUPPORTED : FT_INVALID_HANDLE;
+}
+
+FT_HANDLE WINAPI FT_W32_CreateFile(LPCSTR lpszName, DWORD dwAccess, DWORD dwShareMode, LPSECURITY_ATTRIBUTES lpSecurityAttributes, DWORD dwCreate, DWORD dwAttrsAndFlags, HANDLE hTemplate) {
+    (void)lpszName; (void)dwAccess; (void)dwShareMode; (void)lpSecurityAttributes; (void)dwCreate; (void)dwAttrsAndFlags; (void)hTemplate;
+    FT_HANDLE h = NULL;
+    if (FT_Open(0, &h) == FT_OK) return h;
+    return INVALID_HANDLE_VALUE;
+}
+BOOL WINAPI FT_W32_CloseHandle(FT_HANDLE ftHandle) { return FT_Close(ftHandle) == FT_OK; }
+BOOL WINAPI FT_W32_ReadFile(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD nBufferSize, LPDWORD lpBytesReturned, LPOVERLAPPED lpOverlapped) {
+    (void)lpOverlapped;
+    return FT_Read(ftHandle, lpBuffer, nBufferSize, lpBytesReturned) == FT_OK;
+}
+BOOL WINAPI FT_W32_WriteFile(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD nBufferSize, LPDWORD lpBytesWritten, LPOVERLAPPED lpOverlapped) {
+    (void)lpOverlapped;
+    return FT_Write(ftHandle, lpBuffer, nBufferSize, lpBytesWritten) == FT_OK;
+}
+BOOL WINAPI FT_W32_GetOverlappedResult(FT_HANDLE ftHandle, LPOVERLAPPED lpOverlapped, LPDWORD lpdwBytesTransferred, BOOL bWait) {
+    (void)ftHandle; (void)lpOverlapped; (void)bWait;
+    if (lpdwBytesTransferred) *lpdwBytesTransferred = 0;
+    return FALSE;
+}
+BOOL WINAPI FT_W32_ClearCommBreak(FT_HANDLE ftHandle) { return FT_SetBreakOff(ftHandle) == FT_OK; }
+BOOL WINAPI FT_W32_ClearCommError(FT_HANDLE ftHandle, LPDWORD lpdwErrors, PVOID lpftComstat) {
+    (void)lpftComstat;
+    if (lpdwErrors) *lpdwErrors = 0;
+    return lookup_handle(ftHandle) != NULL;
+}
+BOOL WINAPI FT_W32_EscapeCommFunction(FT_HANDLE ftHandle, DWORD dwFunc) { (void)dwFunc; return lookup_handle(ftHandle) != NULL; }
+BOOL WINAPI FT_W32_GetCommModemStatus(FT_HANDLE ftHandle, LPDWORD lpdwModemStatus) {
+    ULONG ms = 0;
+    if (FT_GetModemStatus(ftHandle, &ms) != FT_OK) return FALSE;
+    if (lpdwModemStatus) *lpdwModemStatus = ms;
+    return TRUE;
+}
+BOOL WINAPI FT_W32_GetCommState(FT_HANDLE ftHandle, PVOID lpftDcb) { (void)lpftDcb; return lookup_handle(ftHandle) != NULL; }
+BOOL WINAPI FT_W32_GetCommTimeouts(FT_HANDLE ftHandle, PVOID pTimeouts) { (void)pTimeouts; return lookup_handle(ftHandle) != NULL; }
+DWORD WINAPI FT_W32_GetLastError(FT_HANDLE ftHandle) { (void)ftHandle; return 0; }
+BOOL WINAPI FT_W32_PurgeComm(FT_HANDLE ftHandle, DWORD dwMask) { return FT_Purge(ftHandle, dwMask) == FT_OK; }
+BOOL WINAPI FT_W32_SetCommBreak(FT_HANDLE ftHandle) { return FT_SetBreakOn(ftHandle) == FT_OK; }
+BOOL WINAPI FT_W32_SetCommMask(FT_HANDLE ftHandle, ULONG ulEventMask) { return FT_SetWaitMask(ftHandle, ulEventMask) == FT_OK; }
+BOOL WINAPI FT_W32_SetCommState(FT_HANDLE ftHandle, PVOID lpftDcb) { (void)lpftDcb; return lookup_handle(ftHandle) != NULL; }
+BOOL WINAPI FT_W32_SetCommTimeouts(FT_HANDLE ftHandle, PVOID pTimeouts) { (void)pTimeouts; return lookup_handle(ftHandle) != NULL; }
+BOOL WINAPI FT_W32_SetupComm(FT_HANDLE ftHandle, DWORD dwReadBufferSize, DWORD dwWriteBufferSize) { return FT_SetUSBParameters(ftHandle, dwReadBufferSize, dwWriteBufferSize) == FT_OK; }
+BOOL WINAPI FT_W32_WaitCommEvent(FT_HANDLE ftHandle, PULONG pulEvent, LPOVERLAPPED lpOverlapped) {
+    (void)lpOverlapped;
+    if (pulEvent) *pulEvent = 0;
+    return lookup_handle(ftHandle) != NULL;
+}
+BOOL WINAPI FT_W32_GetCommMask(FT_HANDLE ftHandle, LPDWORD lpdwEventMask) {
+    if (lpdwEventMask) *lpdwEventMask = 0;
+    return lookup_handle(ftHandle) != NULL;
+}
+BOOL WINAPI FT_W32_CancelIo(FT_HANDLE ftHandle) { return lookup_handle(ftHandle) != NULL; }
+FT_STATUS WINAPI FT_ComPortIdle(FT_HANDLE ftHandle) { return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE; }
+FT_STATUS WINAPI FT_ComPortCancelIdle(FT_HANDLE ftHandle) { return lookup_handle(ftHandle) ? FT_OK : FT_INVALID_HANDLE; }
+
+BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
+    (void)hinstDLL; (void)lpvReserved;
+    if (fdwReason == DLL_PROCESS_ATTACH) {
+        InitializeCriticalSection(&g_lock);
+        DisableThreadLibraryCalls(hinstDLL);
+    } else if (fdwReason == DLL_PROCESS_DETACH) {
+        for (uint32_t i = 0; i < MAX_FT_SLOTS; i++) {
+            if (g_slots[i].cs_inited) {
+                DeleteCriticalSection(&g_slots[i].ctrl_cs);
+                DeleteCriticalSection(&g_slots[i].rx_cs);
+                DeleteCriticalSection(&g_slots[i].ev_cs);
+                g_slots[i].cs_inited = 0;
+            }
+        }
+        DeleteCriticalSection(&g_lock);
+    }
+    return TRUE;
+}

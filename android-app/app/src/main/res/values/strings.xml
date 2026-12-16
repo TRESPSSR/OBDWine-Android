@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VagWine-Android</string>
+    <string name="notification_channel_name">VagWine Active Session</string>
+    <string name="notification_channel_desc">Keeps the Wine/Box64 runtime, USB bridge, and X11 display active</string>
+    <string name="notification_title_running">VagWine Active</string>
+    <string name="notification_action_stop">Stop / Kill</string>
+</resources>

@@ -1,0 +1,17 @@
+*.jks
+*.keystore
+*.apk
+*.aab
+*.iml
+.idea/
+.env
+local.properties
+google-services.json
+.gradle/
+build/
+android-app/.gradle/
+android-app/local.properties
+android-app/build/
+android-app/app/build/
+android-app/app/.cxx/
+android-app/app/src/main/assets/shims/
