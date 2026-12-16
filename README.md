@@ -1,6 +1,6 @@
 # VagWine-Android
 
-> ⚠️ **STATUS: ALPHA / EXPERIMENTAL (`v0.1.0-alpha.1`)** — Active testing build. No guarantees. Expect bugs, X11 display stalls, and broken USB passthrough on untested adapters.
+> ⚠️ **STATUS: ALPHA / EXPERIMENTAL (`v0.1.0-alpha.2`)** — Active testing build. No guarantees. Expect bugs, X11 display stalls, and broken USB passthrough on untested adapters.
 
 **VagWine-Android** is an open-source Android ARM64 compatibility runner (`Box64` + pinned `Wine 11.18 WoW64`) with USB-OTG hardware bridges for running Windows VAG (VW, Audi, SEAT, Škoda) diagnostic tools on a phone without carrying a Windows laptop. It does not bundle any proprietary Ross-Tech binaries, diagnostic software, or `.lbl`/`.clb`/`.rod` data files; you must supply your own Windows diagnostic files.
 
@@ -47,7 +47,7 @@
 
 ### Option A: Pre-Built APK (Recommended)
 1. Install **Termux:X11** (`com.termux.x11`) from its GitHub Releases if not already installed.
-2. Download `VagWine-Android-v0.1.0-alpha.1-arm64-debug.apk` from the **[GitHub Releases](https://github.com/TRESPSSR/VagWine-Android/releases)** page.
+2. Download `VagWine-Android-v0.1.0-alpha.2-arm64-debug.apk` from the **[GitHub Releases](https://github.com/TRESPSSR/VagWine-Android/releases)** page.
    - Builds from CI use an ephemeral debug keystore; upgrading across different CI debug APKs requires uninstalling the old APK first.
 3. Allow **"Install from Unknown Sources"** for your browser or file manager when Android prompts, then install the `.apk`.
 4. Open VagWine-Android -> tap **Install Engine** (downloads Debian slim libs + Box64 + Wine 11.18) -> import your Windows diagnostic folder or installer `.exe` -> connect your USB-OTG cable -> tap **Launch**.

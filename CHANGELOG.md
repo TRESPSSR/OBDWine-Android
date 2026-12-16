@@ -4,13 +4,14 @@ All notable changes to **VagWine-Android** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0-alpha.2] - 2026-12-16
 
 ### Added
 - **Russian / Cyrillic (`ru_RU.UTF-8` / CP1251) support:**
   - Compiles and bundles Bookworm glibc `ru_RU.utf8` locale data into APK assets (`assets/shims/locales/ru_RU.utf8`), extracts them to `rootfs/usr/lib/locale`, and remaps `/usr/lib/locale` and `gconv` lookups in `libvagwine_arm64_compat.so` / `libandroid_hidraw_shim.so`.
   - Adds `WineLocaleManager` and **App Language / Encoding** (`Auto`, `Western (CP1252)`, `Russian (CP1251)`) in Settings to sync Wine `ACP=1251`, `OEMCP=866`, `MACCP=10007`, `Language=0419`, and Cyrillic `FontSubstitutes` automatically for localized Russian builds (`Code-RUS.dat`, `Labels/RUS`, `*-RUS.rod`).
 - **Single-arch 32-bit NSIS extraction:** Supports single-binary 32-bit NSIS installers (`VCDS.exe` in addition to `VCDS-32.exe`), excludes `UnInstall.exe.nsis`, and clears stale primary binaries before extracting.
+- **On-device multi-version check:** Verified launching and cable recognition across multiple diagnostic software versions including Russian Cyrillic builds on Pixel 8 Pro.
 
 ### Removed
 - Removed the unused root chroot runtime (`RootShell`, `ChrootScriptBuilder`, `RootSysfsUsbTransport`, `ExecutionBackend.ROOT_CHROOT`, and rootfs path/repair settings) to keep maintenance focused on the non-root Direct Glibc backend.
