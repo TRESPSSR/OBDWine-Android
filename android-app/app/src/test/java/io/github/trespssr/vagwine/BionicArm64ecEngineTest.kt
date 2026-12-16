@@ -49,7 +49,7 @@ class BionicArm64ecEngineTest {
         assertEquals("0", env["VAGWINE_ALLOW_NET"])
         assertEquals("${tmpDir.absolutePath}/vcds-hid.sock", env["VCDS_HID_SOCK"])
         assertEquals("19001", env["VAGWINE_FTDI_PORT"])
-        assertEquals(":0", env["DISPLAY"])
+        assertEquals("unix:/data/user/0/io.github.trespssr.vagwine/cache/x11/.X11-unix/X0", env["DISPLAY"])
         assertEquals("ru_RU.UTF-8", env["VCDS_LOCALE"])
         assertEquals("ru_RU.UTF-8", env["LC_ALL"])
     }

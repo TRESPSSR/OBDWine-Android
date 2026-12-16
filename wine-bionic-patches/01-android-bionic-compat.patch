@@ -303,7 +303,7 @@ index 1111111..2222222 100644
 +            fd = open_fd( NULL, path, nt_name, O_RDONLY, &mode, FILE_READ_DATA,
 +                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 +                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT );
-+            free( path );
++            if (!fd) free( path );
 +        }
 +    }
      if (!fd) fatal_error( "failed to load l_intl.nls\n" );

@@ -149,7 +149,7 @@ jobs:
           export CFLAGS="-g0 -O2 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES -Wno-declaration-after-statement -Wno-implicit-function-declaration -Wno-int-conversion"
           export CXXFLAGS="$CFLAGS"
           export CROSSCFLAGS="-g0 -O2"
-          export LDFLAGS="-L$SYSROOT_USR/lib -Wl,-z,max-page-size=16384 -Wl,-rpath,\$ORIGIN/../lib"
+          export LDFLAGS="-L$SYSROOT_USR/lib -Wl,-z,max-page-size=16384"
           export ac_cv_lib_soname_X11="libX11.so"
           export FREETYPE_CFLAGS="-I$SYSROOT_USR/include/freetype2"
           export FREETYPE_LIBS="-L$SYSROOT_USR/lib -lfreetype"
@@ -163,6 +163,7 @@ jobs:
             --enable-archs=arm64ec,aarch64,i386 \
             --host="$TARGET" \
             --prefix="$STAGE_DIR" \
+            --exec-prefix="$STAGE_DIR" \
             --with-mingw=clang \
             --with-wine-tools="$HOME/wine-tools" \
             --enable-win64 \
@@ -206,6 +207,12 @@ jobs:
 
           make -j"$(nproc)"
           make install
+
+          test -x "$STAGE_DIR/bin/wine"
+          test -x "$STAGE_DIR/bin/wineserver"
+          test -f "$STAGE_DIR/share/wine/nls/locale.nls"
+          test -f "$STAGE_DIR/share/wine/nls/l_intl.nls"
+          test ! -e "$STAGE_DIR/arm64-v8a"
 
       - name: Save ccache
         if: always()

@@ -131,7 +131,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         }
 
         if (x11SocketDir.isNotBlank()) {
-            env["DISPLAY"] = ":$displayNumber"
+            env["DISPLAY"] = "unix:${x11SocketDir.trimEnd('/')}/X$displayNumber"
             env["VAGWINE_X11_DIR"] = x11SocketDir
         }
 
@@ -370,8 +370,13 @@ object BionicArm64ecEngine : RuntimeEngine {
                 )
             }
 
+            val displayDesc = if (x11SocketDir.isNotBlank()) {
+                "unix:${x11SocketDir.trimEnd('/')}/X$displayNumber"
+            } else {
+                "none"
+            }
             onLog(
-                "[bionic] Launching ${targetExe.name} (HODLL=${settings.cpuTranslator.hoDll32}, HODLL64=${settings.cpuTranslator.hoDll64}, locale=${resolvedLocale.posixLocale}, DISPLAY=:$displayNumber)",
+                "[bionic] Launching ${targetExe.name} (HODLL=${settings.cpuTranslator.hoDll32}, HODLL64=${settings.cpuTranslator.hoDll64}, locale=${resolvedLocale.posixLocale}, DISPLAY=$displayDesc)",
             )
             var rc = runWineCommand(
                 context = context,
