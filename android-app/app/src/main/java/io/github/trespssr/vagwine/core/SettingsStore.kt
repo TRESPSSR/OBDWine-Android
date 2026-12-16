@@ -1,6 +1,7 @@
 package io.github.trespssr.vagwine.core
 
 import android.content.Context
+import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.ExecutionBackend
@@ -16,14 +17,15 @@ class SettingsStore(context: Context) {
         safeDynarec = prefs.getBoolean(KEY_SAFE_DYNAREC, false),
         interpreter = prefs.getBoolean(KEY_INTERPRETER, false),
         allowNet = prefs.getBoolean(KEY_ALLOW_NET, false),
-        rootfsPath = prefs.getString(KEY_ROOTFS_PATH, AppSettings.DEFAULT_ROOTFS_PATH)
-            ?: AppSettings.DEFAULT_ROOTFS_PATH,
         x11Preference = X11Preference.fromId(prefs.getString(KEY_X11_PREF, X11Preference.AUTO.id)),
         executionBackend = ExecutionBackend.fromId(
             prefs.getString(KEY_EXEC_BACKEND, ExecutionBackend.DIRECT_GLIBC.id),
         ),
         diagnosticPreset = DiagnosticPreset.fromId(
             prefs.getString(KEY_DIAG_PRESET, DiagnosticPreset.NORMAL.id),
+        ),
+        localeMode = AppLocaleMode.fromId(
+            prefs.getString(KEY_LOCALE_MODE, AppLocaleMode.AUTO.id),
         ),
     )
 
@@ -34,10 +36,10 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_SAFE_DYNAREC, settings.safeDynarec)
             .putBoolean(KEY_INTERPRETER, settings.interpreter)
             .putBoolean(KEY_ALLOW_NET, settings.allowNet)
-            .putString(KEY_ROOTFS_PATH, settings.normalizedRootfsPath)
             .putString(KEY_X11_PREF, settings.x11Preference.id)
             .putString(KEY_EXEC_BACKEND, settings.executionBackend.id)
             .putString(KEY_DIAG_PRESET, settings.diagnosticPreset.id)
+            .putString(KEY_LOCALE_MODE, settings.localeMode.id)
             .apply()
     }
 
@@ -48,9 +50,9 @@ class SettingsStore(context: Context) {
         const val KEY_SAFE_DYNAREC = "safe_dynarec"
         const val KEY_INTERPRETER = "interpreter"
         const val KEY_ALLOW_NET = "allow_net"
-        const val KEY_ROOTFS_PATH = "rootfs_path"
         const val KEY_X11_PREF = "x11_preference"
         const val KEY_EXEC_BACKEND = "execution_backend"
         const val KEY_DIAG_PRESET = "diagnostic_preset"
+        const val KEY_LOCALE_MODE = "locale_mode"
     }
 }

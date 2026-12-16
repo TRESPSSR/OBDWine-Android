@@ -54,7 +54,6 @@ data class SessionState(
     val activeMode: LaunchMode? = null,
     val activeX11Backend: String = "",
     val statusMessage: String = "Ready",
-    val rootGranted: Boolean? = null,
     val nonRootRuntimeReady: Boolean = false,
     val bootstrapProgress: String? = null,
     val hidBridgeActive: Boolean = false,

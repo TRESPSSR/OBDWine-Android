@@ -11,17 +11,12 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class AppFileImporter(
-    private val rootShell: RootShell,
-) {
-    private fun shellQuote(v: String): String = rootShell.shellQuote(v)
-
+class AppFileImporter {
     suspend fun importAppFolder(
         context: Context,
         treeUri: Uri,
         rootfs: String,
         winePrefix: String,
-        useRoot: Boolean,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: run {
@@ -29,58 +24,20 @@ class AppFileImporter(
             return@withContext false
         }
 
-        if (!useRoot) {
-            val destDir = File("${rootfs.trimEnd('/')}$winePrefix/drive_c/Ross-Tech/VCDS")
-            destDir.mkdirs()
-            return@withContext try {
-                val fileCount = copyDocTreeNonRoot(context, rootDoc, destDir)
-                if (fileCount == 0) {
-                    onLog("Selected folder is empty")
-                    false
-                } else {
-                    onLog("Imported $fileCount file(s) from ${rootDoc.name ?: "VCDS"} into ${destDir.absolutePath}")
-                    true
-                }
-            } catch (t: Throwable) {
-                onLog("Non-root import failed: ${t.message}")
-                false
-            }
-        }
-
-        val stageDir = File(context.cacheDir, "app-import")
-        stageDir.deleteRecursively()
-        stageDir.mkdirs()
-
+        val destDir = File("${rootfs.trimEnd('/')}$winePrefix/drive_c/Ross-Tech/VCDS")
+        destDir.mkdirs()
         try {
-            val fileCount = copyDocTreeNonRoot(context, rootDoc, stageDir)
+            val fileCount = copyDocTreeNonRoot(context, rootDoc, destDir)
             if (fileCount == 0) {
                 onLog("Selected folder is empty")
-                return@withContext false
+                false
+            } else {
+                onLog("Imported $fileCount file(s) from ${rootDoc.name ?: "VCDS"} into ${destDir.absolutePath}")
+                true
             }
-            onLog("Staged $fileCount file(s) from ${rootDoc.name ?: "folder"}")
-
-            val destDir = "${rootfs.trimEnd('/')}$winePrefix/drive_c/Ross-Tech/VCDS"
-            val script = """
-                SRC=${shellQuote(stageDir.absolutePath)}
-                DST=${shellQuote(destDir)}
-                mkdir -p "${'$'}DST"
-                cp -a "${'$'}SRC"/. "${'$'}DST"/
-                chmod -R a+rX "${'$'}DST"
-                for exe in "${'$'}DST"/*.exe "${'$'}DST"/*.EXE; do
-                  [ -f "${'$'}exe" ] && chmod 755 "${'$'}exe"
-                done
-                chown -R 0:0 "${'$'}DST"
-                printf '[vagwine] Imported %s into %s\n' ${shellQuote(rootDoc.name ?: "app")} "${'$'}DST"
-            """.trimIndent()
-            val res = rootShell.exec(script, timeoutSeconds = 120L)
-            res.stdout.lineSequence().filter { it.isNotBlank() }.forEach(onLog)
-            if (res.exitCode != 0) {
-                res.stderr.lineSequence().filter { it.isNotBlank() }.forEach(onLog)
-                return@withContext false
-            }
-            true
-        } finally {
-            stageDir.deleteRecursively()
+        } catch (t: Throwable) {
+            onLog("Import failed: ${t.message}")
+            false
         }
     }
 
@@ -136,96 +93,24 @@ class AppFileImporter(
     ): File? = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(context, fileUri) ?: "Helper.exe"
         val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        if (!settings.useRootBackend) {
-            return@withContext try {
-                val rootfs = File(settings.effectiveRootfsPath(context))
-                val targetDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings).apply { mkdirs() }
-                val dstFile = File(targetDir, safeName)
-                context.contentResolver.openInputStream(fileUri)?.use { input ->
-                    dstFile.outputStream().use { output -> input.copyTo(output) }
-                } ?: run {
-                    onLog("Failed to read selected file: $displayName")
-                    return@withContext null
-                }
-                if (safeName.lowercase(Locale.US).endsWith(".exe")) {
-                    runCatching { Os.chmod(dstFile.absolutePath, 0b111_101_101) }
-                }
-                onLog("Imported ${dstFile.name} (${dstFile.length()} bytes) into ${targetDir.absolutePath}")
-                dstFile
-            } catch (t: Throwable) {
-                onLog("Import failed ($displayName): ${t.message}")
-                null
-            }
-        }
-
-        val stageDir = File(context.cacheDir, "app-single-import").apply {
-            deleteRecursively()
-            mkdirs()
-        }
-        val stagedFile = File(stageDir, safeName)
-        return@withContext try {
+        try {
+            val rootfs = File(settings.effectiveRootfsPath(context))
+            val targetDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings).apply { mkdirs() }
+            val dstFile = File(targetDir, safeName)
             context.contentResolver.openInputStream(fileUri)?.use { input ->
-                stagedFile.outputStream().use { output -> input.copyTo(output) }
+                dstFile.outputStream().use { output -> input.copyTo(output) }
             } ?: run {
                 onLog("Failed to read selected file: $displayName")
                 return@withContext null
             }
-            stagedFile.setReadable(true, false)
-            val rootfs = settings.normalizedRootfsPath.trimEnd('/')
-            val winePrefix = settings.winePrefix
-            val script = """
-                ROOTFS=${shellQuote(rootfs)}
-                WINE_PREFIX=${shellQuote(winePrefix)}
-                SRC=${shellQuote(stagedFile.absolutePath)}
-                FNAME=${shellQuote(safeName)}
-                find_ci() {
-                  local dir="${'$'}1" want="${'$'}(printf '%s' "${'$'}2" | tr '[:upper:]' '[:lower:]')" f
-                  [ -d "${'$'}ROOTFS${'$'}dir" ] || return 1
-                  for f in "${'$'}ROOTFS${'$'}dir"/*; do
-                    [ -f "${'$'}f" ] || continue
-                    if [ "${'$'}(printf '%s' "${'$'}{f##*/}" | tr '[:upper:]' '[:lower:]')" = "${'$'}want" ]; then
-                      return 0
-                    fi
-                  done
-                  return 1
-                }
-                vcds_dir="${'$'}WINE_PREFIX/drive_c/Ross-Tech/VCDS"
-                ross="${'$'}WINE_PREFIX/drive_c/Ross-Tech"
-                if ! find_ci "${'$'}vcds_dir" "VCDS.exe" && ! find_ci "${'$'}vcds_dir" "VCDS.exeL"; then
-                  for d in "${'$'}ROOTFS${'$'}ross"/VCDS* "${'$'}ROOTFS${'$'}ross"/*; do
-                    [ -d "${'$'}d" ] || continue
-                    rel="${'$'}{d#"${'$'}ROOTFS"}"
-                    if find_ci "${'$'}rel" "VCDS.exe" || find_ci "${'$'}rel" "VCDS.exeL"; then
-                      vcds_dir="${'$'}rel"
-                      break
-                    fi
-                  done
-                fi
-                DST_DIR="${'$'}ROOTFS${'$'}vcds_dir"
-                mkdir -p "${'$'}DST_DIR"
-                cp -f "${'$'}SRC" "${'$'}DST_DIR/${'$'}FNAME"
-                case "${'$'}FNAME" in
-                  *.exe|*.EXE) chmod 755 "${'$'}DST_DIR/${'$'}FNAME" ;;
-                  *) chmod 644 "${'$'}DST_DIR/${'$'}FNAME" ;;
-                esac
-                chown 0:0 "${'$'}DST_DIR/${'$'}FNAME"
-                printf '%s\n' "${'$'}DST_DIR/${'$'}FNAME"
-            """.trimIndent()
-            val res = rootShell.exec(script, timeoutSeconds = 30L)
-            if (res.exitCode != 0) {
-                res.stdout.lineSequence().filter { it.isNotBlank() }.forEach(onLog)
-                res.stderr.lineSequence().filter { it.isNotBlank() }.forEach(onLog)
-                return@withContext null
+            if (safeName.lowercase(Locale.US).endsWith(".exe")) {
+                runCatching { Os.chmod(dstFile.absolutePath, 0b111_101_101) }
             }
-            val destPath = res.stdout.lineSequence().lastOrNull { it.isNotBlank() }?.trim()
-                ?: "$rootfs$winePrefix/drive_c/Ross-Tech/VCDS/$safeName"
-            onLog("Imported $safeName (${stagedFile.length()} bytes) into $destPath")
-            File(destPath)
+            onLog("Imported ${dstFile.name} (${dstFile.length()} bytes) into ${targetDir.absolutePath}")
+            dstFile
         } catch (t: Throwable) {
-            onLog("Root import failed ($displayName): ${t.message}")
+            onLog("Import failed ($displayName): ${t.message}")
             null
-        } finally {
-            stageDir.deleteRecursively()
         }
     }
 
@@ -233,7 +118,6 @@ class AppFileImporter(
         context: Context,
         fileUri: Uri,
         rootfs: String,
-        useRoot: Boolean,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(context, fileUri) ?: "vcds-rootfs.tar.gz"
@@ -249,24 +133,12 @@ class AppFileImporter(
                 return@withContext false
             }
 
-            if (!useRoot) {
-                return@withContext NonRootRuntimeBootstrapper.importArchiveIntoRootfs(
-                    context = context,
-                    archiveFile = stageFile,
-                    rootfs = File(rootfs),
-                    onLog = onLog,
-                )
-            }
-
-            stageFile.setReadable(true, false)
-            val script = ChrootScriptBuilder.buildImportTarballScript(rootfs, stageFile.absolutePath)
-            val res = rootShell.exec(script, timeoutSeconds = 300L)
-            res.stdout.lineSequence().filter { it.isNotBlank() }.forEach(onLog)
-            if (res.exitCode != 0) {
-                res.stderr.lineSequence().filter { it.isNotBlank() }.forEach(onLog)
-                return@withContext false
-            }
-            true
+            NonRootRuntimeBootstrapper.importArchiveIntoRootfs(
+                context = context,
+                archiveFile = stageFile,
+                rootfs = File(rootfs),
+                onLog = onLog,
+            )
         } finally {
             stageFile.delete()
         }

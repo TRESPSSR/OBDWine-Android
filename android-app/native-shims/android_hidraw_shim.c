@@ -195,6 +195,8 @@ static const char *remap_path(const char *path, char *buf, size_t buflen) {
             strcmp(path, "/etc/fonts") == 0 || strncmp(path, "/etc/fonts/", 11) == 0 ||
             strcmp(path, "/usr/share/fonts") == 0 || strncmp(path, "/usr/share/fonts/", 17) == 0 ||
             strcmp(path, "/usr/share/X11") == 0 || strncmp(path, "/usr/share/X11/", 15) == 0 ||
+            strcmp(path, "/usr/lib/locale") == 0 || strncmp(path, "/usr/lib/locale/", 16) == 0 ||
+            strcmp(path, "/usr/lib/aarch64-linux-gnu/gconv") == 0 || strncmp(path, "/usr/lib/aarch64-linux-gnu/gconv/", 33) == 0 ||
             strcmp(path, "/etc/ssl") == 0 || strncmp(path, "/etc/ssl/", 9) == 0) {
             snprintf(buf, buflen, "%s%s", rootfs, path);
             return buf;

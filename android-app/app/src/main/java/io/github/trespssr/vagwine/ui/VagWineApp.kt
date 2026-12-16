@@ -126,6 +126,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     settings = settings,
                     session = session,
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
+                    onSelectLocaleMode = viewModel::setLocaleMode,
                     onSelectExecutionBackend = viewModel::setExecutionBackend,
                     onSelectGeometry = viewModel::setGeometryPreset,
                     onToggleSafeDynarec = viewModel::setSafeDynarec,
@@ -133,7 +134,6 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
                     onToggleAllowNet = viewModel::setAllowNet,
                     onApplyShizukuFix = viewModel::applyShizukuPhantomFix,
-                    onSaveRootfsPath = viewModel::setRootfsPath,
                     onImportRootfsTarball = { tarballPicker.launch(arrayOf("*/*")) },
                     onSelectX11Preference = viewModel::setX11Preference,
                 )

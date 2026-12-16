@@ -17,7 +17,6 @@ class AndroidUsbManagerTransport(
     private val usbManager = context.getSystemService(UsbManager::class.java)
 
     override val name: String = "Android UsbManager (Non-root FTDI PTY / HID Broker)"
-    override val requiresRoot: Boolean = false
 
     val customProbeTableEntries: List<Pair<Int, Int>> = CableCatalog.allKnownVidPids()
 
@@ -67,8 +66,6 @@ class AndroidUsbManagerTransport(
         if (!manager.hasPermission(device)) return null
         return manager.openDevice(device)
     }
-
-    override fun buildChrootPrepareSnippet(rootfs: String, winePrefix: String): String = ":"
 
     companion object {
         fun hasHidInterface(device: UsbDevice): Boolean {

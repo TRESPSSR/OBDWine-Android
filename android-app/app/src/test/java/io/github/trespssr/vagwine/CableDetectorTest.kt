@@ -24,7 +24,7 @@ class CableDetectorTest {
             productId = 0xFA24,
             productName = spec!!.defaultName,
             cableType = spec.type,
-            transportSource = TransportSource.SYSFS,
+            transportSource = TransportSource.USB_MANAGER,
             recommendedMode = spec.mode,
         )
         assertEquals(LaunchMode.SERIAL_HELPER, CableDetector.resolveEffectiveMode(LaunchMode.AUTO, listOf(cable)))
@@ -64,34 +64,25 @@ class CableDetectorTest {
     }
 
     @Test
-    fun preservesNeedsUsbPermissionNoticeWhenMergingRootDetection() = runBlocking {
-        val androidCable = CableInfo(
+    fun deduplicatesRepeatedVidPidAndPreservesPermissionStatus() = runBlocking {
+        val first = CableInfo(
             vendorId = 0x0403,
             productId = 0xFA24,
-            productName = "Ross-Tech HEX-USB",
+            productName = "FTDI Serial Interface (FA24)",
             cableType = CableType.FTDI_SERIAL,
             transportSource = TransportSource.USB_MANAGER,
             recommendedMode = LaunchMode.SERIAL_HELPER,
             deviceNode = "/dev/bus/usb/001/003 (needs USB permission)",
         )
-        val rootCable = androidCable.copy(
-            transportSource = TransportSource.SYSFS,
-            deviceNode = "/dev/ttyUSB0",
-        )
-        val detector = CableDetector(
-            androidTransport = fakeTransport(listOf(androidCable)),
-            rootTransport = fakeTransport(listOf(rootCable)),
-        )
-        val merged = detector.detectAll(includeRoot = true)
-        assertEquals(1, merged.size)
-        assertTrue(merged[0].deviceNode!!.contains("/dev/ttyUSB0"))
-        assertTrue(merged[0].deviceNode!!.contains("needs USB permission"))
+        val duplicate = first.copy(deviceNode = "/dev/bus/usb/001/004 (permitted)")
+        val detector = CableDetector(androidTransport = fakeTransport(listOf(first, duplicate)))
+        val detected = detector.detectAll()
+        assertEquals(1, detected.size)
+        assertTrue(detected[0].deviceNode!!.contains("permitted"))
     }
 
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {
         override val name: String = "fake"
-        override val requiresRoot: Boolean = false
         override suspend fun detectCables(): List<CableInfo> = cables
-        override fun buildChrootPrepareSnippet(rootfs: String, winePrefix: String): String = ":"
     }
 }

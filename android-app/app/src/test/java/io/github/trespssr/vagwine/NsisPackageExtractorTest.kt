@@ -28,8 +28,15 @@ class NsisPackageExtractorTest {
             2023-06-05 16:40:00 .....      3774912      1456789  VCDS-64.exe
             2023-06-05 16:40:00 D....            0            0  Labels
         """.trimIndent()
+        val singleArchRusListing = """
+            2022-04-28 12:00:00 .....      3052568      1200000  VCDS.exe
+            2022-04-28 12:00:00 .....       555555       200000  Code-RUS.dat
+            2022-04-28 12:00:00 .....       111111        50000  UnInstall.exe.nsis
+        """.trimIndent()
         assertTrue(NsisPackageExtractor.hasWin32TargetInSevenZipListing(sampleListing))
+        assertTrue(NsisPackageExtractor.hasWin32TargetInSevenZipListing(singleArchRusListing))
         assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2023-06-05 ..... 1000 500 setup.exe"))
+        assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2022-04-28 ..... 64000000 64000000 VCDS-RUS-22031-Installer.exe"))
     }
 
     @Test
@@ -73,6 +80,41 @@ class NsisPackageExtractorTest {
             assertNotNull(parsed)
             assertFalse(parsed!!.is64Bit)
             assertEquals("VCDS.exe", finalExe.name)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun finalizeAcceptsSingleArch32BitVcdsExeClearsStaleBackupAndPreservesLoader() {
+        val dir = Files.createTempDirectory("vagwine-nsis-single32").toFile()
+        try {
+            File(dir, "VCDS.exe").writeBytes(buildSyntheticPe(magic = 0x10B, imageBase = 0x400000L, entryRva = 0x1000L))
+            File(dir, "VCDS.exeL").writeText("stale-en")
+            File(dir, "VCDSLoader.exe").writeText("loader")
+            File(dir, "dpinst.exe").writeText("dp")
+            File(dir, "UnInstall.exe.nsis").writeText("uninst")
+            File(dir, "Code-RUS.dat").writeText("rus")
+
+            val ok = NsisPackageExtractor.finalizeExtractedAppDir(dir) {}
+            assertTrue(ok)
+            assertTrue(File(dir, "VCDS.exe").isFile)
+            assertFalse(File(dir, "VCDS.exeL").exists())
+            assertFalse(File(dir, "dpinst.exe").exists())
+            assertFalse(File(dir, "UnInstall.exe.nsis").exists())
+            assertTrue(File(dir, "VCDSLoader.exe").isFile)
+            assertTrue(File(dir, "Code-RUS.dat").isFile)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun finalizeRejectsSingleArch64BitVcdsExe() {
+        val dir = Files.createTempDirectory("vagwine-nsis-single64").toFile()
+        try {
+            File(dir, "VCDS.exe").writeBytes(buildSyntheticPe(magic = 0x20B, imageBase = 0x140000000L, entryRva = 0x1000L))
+            assertFalse(NsisPackageExtractor.finalizeExtractedAppDir(dir) {})
         } finally {
             dir.deleteRecursively()
         }

@@ -21,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.ExecutionBackend
@@ -45,6 +45,7 @@ fun SettingsScreen(
     settings: AppSettings,
     session: SessionState,
     onBootstrapRuntime: () -> Unit,
+    onSelectLocaleMode: (AppLocaleMode) -> Unit,
     onSelectExecutionBackend: (ExecutionBackend) -> Unit,
     onSelectGeometry: (String) -> Unit,
     onToggleSafeDynarec: (Boolean) -> Unit,
@@ -52,11 +53,9 @@ fun SettingsScreen(
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onToggleAllowNet: (Boolean) -> Unit,
     onApplyShizukuFix: () -> Unit,
-    onSaveRootfsPath: (String) -> Unit,
     onImportRootfsTarball: () -> Unit,
     onSelectX11Preference: (X11Preference) -> Unit,
 ) {
-    var rootfsDraft by remember(settings.rootfsPath) { mutableStateOf(settings.rootfsPath) }
     var showAdvanced by remember { mutableStateOf(false) }
 
     Column(
@@ -91,6 +90,27 @@ fun SettingsScreen(
 
                 HorizontalDivider()
 
+                Text("App Language / Encoding", style = MaterialTheme.typography.bodyLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AppLocaleMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.localeMode == mode,
+                            onClick = { onSelectLocaleMode(mode) },
+                            label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+                Text(
+                    text = settings.localeMode.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                HorizontalDivider()
+
                 SettingSwitchRow(
                     title = "Allow Online Update Checks",
                     subtitle = "Disabled by default for offline use. Enable if your interface requires online updates.",
@@ -101,24 +121,15 @@ fun SettingsScreen(
         }
 
         // Wine / Box64 Runtime installer / backup
-        val activeEngineReady = if (settings.useRootBackend) {
-            session.rootGranted == true && session.installSummary.rootfsPresent
-        } else {
-            session.nonRootRuntimeReady
-        }
+        val activeEngineReady = session.nonRootRuntimeReady
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Wine / Box64 Runtime", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = when {
-                        settings.useRootBackend && activeEngineReady ->
-                            "Root chroot ready at ${settings.normalizedRootfsPath}. Tap Repair Engine to update XKB and USB shims."
-                        settings.useRootBackend ->
-                            "Root chroot missing or su not granted at ${settings.normalizedRootfsPath}."
-                        activeEngineReady ->
-                            "Installed and ready to launch Windows executables."
-                        else ->
-                            "Required before launching. Downloads the compatibility runtime (~250 MB)."
+                    text = if (activeEngineReady) {
+                        "Installed and ready to launch Windows executables."
+                    } else {
+                        "Required before launching. Downloads the compatibility runtime (~250 MB)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -136,7 +147,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(
-                            text = if (activeEngineReady || settings.useRootBackend) "Repair Engine" else "Install Engine",
+                            text = if (activeEngineReady) "Repair Engine" else "Install Engine",
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -281,24 +292,6 @@ fun SettingsScreen(
                         }
                         OutlinedButton(onClick = onApplyShizukuFix) {
                             Text("Apply Background Fix", maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    if (settings.useRootBackend) {
-                        HorizontalDivider()
-
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Root Folder Path", style = MaterialTheme.typography.bodyLarge)
-                            OutlinedTextField(
-                                value = rootfsDraft,
-                                onValueChange = { rootfsDraft = it },
-                                label = { Text("Folder path") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedButton(onClick = { onSaveRootfsPath(rootfsDraft) }) {
-                                Text("Save Path", maxLines = 1, softWrap = false)
-                            }
                         }
                     }
                 }

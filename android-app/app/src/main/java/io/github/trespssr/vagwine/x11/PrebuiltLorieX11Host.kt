@@ -3,8 +3,6 @@ package io.github.trespssr.vagwine.x11
 import android.content.Context
 import android.content.Intent
 import android.system.Os
-import io.github.trespssr.vagwine.core.RootShell
-import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
 import kotlinx.coroutines.delay
 
@@ -13,9 +11,7 @@ import kotlinx.coroutines.delay
  * `files/x11/libXlorie.so`) inside the dedicated `:x11` process so the X11 server shares VagWine-Android's
  * app UID. Falls back cleanly to [TermuxX11Host] when `libXlorie.so` is absent.
  */
-class PrebuiltLorieX11Host(
-    private val rootShell: RootShell,
-) : X11Host {
+class PrebuiltLorieX11Host : X11Host {
     override val backendName: String = "Embedded libXlorie (:x11)"
 
     override fun isAvailable(context: Context): Boolean = findLorieLibrary(context) != null
@@ -23,32 +19,22 @@ class PrebuiltLorieX11Host(
     override fun expectedSocketPath(
         context: Context,
         displayNumber: Int,
-        useRoot: Boolean,
     ): String = "${socketDirFor(context).absolutePath}/X$displayNumber"
 
     override suspend fun startDisplay(
         context: Context,
         displayNumber: Int,
-        useRoot: Boolean,
-        rootfsPath: String,
         onLog: (String) -> Unit,
     ): X11Session? {
         val libFile = findLorieLibrary(context)
         if (libFile == null) {
             onLog("Prebuilt libXlorie.so not present; falling back to Termux:X11")
-            return TermuxX11Host(rootShell).startDisplay(context, displayNumber, useRoot, rootfsPath, onLog)
+            return TermuxX11Host().startDisplay(context, displayNumber, onLog)
         }
 
         val sockDir = socketDirFor(context)
-        if (useRoot) {
-            rootShell.exec(
-                "mkdir -p ${rootShell.shellQuote(sockDir.absolutePath)} && chmod 1777 ${rootShell.shellQuote(sockDir.absolutePath)}",
-                timeoutSeconds = 5L,
-            )
-        } else {
-            sockDir.mkdirs()
-            runCatching { Os.chmod(sockDir.absolutePath, 0b111_111_111) }
-        }
+        sockDir.mkdirs()
+        runCatching { Os.chmod(sockDir.absolutePath, 0b111_111_111) }
 
         val svcIntent = Intent(context, EmbeddedX11Service::class.java).apply {
             action = EmbeddedX11Service.ACTION_START

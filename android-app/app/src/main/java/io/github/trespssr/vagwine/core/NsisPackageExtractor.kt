@@ -13,7 +13,7 @@ enum class NsisExtractOutcome {
 }
 
 object NsisPackageExtractor {
-    private val WIN32_BIN_LINE_REGEX = Regex("(^|[\\s/\\\\=])VCDS-32\\.exe$", RegexOption.IGNORE_CASE)
+    private val WIN32_BIN_LINE_REGEX = Regex("(^|[\\s/\\\\=])VCDS(?:-32)?\\.exe$", RegexOption.IGNORE_CASE)
 
     val EXCLUDED_NSIS_PATTERNS: List<String> = listOf(
         "VCDS-64.exe",
@@ -24,6 +24,8 @@ object NsisPackageExtractor {
         "DPInst32.exe",
         "RT-USB64.*",
         "RTUS64.*",
+        "UnInstall.exe.nsis",
+        "uninstall.exe.nsis",
         "\$PLUGINSDIR",
         "\$TEMP",
     )
@@ -42,23 +44,33 @@ object NsisPackageExtractor {
         appDir: File,
         onLog: (String) -> Unit,
     ): Boolean {
-        val win32Bin = NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDS-32.exe")
-        if (win32Bin == null || !win32Bin.isFile) {
-            onLog("[installer] ERROR: 32-bit target executable not found after extraction in ${appDir.absolutePath}")
-            return false
-        }
-
-        // Remove any prior 64-bit/backup binaries (ext4/f2fs is case-sensitive).
-        appDir.listFiles()?.forEach { entry ->
-            if (entry.isFile && (entry.name.equals("VCDS.exe", ignoreCase = true) || entry.name.equals("VCDS.exeL", ignoreCase = true))) {
-                entry.delete()
-            }
-        }
-
+        val win32Split = NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDS-32.exe")
         val targetExe = File(appDir, "VCDS.exe")
-        if (!win32Bin.renameTo(targetExe)) {
-            win32Bin.copyTo(targetExe, overwrite = true)
-            win32Bin.delete()
+
+        if (win32Split != null && win32Split.isFile) {
+            deleteConflictingPrimaryBinaries(appDir, keep = win32Split)
+            if (!win32Split.renameTo(targetExe)) {
+                win32Split.copyTo(targetExe, overwrite = true)
+                win32Split.delete()
+            }
+        } else {
+            val singleArchExe = NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDS.exe")
+            if (singleArchExe == null || !singleArchExe.isFile) {
+                onLog("[installer] ERROR: 32-bit target executable not found after extraction in ${appDir.absolutePath}")
+                return false
+            }
+            val parsedSingle = PeHeaderParser.parseEntryPage(singleArchExe)
+            if (parsedSingle?.is64Bit != false) {
+                onLog("[installer] ERROR: ${singleArchExe.name} is not a valid 32-bit Windows executable")
+                return false
+            }
+            deleteConflictingPrimaryBinaries(appDir, keep = singleArchExe)
+            if (singleArchExe.name != targetExe.name) {
+                if (!singleArchExe.renameTo(targetExe)) {
+                    singleArchExe.copyTo(targetExe, overwrite = true)
+                    singleArchExe.delete()
+                }
+            }
         }
         runCatching { Os.chmod(targetExe.absolutePath, 0b111_101_101) }
 
@@ -76,6 +88,20 @@ object NsisPackageExtractor {
         return targetExe.isFile && parsed?.is64Bit == false
     }
 
+    private fun deleteConflictingPrimaryBinaries(appDir: File, keep: File? = null) {
+        val keepPath = keep?.absolutePath
+        appDir.listFiles()?.forEach { entry ->
+            if (!entry.isFile || entry.absolutePath == keepPath) return@forEach
+            if (
+                entry.name.equals("VCDS.exe", ignoreCase = true) ||
+                entry.name.equals("VCDS.exeL", ignoreCase = true) ||
+                entry.name.equals("VCDS-32.exe", ignoreCase = true)
+            ) {
+                entry.delete()
+            }
+        }
+    }
+
     private fun cleanupUnusedDriverAndArchFiles(appDir: File) {
         val exactRemovals = setOf(
             "vcds-64.exe",
@@ -83,6 +109,7 @@ object NsisPackageExtractor {
             "dpinst.exe",
             "dpinst64.exe",
             "dpinst32.exe",
+            "uninstall.exe.nsis",
             "\$pluginsdir",
             "\$temp",
         )
@@ -126,6 +153,8 @@ object NsisPackageExtractor {
         }
 
         val appDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings).apply { mkdirs() }
+        // Remove stale primary binaries (e.g. EN VCDS.exeL) before extracting a fresh build, keeping loaders intact.
+        deleteConflictingPrimaryBinaries(appDir)
         onLog("[installer] Extracting 32-bit app files from ${installerFile.name} into ${appDir.absolutePath}...")
 
         val extractArgs = buildList {

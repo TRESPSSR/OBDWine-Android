@@ -10,7 +10,6 @@ enum class CableType(val label: String) {
 
 enum class TransportSource(val label: String) {
     USB_MANAGER("UsbManager"),
-    SYSFS("Root sysfs"),
 }
 
 data class CableInfo(

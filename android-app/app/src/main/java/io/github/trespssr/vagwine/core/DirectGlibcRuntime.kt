@@ -106,6 +106,7 @@ object DirectGlibcRuntime {
         ftdiBrokerPort: Int? = null,
         noDynarecRange: String? = null,
         extraOverrides: String? = null,
+        posixLocale: String = "C.UTF-8",
     ) {
         val rootfs = File(settings.effectiveRootfsPath(context))
         val tmpDir = File(rootfs, "tmp").apply { mkdirs() }
@@ -171,6 +172,16 @@ object DirectGlibcRuntime {
         env["XLOCALEDIR"] = File(rootfs, "usr/share/X11/locale").absolutePath
         env["XKEYSYMDB"] = File(rootfs, "usr/share/X11/XKeysymDB").absolutePath
         env["SSL_CERT_FILE"] = File(rootfs, "etc/ssl/certs/ca-certificates.crt").absolutePath
+        env["LOCPATH"] = File(rootfs, "usr/lib/locale").absolutePath
+        env["LANG"] = posixLocale
+        env["LC_ALL"] = posixLocale
+        env["LC_CTYPE"] = posixLocale
+        val gconvDir = File(rootfs, "usr/lib/aarch64-linux-gnu/gconv")
+        if (gconvDir.isDirectory) {
+            env["GCONV_PATH"] = gconvDir.absolutePath
+        } else {
+            env.remove("GCONV_PATH")
+        }
 
         if (x64Preloads.isNotEmpty()) env["BOX64_LD_PRELOAD"] = x64Preloads
 
@@ -201,6 +212,7 @@ object DirectGlibcRuntime {
         ftdiBrokerPort: Int? = null,
         noDynarecRange: String? = null,
         extraOverrides: String? = null,
+        posixLocale: String = "C.UTF-8",
         timeoutMs: Long = 0L,
         onProcessStarted: ((Process) -> Unit)? = null,
         onLog: (String) -> Unit,
@@ -230,6 +242,7 @@ object DirectGlibcRuntime {
             ftdiBrokerPort = ftdiBrokerPort,
             noDynarecRange = noDynarecRange,
             extraOverrides = extraOverrides,
+            posixLocale = posixLocale,
         )
 
         return executeProcess(pb, timeoutMs, onProcessStarted, onLog)
@@ -329,6 +342,7 @@ object DirectGlibcRuntime {
         ftdiBrokerPort: Int? = null,
         noDynarecRange: String? = null,
         extraOverrides: String? = null,
+        posixLocale: String = "C.UTF-8",
         timeoutMs: Long = 0L,
         onProcessStarted: ((Process) -> Unit)? = null,
         onLog: (String) -> Unit,
@@ -346,6 +360,7 @@ object DirectGlibcRuntime {
             ftdiBrokerPort = ftdiBrokerPort,
             noDynarecRange = noDynarecRange,
             extraOverrides = extraOverrides,
+            posixLocale = posixLocale,
             timeoutMs = timeoutMs,
             onProcessStarted = onProcessStarted,
             onLog = onLog,
@@ -504,12 +519,28 @@ object DirectGlibcRuntime {
 
             NonRootRuntimeBootstrapper.extractShims(context, rootfs)
             val dllDir = targetExe.parentFile ?: appDir
+            val prefixHost = File(rootfs, settings.winePrefix.trimStart('/'))
+            val resolvedLocale = WineLocaleManager.resolveEffectiveLocale(
+                mode = settings.localeMode,
+                appDir = dllDir,
+                targetExe = targetExe,
+            )
+            if (resolvedLocale.useCyrillic && !WineLocaleManager.hasRussianLocaleData(rootfs)) {
+                onLog("[locale] WARNING: ru_RU.utf8 missing in ${rootfs.absolutePath}/usr/lib/locale; applying Wine CP1251 registry only")
+            }
+            WineLocaleManager.syncWinePrefixLocale(
+                prefixDir = prefixHost,
+                resolved = resolvedLocale,
+                onBeforeWrite = { killWineserver(context, settings) },
+                onLog = onLog,
+            )
+
             if (ftdiBrokerPort != null && ftdiBrokerPort > 0 && dllDir.isDirectory) {
                 stageFtdiDllOverride(dllDir, File(rootfs, "opt/vagwine-shims/win32/rt-usb.dll"), "RT-USB.dll", swappedDllBackups, onLog)
                 stageFtdiDllOverride(dllDir, File(rootfs, "opt/vagwine-shims/win64/rtus64.dll"), "RTUS64.dll", swappedDllBackups, onLog)
             }
 
-            onLog("[vagwine] Launching ${targetExe.absolutePath} via ${settings.executionBackend.label} (DISPLAY=:$displayNumber)")
+            onLog("[vagwine] Launching ${targetExe.absolutePath} (${resolvedLocale.posixLocale}, ${resolvedLocale.reason}, DISPLAY=:$displayNumber)")
             var rc = runBox64WineCommand(
                 context = context,
                 settings = settings,
@@ -520,6 +551,7 @@ object DirectGlibcRuntime {
                 hidSocketPath = hidSocketPath,
                 ftdiBrokerPort = ftdiBrokerPort,
                 noDynarecRange = appliedRange,
+                posixLocale = resolvedLocale.posixLocale,
                 onProcessStarted = onProcessStarted,
                 onLog = onLog,
             )

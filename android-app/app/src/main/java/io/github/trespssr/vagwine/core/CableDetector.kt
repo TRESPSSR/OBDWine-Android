@@ -65,28 +65,11 @@ object CableCatalog {
 
 class CableDetector(
     private val androidTransport: UsbTransport,
-    private val rootTransport: UsbTransport,
 ) {
-    suspend fun detectAll(includeRoot: Boolean = false): List<CableInfo> {
+    suspend fun detectAll(): List<CableInfo> {
         val merged = linkedMapOf<String, CableInfo>()
         for (cable in androidTransport.detectCables()) {
             merged[cable.vidPidHex] = cable
-        }
-        if (includeRoot) {
-            for (cable in rootTransport.detectCables()) {
-                val prev = merged[cable.vidPidHex]
-                merged[cable.vidPidHex] = if (prev != null && cable.deviceNode != null) {
-                    val prevNeedsPerm = prev.deviceNode?.contains("needs USB permission") == true
-                    val nextNode = if (prevNeedsPerm) {
-                        "${cable.deviceNode} (needs USB permission)"
-                    } else {
-                        cable.deviceNode
-                    }
-                    prev.copy(deviceNode = nextNode)
-                } else {
-                    prev ?: cable
-                }
-            }
         }
         return merged.values.toList()
     }

@@ -7,8 +7,9 @@ OUT_X64="${APP_DIR}/app/src/main/assets/shims/x86_64"
 OUT_ARM64="${APP_DIR}/app/src/main/assets/shims/aarch64"
 OUT_WIN32="${APP_DIR}/app/src/main/assets/shims/win32"
 OUT_WIN64="${APP_DIR}/app/src/main/assets/shims/win64"
+OUT_LOCALES="${APP_DIR}/app/src/main/assets/shims/locales"
 
-mkdir -p "${OUT_X64}" "${OUT_ARM64}" "${OUT_WIN32}" "${OUT_WIN64}"
+mkdir -p "${OUT_X64}" "${OUT_ARM64}" "${OUT_WIN32}" "${OUT_WIN64}" "${OUT_LOCALES}"
 
 CC_X64="${CC_X64:-gcc}"
 CC_ARM64="${CC_ARM64:-aarch64-linux-gnu-gcc}"
@@ -113,5 +114,11 @@ for bin in \
   fi
 done
 
+echo "[shims] Compiling glibc ru_RU.utf8 locale (little-endian, non-archive)"
+rm -rf "${OUT_LOCALES}/ru_RU.utf8"
+localedef --no-archive --little-endian -i ru_RU -f UTF-8 "${OUT_LOCALES}/ru_RU.utf8"
+test -f "${OUT_LOCALES}/ru_RU.utf8/LC_CTYPE"
+test -f "${OUT_LOCALES}/ru_RU.utf8/LC_MESSAGES/SYS_LC_MESSAGES"
+
 echo "[shims] Built assets:"
-ls -lh "${OUT_X64}" "${OUT_ARM64}" "${OUT_WIN32}" "${OUT_WIN64}"
+ls -lh "${OUT_X64}" "${OUT_ARM64}" "${OUT_WIN32}" "${OUT_WIN64}" "${OUT_LOCALES}/ru_RU.utf8"

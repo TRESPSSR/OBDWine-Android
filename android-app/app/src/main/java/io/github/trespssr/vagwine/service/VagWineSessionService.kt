@@ -16,22 +16,17 @@ import io.github.trespssr.vagwine.MainActivity
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.CableCatalog
 import io.github.trespssr.vagwine.core.CableDetector
-import io.github.trespssr.vagwine.core.ChrootScriptBuilder
 import io.github.trespssr.vagwine.core.DirectGlibcRuntime
 import io.github.trespssr.vagwine.core.ExitCodeClassifier
-import io.github.trespssr.vagwine.core.LaunchScriptConfig
 import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.NonRootRuntimeBootstrapper
 import io.github.trespssr.vagwine.core.NsisExtractOutcome
 import io.github.trespssr.vagwine.core.NsisPackageExtractor
-import io.github.trespssr.vagwine.core.PeHeaderParser
-import io.github.trespssr.vagwine.core.RootShell
 import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.SixStageProbeRunner
-import io.github.trespssr.vagwine.model.AppInstallSummary
+import io.github.trespssr.vagwine.core.WineLocaleManager
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableType
-import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
@@ -40,7 +35,6 @@ import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.FtdiD2xxBroker
 import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
 import io.github.trespssr.vagwine.usb.HidBrokerUsbTransport
-import io.github.trespssr.vagwine.usb.RootSysfsUsbTransport
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.TermuxX11Host
 import io.github.trespssr.vagwine.x11.X11HostResolver
@@ -59,8 +53,6 @@ import kotlinx.coroutines.launch
 
 class VagWineSessionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val rootShell = RootShell()
-    private val rootUsbTransport by lazy { RootSysfsUsbTransport(rootShell) }
     private val androidUsbTransport by lazy { AndroidUsbManagerTransport(this) }
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -130,16 +122,12 @@ class VagWineSessionService : Service() {
         val settings = SettingsStore(this).load()
 
         activeJob = serviceScope.launch {
-            if (settings.useRootBackend) {
-                runRootLaunch(settings, installerHostPath)
-            } else {
-                runNonRootLaunch(settings, installerHostPath)
-            }
+            runNonRootLaunch(settings, installerHostPath)
         }
     }
 
     private suspend fun runNonRootLaunch(settings: AppSettings, installerHostPath: String?) {
-        var x11Host = X11HostResolver.resolve(this, rootShell, settings.x11Preference)
+        var x11Host = X11HostResolver.resolve(this, settings.x11Preference)
         var x11Session: X11Session? = null
         var ftdiActive = false
         var hidActive = false
@@ -186,6 +174,16 @@ class VagWineSessionService : Service() {
                     _sessionState.update { it.copy(statusMessage = "Extracting 32-bit app from ${installerFile.name}...") }
                     when (NsisPackageExtractor.tryExtractWin32FromNsis(this, settings, installerFile) { LogRepository.appendRaw(it) }) {
                         NsisExtractOutcome.INSTALLED_32BIT -> {
+                            val appDir = NonRootRuntimeBootstrapper.resolveVcdsDir(rootfs, settings)
+                            val detectedLocale = WineLocaleManager.resolveEffectiveLocale(
+                                settings.localeMode,
+                                appDir,
+                                installerFile,
+                            )
+                            LogRepository.append(
+                                "locale",
+                                "Detected encoding for ${installerFile.name}: ${detectedLocale.posixLocale} (${detectedLocale.reason})",
+                            )
                             _sessionState.update {
                                 it.copy(
                                     status = SessionStatus.IDLE,
@@ -208,7 +206,7 @@ class VagWineSessionService : Service() {
             val tmpDir = File(rootfs, "tmp").apply { mkdirs() }
             val hidSockPath = File(tmpDir, "vcds-hid.sock").absolutePath
 
-            val cables = CableDetector(androidUsbTransport, rootUsbTransport).detectAll(includeRoot = false)
+            val cables = CableDetector(androidUsbTransport).detectAll()
             val effectiveMode = if (installerHostPath != null) {
                 LaunchMode.DIRECT_EXE
             } else {
@@ -246,9 +244,9 @@ class VagWineSessionService : Service() {
                 }
             }
 
-            x11Host = X11HostResolver.resolve(this, rootShell, settings.x11Preference)
+            x11Host = X11HostResolver.resolve(this, settings.x11Preference)
             updateNotification("Starting ${x11Host.backendName}...")
-            x11Session = x11Host.startDisplay(this, 0, useRoot = false) { msg ->
+            x11Session = x11Host.startDisplay(this, 0) { msg ->
                 LogRepository.append("x11", msg)
             }
             if (x11Session == null) {
@@ -316,187 +314,7 @@ class VagWineSessionService : Service() {
             if (sessionToStop != null) {
                 x11Host.stopDisplay(sessionToStop)
             }
-            refreshStatusNow(this, rootShell, settings)
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }
-    }
-
-    private suspend fun runRootLaunch(settings: AppSettings, installerHostPath: String?) {
-        var x11Host = X11HostResolver.resolve(this, rootShell, settings.x11Preference)
-        var x11Session: X11Session? = null
-        var preNoDynarec: String? = null
-        try {
-            _sessionState.update {
-                it.copy(
-                    status = SessionStatus.STARTING,
-                    diagnosticBanners = emptyList(),
-                    statusMessage = "Starting session (Root)...",
-                )
-            }
-            if (!installerHostPath.isNullOrBlank()) {
-                val installerFile = File(installerHostPath)
-                if (installerFile.isFile && NsisPackageExtractor.isHelperExecutableName(installerFile.name)) {
-                    val destDir = "${settings.normalizedRootfsPath.trimEnd('/')}${settings.winePrefix}/drive_c/Ross-Tech/VCDS"
-                    val copyScript = """
-                        SRC=${rootShell.shellQuote(installerFile.absolutePath)}
-                        DST_DIR=${rootShell.shellQuote(destDir)}
-                        FNAME=${rootShell.shellQuote(installerFile.name)}
-                        mkdir -p "${'$'}DST_DIR"
-                        cp -f "${'$'}SRC" "${'$'}DST_DIR/${'$'}FNAME"
-                        chmod 755 "${'$'}DST_DIR/${'$'}FNAME"
-                        chown 0:0 "${'$'}DST_DIR/${'$'}FNAME"
-                    """.trimIndent()
-                    val copyRes = rootShell.exec(copyScript, timeoutSeconds = 20L)
-                    if (copyRes.exitCode != 0) {
-                        updateStateError("Failed to copy ${installerFile.name} into rootfs: ${copyRes.stderr.trim()}")
-                        return
-                    }
-                    LogRepository.append("installer", "Copied ${installerFile.name} into $destDir")
-                    _sessionState.update {
-                        it.copy(
-                            status = SessionStatus.IDLE,
-                            activeMode = null,
-                            statusMessage = "Added ${installerFile.name} to app folder",
-                        )
-                    }
-                    return
-                }
-            }
-            val precleanRes = rootShell.exec(
-                ChrootScriptBuilder.buildPrecleanScript(settings.normalizedRootfsPath, settings.wineDir),
-                timeoutSeconds = 15L,
-            )
-            precleanRes.stdout.lineSequence().filter { it.isNotBlank() }.forEach { LogRepository.appendRaw(it) }
-            if (precleanRes.exitCode != 0 || precleanRes.stderr.isNotBlank()) {
-                precleanRes.stderr.lineSequence().filter { it.isNotBlank() }.forEach { LogRepository.append("preclean", it) }
-                if (precleanRes.exitCode != 0) {
-                    LogRepository.append("preclean", "Preclean exited with code ${precleanRes.exitCode}")
-                }
-            }
-
-            val cables = CableDetector(androidUsbTransport, rootUsbTransport).detectAll(includeRoot = true)
-            val effectiveMode = if (installerHostPath != null) {
-                LaunchMode.DIRECT_EXE
-            } else {
-                CableDetector.resolveEffectiveMode(settings.launchMode, cables)
-            }
-
-            x11Host = X11HostResolver.resolve(this, rootShell, settings.x11Preference)
-            updateNotification("Starting ${x11Host.backendName}...")
-            x11Session = x11Host.startDisplay(this, 0, useRoot = true, rootfsPath = settings.normalizedRootfsPath) { msg ->
-                LogRepository.append("x11", msg)
-            }
-            if (x11Session == null) {
-                updateStateError("X11 display failed to start (${x11Host.backendName})")
-                return
-            }
-            activeX11Session = x11Session
-
-            preNoDynarec = if (!settings.interpreter && installerHostPath == null &&
-                (effectiveMode == LaunchMode.SERIAL_HELPER || effectiveMode == LaunchMode.HID_HELPER)
-            ) {
-                computePreDynarecRange(settings)
-            } else {
-                null
-            }
-            if (preNoDynarec != null) {
-                LogRepository.append("pe", "Computed BOX64_NODYNAREC=$preNoDynarec")
-            }
-
-            var rootFtdiBrokerPort: Int? = null
-            var rootFtdiShimDir: File? = null
-            val directFtdiDev = androidUsbTransport.findMatchingUsbDevices().firstOrNull {
-                CableCatalog.isDirectFtdiD2xx(it.vendorId, it.productId)
-            }
-            if (directFtdiDev != null) {
-                if (androidUsbTransport.hasPermission(directFtdiDev)) {
-                    val broker = FtdiD2xxBroker()
-                    val port = broker.start(this, directFtdiDev, settings.diagnosticPreset) { LogRepository.append("usb", it) }
-                    if (port != null) {
-                        ftdiD2xxBroker = broker
-                        rootFtdiBrokerPort = port
-                        rootFtdiShimDir = File(cacheDir, "root-ftdi-shims").apply {
-                            deleteRecursively()
-                            mkdirs()
-                        }
-                        NonRootRuntimeBootstrapper.extractShimsToDir(this, rootFtdiShimDir)
-                        rootShell.exec("chmod -R a+rX ${rootShell.shellQuote(rootFtdiShimDir.absolutePath)}", timeoutSeconds = 5L)
-                    }
-                } else {
-                    LogRepository.append(
-                        "usb",
-                        "USB cable %04x:%04x detected — tap Allow USB Access on Home for direct RT-USB mode (falling back to ftdi_sio)".format(
-                            directFtdiDev.vendorId,
-                            directFtdiDev.productId,
-                        ),
-                    )
-                }
-            }
-
-            val usbSnippet = if (rootFtdiBrokerPort != null) {
-                ":"
-            } else {
-                rootUsbTransport.buildChrootPrepareSnippet(
-                    settings.normalizedRootfsPath,
-                    settings.winePrefix,
-                )
-            }
-            val config = LaunchScriptConfig(
-                settings = settings,
-                effectiveMode = effectiveMode,
-                x11SocketDir = x11Session.socketDir,
-                displayNumber = x11Session.displayNumber,
-                precomputedNoDynarec = preNoDynarec,
-                installerExeHostPath = installerHostPath,
-                ftdiBrokerPort = rootFtdiBrokerPort,
-                ftdiDebug = settings.diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL,
-                ftdiShimWin32HostPath = rootFtdiShimDir?.let { File(it, "win32/rt-usb.dll").absolutePath },
-                ftdiShimWin64HostPath = rootFtdiShimDir?.let { File(it, "win64/rtus64.dll").absolutePath },
-                usbPrepareSnippet = usbSnippet,
-            )
-            val script = ChrootScriptBuilder.buildLaunchScript(config)
-
-            _sessionState.update {
-                it.copy(
-                    status = SessionStatus.RUNNING,
-                    activeMode = effectiveMode,
-                    activeX11Backend = x11Session.backendName,
-                    ftdiBridgeActive = rootFtdiBrokerPort != null,
-                    statusMessage = "Running ${effectiveMode.title}",
-                )
-            }
-            updateNotification("${effectiveMode.title} active on :${x11Session.displayNumber}")
-            x11Host.bringToForeground(this)
-
-            val rc = rootShell.execStreaming(
-                script = script,
-                onProcessStarted = { activeProcess = it },
-                onLine = { line -> LogRepository.appendRaw(line) },
-            )
-            activeProcess = null
-            LogRepository.append("session", "Root session exited with code $rc")
-            val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), preNoDynarec)
-            _sessionState.update {
-                it.copy(
-                    status = if (rc == 0) SessionStatus.IDLE else SessionStatus.ERROR,
-                    activeMode = null,
-                    diagnosticBanners = banners,
-                    statusMessage = if (rc == 0) "Ready" else "Session exited with code $rc",
-                )
-            }
-        } catch (t: Throwable) {
-            LogRepository.append("service", "Error: ${t.message}")
-            updateStateError(t.message ?: "Unexpected launch error")
-        } finally {
-            stopUsbBridges()
-            val sessionToStop = x11Session ?: activeX11Session
-            activeX11Session = null
-            if (sessionToStop != null) {
-                x11Host.stopDisplay(sessionToStop)
-            }
-            refreshStatusNow(this, rootShell, settings)
+            refreshStatusNow(this, settings)
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -519,53 +337,30 @@ class VagWineSessionService : Service() {
                         statusMessage = "Running system check...",
                     )
                 }
-                val x11Host = X11HostResolver.resolve(this@VagWineSessionService, rootShell, settings.x11Preference)
-                if (!settings.useRootBackend) {
-                    val stages = SixStageProbeRunner.runNonRootProbe(
-                        context = this@VagWineSessionService,
-                        settings = settings,
-                        x11Host = x11Host,
-                        androidUsb = androidUsbTransport,
-                        onLog = { line -> LogRepository.appendRaw(line) },
+                val x11Host = X11HostResolver.resolve(this@VagWineSessionService, settings.x11Preference)
+                val stages = SixStageProbeRunner.runNonRootProbe(
+                    context = this@VagWineSessionService,
+                    settings = settings,
+                    x11Host = x11Host,
+                    androidUsb = androidUsbTransport,
+                    onLog = { line -> LogRepository.appendRaw(line) },
+                )
+                val allPassed = stages.isNotEmpty() && stages.all { it.passed }
+                val banners = ExitCodeClassifier.classify(if (allPassed) 0 else 1, LogRepository.recentLines(), null)
+                _sessionState.update {
+                    it.copy(
+                        status = if (allPassed) SessionStatus.IDLE else SessionStatus.ERROR,
+                        probeStages = stages,
+                        diagnosticBanners = banners,
+                        statusMessage = if (allPassed) {
+                            "System check passed"
+                        } else {
+                            "System check found ${stages.count { !it.passed }} issue(s)"
+                        },
                     )
-                    val allPassed = stages.isNotEmpty() && stages.all { it.passed }
-                    val banners = ExitCodeClassifier.classify(if (allPassed) 0 else 1, LogRepository.recentLines(), null)
-                    _sessionState.update {
-                        it.copy(
-                            status = if (allPassed) SessionStatus.IDLE else SessionStatus.ERROR,
-                            probeStages = stages,
-                            diagnosticBanners = banners,
-                            statusMessage = if (allPassed) {
-                                "System check passed"
-                            } else {
-                                "System check found ${stages.count { !it.passed }} issue(s)"
-                            },
-                        )
-                    }
-                } else {
-                    val probeScript = ChrootScriptBuilder.buildProbeScript(
-                        settings = settings,
-                        x11SocketPath = x11Host.expectedSocketPath(this@VagWineSessionService, 0, useRoot = true),
-                        usbPrepareSnippet = rootUsbTransport.buildChrootPrepareSnippet(
-                            settings.normalizedRootfsPath,
-                            settings.winePrefix,
-                        ),
-                    )
-                    val rc = rootShell.execStreaming(
-                        script = probeScript,
-                        onProcessStarted = { activeProcess = it },
-                        onLine = { line -> LogRepository.appendRaw(line) },
-                    )
-                    activeProcess = null
-                    _sessionState.update {
-                        it.copy(
-                            status = if (rc == 0) SessionStatus.IDLE else SessionStatus.ERROR,
-                            statusMessage = if (rc == 0) "System check passed" else "System check failed (code $rc)",
-                        )
-                    }
                 }
             } finally {
-                refreshStatusNow(this@VagWineSessionService, rootShell, settings)
+                refreshStatusNow(this@VagWineSessionService, settings)
                 releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -586,24 +381,11 @@ class VagWineSessionService : Service() {
             activeJob = null
             stopUsbBridges()
 
-            if (settings.useRootBackend) {
-                val res = rootShell.exec(
-                    ChrootScriptBuilder.buildKillScript(
-                        settings.normalizedRootfsPath,
-                        settings.wineDir,
-                        settings.winePrefix,
-                    ),
-                    timeoutSeconds = 20L,
-                )
-                res.stdout.lineSequence().filter { it.isNotBlank() }.forEach { LogRepository.appendRaw(it) }
-                res.stderr.lineSequence().filter { it.isNotBlank() }.forEach { LogRepository.appendRaw(it) }
-            } else {
-                DirectGlibcRuntime.killWineserver(this@VagWineSessionService, settings)
-                LogRepository.append("session", "Stopped non-root Wine/Box64 processes and USB bridges")
-            }
+            DirectGlibcRuntime.killWineserver(this@VagWineSessionService, settings)
+            LogRepository.append("session", "Stopped Wine/Box64 processes and USB bridges")
 
             activeX11Session?.let { sess ->
-                X11HostResolver.resolve(this@VagWineSessionService, rootShell, settings.x11Preference).stopDisplay(sess)
+                X11HostResolver.resolve(this@VagWineSessionService, settings.x11Preference).stopDisplay(sess)
             }
             activeX11Session = null
             _sessionState.update {
@@ -615,7 +397,7 @@ class VagWineSessionService : Service() {
                     statusMessage = "Session stopped",
                 )
             }
-            refreshStatusNow(this@VagWineSessionService, rootShell, settings)
+            refreshStatusNow(this@VagWineSessionService, settings)
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -629,18 +411,6 @@ class VagWineSessionService : Service() {
         ftdiD2xxBroker = null
         runCatching { hidTransport?.stop() }
         hidTransport = null
-    }
-
-    private suspend fun computePreDynarecRange(settings: AppSettings): String? {
-        val summary = queryInstallSummary(rootShell, settings)
-        val dir = summary.appDir.ifEmpty { return null }
-        val relFile = when {
-            summary.hasPrimaryExe -> "$dir/VCDS.exe"
-            summary.hasBackupExe -> "$dir/VCDS.exeL"
-            else -> return null
-        }
-        val bytes = rootShell.readFileHead("${settings.normalizedRootfsPath}$relFile", 4096) ?: return null
-        return PeHeaderParser.parseEntryPage(bytes)?.box64NoDynarecArg
     }
 
     private fun updateStateError(msg: String) {
@@ -733,61 +503,21 @@ class VagWineSessionService : Service() {
             _sessionState.update { it.copy(shizukuStatus = status) }
         }
 
-        suspend fun refreshStatusNow(context: Context, rootShell: RootShell, settings: AppSettings) {
+        suspend fun refreshStatusNow(context: Context, settings: AppSettings) {
             val lorieOk = PrebuiltLorieX11Host.findLorieLibrary(context) != null
-            val termuxX11Ok = TermuxX11Host(rootShell).isAvailable(context)
+            val termuxX11Ok = TermuxX11Host().isAvailable(context)
             val shizukuStatus = ShizukuHelper(context).queryStatus()
             val nonRootReady = NonRootRuntimeBootstrapper.isRuntimeReady(context, settings)
-
-            if (settings.useRootBackend) {
-                val rootOk = rootShell.detectSuArgs() != null
-                val summary = if (rootOk) queryInstallSummary(rootShell, settings) else AppInstallSummary()
-                _sessionState.update {
-                    it.copy(
-                        rootGranted = rootOk,
-                        nonRootRuntimeReady = nonRootReady,
-                        lorieLibraryAvailable = lorieOk,
-                        termuxX11Installed = termuxX11Ok,
-                        installSummary = summary,
-                        shizukuStatus = shizukuStatus,
-                    )
-                }
-            } else {
-                val summary = NonRootRuntimeBootstrapper.inspectNonRootInstall(context, settings)
-                _sessionState.update {
-                    it.copy(
-                        rootGranted = null,
-                        nonRootRuntimeReady = nonRootReady,
-                        lorieLibraryAvailable = lorieOk,
-                        termuxX11Installed = termuxX11Ok,
-                        installSummary = summary,
-                        shizukuStatus = shizukuStatus,
-                    )
-                }
+            val summary = NonRootRuntimeBootstrapper.inspectNonRootInstall(context, settings)
+            _sessionState.update {
+                it.copy(
+                    nonRootRuntimeReady = nonRootReady,
+                    lorieLibraryAvailable = lorieOk,
+                    termuxX11Installed = termuxX11Ok,
+                    installSummary = summary,
+                    shizukuStatus = shizukuStatus,
+                )
             }
-        }
-
-        suspend fun queryInstallSummary(rootShell: RootShell, settings: AppSettings): AppInstallSummary {
-            val script = ChrootScriptBuilder.buildDetectVcdsFilesScript(
-                settings.normalizedRootfsPath,
-                settings.winePrefix,
-            )
-            val res = rootShell.exec(script, timeoutSeconds = 10L)
-            if (res.exitCode != 0) return AppInstallSummary()
-            val map = res.stdout.lineSequence()
-                .mapNotNull { line ->
-                    val idx = line.indexOf('=')
-                    if (idx <= 0) null else line.substring(0, idx) to line.substring(idx + 1)
-                }
-                .toMap()
-            return AppInstallSummary(
-                rootfsPresent = map["ROOTFS"] == "1",
-                appDir = map["VCDS_DIR"].orEmpty(),
-                hasPrimaryExe = map["VCDS_EXE"] == "1",
-                hasBackupExe = map["VCDS_EXEL"] == "1",
-                hasSerialHelper = map["VCDS_LOADER"] == "1",
-                hasHidHelper = map["VIIPLUS"] == "1",
-            )
         }
     }
 }

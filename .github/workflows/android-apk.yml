@@ -40,7 +40,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work debian:bookworm-slim bash -lc '
             apt-get update &&
-            apt-get install -y --no-install-recommends gcc libc6-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 python3 binutils &&
+            apt-get install -y --no-install-recommends gcc libc6-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 python3 binutils locales &&
             ./android-app/native-shims/build-shims.sh
           '
 
@@ -55,6 +55,16 @@ jobs:
 
           apk_path = "android-app/app/build/outputs/apk/debug/app-debug.apk"
           with zipfile.ZipFile(apk_path, "r") as zf, open(apk_path, "rb") as raw:
+              required_assets = [
+                  "assets/shims/locales/ru_RU.utf8/LC_CTYPE",
+                  "assets/shims/locales/ru_RU.utf8/LC_MESSAGES/SYS_LC_MESSAGES",
+              ]
+              all_names = set(zf.namelist())
+              for asset in required_assets:
+                  if asset not in all_names:
+                      raise SystemExit(f"Missing required locale asset in APK: {asset}")
+              print(f"OK locale assets bundled: {', '.join(required_assets)}")
+
               libs = [info for info in zf.infolist() if info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")]
               if not libs:
                   raise SystemExit("No arm64-v8a .so files found in APK")

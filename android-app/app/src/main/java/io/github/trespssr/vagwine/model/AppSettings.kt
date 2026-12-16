@@ -13,21 +13,42 @@ enum class X11Preference(val id: String, val label: String) {
     }
 }
 
+enum class AppLocaleMode(
+    val id: String,
+    val label: String,
+    val description: String,
+) {
+    AUTO(
+        id = "auto",
+        label = "Auto",
+        description = "Detects Russian / Cyrillic builds automatically (CP1251); otherwise uses Western (CP1252).",
+    ),
+    LATIN(
+        id = "latin",
+        label = "Western (CP1252)",
+        description = "English / Western European encoding (C.UTF-8, ACP 1252).",
+    ),
+    CYRILLIC(
+        id = "cyrillic",
+        label = "Russian (CP1251)",
+        description = "Forces Russian Cyrillic encoding (ru_RU.UTF-8, ACP 1251) to prevent '?????' text.",
+    );
+
+    companion object {
+        fun fromId(id: String?): AppLocaleMode = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 enum class ExecutionBackend(val id: String, val label: String, val description: String) {
     DIRECT_GLIBC(
         id = "glibc",
-        label = "Standard (No Root)",
-        description = "Recommended mode. Runs without root access.",
+        label = "Standard",
+        description = "Recommended mode. Runs directly via bundled glibc.",
     ),
     PROOT_FALLBACK(
         id = "proot",
         label = "Compatibility Sandbox",
         description = "Fallback mode if Standard mode has file path issues.",
-    ),
-    ROOT_CHROOT(
-        id = "root",
-        label = "Root Chroot",
-        description = "Uses root access and a Linux folder on your device.",
     );
 
     companion object {
@@ -56,27 +77,16 @@ data class AppSettings(
     val safeDynarec: Boolean = false,
     val interpreter: Boolean = false,
     val allowNet: Boolean = false,
-    val rootfsPath: String = DEFAULT_ROOTFS_PATH,
     val wineDir: String = DEFAULT_WINE_DIR,
     val winePrefix: String = DEFAULT_WINE_PREFIX,
     val x11Preference: X11Preference = X11Preference.AUTO,
     val executionBackend: ExecutionBackend = ExecutionBackend.DIRECT_GLIBC,
     val diagnosticPreset: DiagnosticPreset = DiagnosticPreset.NORMAL,
+    val localeMode: AppLocaleMode = AppLocaleMode.AUTO,
 ) {
-    val useRootBackend: Boolean
-        get() = executionBackend == ExecutionBackend.ROOT_CHROOT
-
-    val normalizedRootfsPath: String
-        get() = rootfsPath.trim().trimEnd('/').ifEmpty { DEFAULT_ROOTFS_PATH }
-
-    fun effectiveRootfsPath(context: Context): String = if (useRootBackend) {
-        normalizedRootfsPath
-    } else {
-        File(context.filesDir, "rootfs").absolutePath
-    }
+    fun effectiveRootfsPath(context: Context): String = File(context.filesDir, "rootfs").absolutePath
 
     companion object {
-        const val DEFAULT_ROOTFS_PATH = "/data/local/vcds-rootfs"
         const val DEFAULT_WINE_DIR = "/opt/wine-11.18"
         const val DEFAULT_WINE_PREFIX = "/root/.local/share/vcds-wine"
         val GEOMETRY_PRESETS = listOf("1024x768", "1280x720", "1440x900", "")

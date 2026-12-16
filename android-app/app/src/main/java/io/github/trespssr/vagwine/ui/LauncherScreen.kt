@@ -65,11 +65,7 @@ fun LauncherScreen(
 ) {
     val effectiveMode = CableDetector.resolveEffectiveMode(settings.launchMode, cables)
     val install = session.installSummary
-    val runtimeReady = if (settings.useRootBackend) {
-        session.rootGranted == true && install.rootfsPresent
-    } else {
-        session.nonRootRuntimeReady
-    }
+    val runtimeReady = session.nonRootRuntimeReady
     var showGuide by remember(install.hasAnyExecutable, install.primaryExeIs64Bit) {
         mutableStateOf(!install.hasAnyExecutable || install.primaryExeIs64Bit)
     }
@@ -119,15 +115,7 @@ fun LauncherScreen(
                 if (session.statusMessage.isNotBlank() && session.statusMessage != statusHeader) {
                     Text(text = session.statusMessage, style = MaterialTheme.typography.bodyMedium)
                 }
-                val engineLabel = if (settings.useRootBackend) {
-                    when (session.rootGranted) {
-                        true -> "Runtime: Root ready"
-                        false -> "Runtime: Root permission needed"
-                        null -> "Runtime: Checking root..."
-                    }
-                } else {
-                    if (session.nonRootRuntimeReady) "Runtime: Ready" else "Runtime: Not installed"
-                }
+                val engineLabel = if (runtimeReady) "Runtime: Ready" else "Runtime: Not installed"
                 val screenLabel = when {
                     session.lorieLibraryAvailable -> "Display: Built-in"
                     session.termuxX11Installed -> "Display: Termux:X11"
@@ -145,7 +133,7 @@ fun LauncherScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                if (!settings.useRootBackend && !session.nonRootRuntimeReady) {
+                if (!runtimeReady) {
                     Button(
                         onClick = onBootstrapRuntime,
                         enabled = !session.isBusy && session.bootstrapProgress == null,

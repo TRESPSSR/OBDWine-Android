@@ -103,12 +103,18 @@ object NonRootRuntimeBootstrapper {
         val prefixRel = settings.winePrefix.trimStart('/')
         val rossRoot = File(rootfs, "$prefixRel/drive_c/Ross-Tech")
         val defaultDir = File(rossRoot, "VCDS")
-        if (!hasVcdsExe(defaultDir) && rossRoot.isDirectory) {
-            return rossRoot.listFiles()
-                ?.firstOrNull { it.isDirectory && hasVcdsExe(it) }
-                ?: defaultDir
-        }
-        return defaultDir
+        if (!rossRoot.isDirectory) return defaultDir
+
+        val candidates = rossRoot.listFiles()
+            ?.filter { it.isDirectory && hasVcdsExe(it) }
+            .orEmpty()
+        if (candidates.isEmpty()) return defaultDir
+
+        return candidates.maxByOrNull { dir ->
+            val primary = findCaseInsensitive(dir, "VCDS.exe")
+            val backup = findCaseInsensitive(dir, "VCDS.exeL")
+            maxOf(primary?.lastModified() ?: 0L, backup?.lastModified() ?: 0L)
+        } ?: defaultDir
     }
 
     fun inspectNonRootInstall(context: Context, settings: AppSettings): AppInstallSummary {
@@ -148,6 +154,7 @@ object NonRootRuntimeBootstrapper {
 
     fun extractShims(context: Context, rootfs: File) {
         extractShimsToDir(context, File(rootfs, "opt/vagwine-shims"))
+        extractLocaleAssets(context, File(rootfs, "usr/lib/locale"))
     }
 
     fun extractShimsToDir(context: Context, shimsBase: File) {
@@ -160,6 +167,32 @@ object NonRootRuntimeBootstrapper {
                 val out = File(dstDir, name)
                 val bytes = context.assets.open("shims/$abi/$name").use { it.readBytes() }
                 writeBytesAtomicallyIfChanged(out, bytes, executable = true)
+            }
+        }
+    }
+
+    private fun extractLocaleAssets(context: Context, localeRoot: File) {
+        val topEntries = runCatching { context.assets.list("shims/locales").orEmpty().toList() }
+            .getOrDefault(emptyList())
+        if (topEntries.isEmpty()) return
+        extractAssetTree(context, "shims/locales", localeRoot)
+    }
+
+    private fun extractAssetTree(context: Context, assetPath: String, dstDir: File) {
+        val entries = runCatching { context.assets.list(assetPath).orEmpty().toList() }
+            .getOrDefault(emptyList())
+        if (entries.isEmpty()) return
+        dstDir.mkdirs()
+        for (entry in entries) {
+            val childAsset = "$assetPath/$entry"
+            val grandChildren = runCatching { context.assets.list(childAsset).orEmpty().toList() }
+                .getOrDefault(emptyList())
+            val dstEntry = File(dstDir, entry)
+            if (grandChildren.isNotEmpty()) {
+                extractAssetTree(context, childAsset, dstEntry)
+            } else {
+                val bytes = context.assets.open(childAsset).use { it.readBytes() }
+                writeBytesAtomicallyIfChanged(dstEntry, bytes, executable = false)
             }
         }
     }

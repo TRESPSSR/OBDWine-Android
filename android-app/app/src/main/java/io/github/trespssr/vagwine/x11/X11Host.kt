@@ -1,8 +1,6 @@
 package io.github.trespssr.vagwine.x11
 
 import android.content.Context
-import io.github.trespssr.vagwine.core.RootShell
-import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.X11Preference
 
 data class X11Session(
@@ -25,14 +23,11 @@ interface X11Host {
     fun expectedSocketPath(
         context: Context,
         displayNumber: Int = 0,
-        useRoot: Boolean = false,
     ): String
 
     suspend fun startDisplay(
         context: Context,
         displayNumber: Int = 0,
-        useRoot: Boolean = false,
-        rootfsPath: String = AppSettings.DEFAULT_ROOTFS_PATH,
         onLog: (String) -> Unit,
     ): X11Session?
 
@@ -44,11 +39,10 @@ interface X11Host {
 object X11HostResolver {
     fun resolve(
         context: Context,
-        rootShell: RootShell,
         preference: X11Preference,
     ): X11Host {
-        val lorie = PrebuiltLorieX11Host(rootShell)
-        val termux = TermuxX11Host(rootShell)
+        val lorie = PrebuiltLorieX11Host()
+        val termux = TermuxX11Host()
         return when (preference) {
             X11Preference.EMBEDDED_LORIE -> if (lorie.isAvailable(context)) lorie else termux
             X11Preference.TERMUX_X11 -> termux
