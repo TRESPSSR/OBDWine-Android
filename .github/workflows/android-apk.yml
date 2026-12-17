@@ -95,7 +95,7 @@ jobs:
 
       - name: Test, lint, and build lean debug APK
         working-directory: android-app
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: ./gradlew :app:testLeanDebugUnitTest :app:lintLeanDebug :app:assembleLeanDebug
 
       - name: Verify 16 KB APK alignment, libXlorie.so, XKB, and ELF headers
         run: |

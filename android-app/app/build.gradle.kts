@@ -131,15 +131,3 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}")
 }
-
-tasks.register("assembleDebug") {
-    dependsOn("assembleLeanDebug")
-}
-
-tasks.register("testDebugUnitTest") {
-    dependsOn("testLeanDebugUnitTest")
-}
-
-tasks.register("lintDebug") {
-    dependsOn("lintLeanDebug")
-}
