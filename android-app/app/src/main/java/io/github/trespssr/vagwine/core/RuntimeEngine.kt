@@ -7,6 +7,11 @@ import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
 import java.io.File
 
+data class DirectLaunchOutcome(
+    val exitCode: Int,
+    val appliedNoDynarec: String?,
+)
+
 interface RuntimeEngine {
     val backend: ExecutionBackend
 

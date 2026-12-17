@@ -338,7 +338,7 @@ object BionicArm64ecEngine : RuntimeEngine {
             )
             if (effectiveTranslator != settings.cpuTranslator) {
                 onLog(
-                    "[bionic] Auto-selecting ${effectiveTranslator.label} (${effectiveTranslator.hoDll32}) for ${targetExe.name}",
+                    "[bionic] Auto-selecting ${effectiveTranslator.id} (${effectiveTranslator.hoDll32}) for ${targetExe.name}",
                 )
             }
             val effectiveSettings = if (effectiveTranslator != settings.cpuTranslator) {

@@ -34,11 +34,16 @@ object BionicRuntimeBootstrapper {
         val defaultDir = File(rossRoot, "VCDS")
         if (!rossRoot.isDirectory) return defaultDir
 
-        return candidates.firstOrNull { it.isDirectory }
-            ?: File(rossRoot, "VCDS")
-            .takeIf { WineRuntimeUtils.hasVcdsExe(defaultDir) }
-            ?: rossRoot.listFiles()?.firstOrNull { it.isDirectory && WineRuntimeUtils.hasVcdsExe(it) }
-            ?: defaultDir
+        val candidates = rossRoot.listFiles()
+            ?.filter { it.isDirectory && WineRuntimeUtils.hasVcdsExe(it) }
+            .orEmpty()
+        if (candidates.isEmpty()) return defaultDir
+
+        return candidates.maxByOrNull { dir ->
+            val primary = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exe")
+            val backup = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exeL")
+            maxOf(primary?.lastModified() ?: 0L, backup?.lastModified() ?: 0L)
+        } ?: defaultDir
     }
 
     fun isRuntimeReady(context: Context, settings: AppSettings): Boolean {

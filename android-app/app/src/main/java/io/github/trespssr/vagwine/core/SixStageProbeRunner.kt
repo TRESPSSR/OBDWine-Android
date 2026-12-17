@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableType
+import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.ProbeStageResult
 import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.FtdiD2xxBroker
