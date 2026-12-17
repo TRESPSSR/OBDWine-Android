@@ -70,9 +70,28 @@ object WineRuntimeUtils {
             targetFile.copyTo(backupFile, overwrite = false)
         }
         shimDll.copyTo(targetFile, overwrite = true)
-        Os.chmod(targetFile.absolutePath, 0b111_101_101)
+        setFileMode(targetFile, executable = true)
         backups += targetFile to backupFile
         onLog("[usb] Active FTDI D2XX shim -> ${targetFile.name}")
+    }
+
+    private fun setFileMode(file: File, executable: Boolean) {
+        val posixMode = if (executable) 0b111_101_101 else 0b110_100_100
+        runCatching {
+            Os.chmod(file.absolutePath, posixMode)
+        }.onFailure {
+            file.setReadable(true, false)
+            file.setWritable(true, true)
+            file.setExecutable(executable, false)
+        }
+    }
+
+    private fun createSymlink(linkFile: File, targetPath: String) {
+        runCatching {
+            Files.createSymbolicLink(linkFile.toPath(), Paths.get(targetPath))
+        }.onFailure {
+            runCatching { Os.symlink(targetPath, linkFile.absolutePath) }
+        }
     }
 
     fun executeProcess(
@@ -154,8 +173,8 @@ object WineRuntimeUtils {
             val existing = runCatching { target.readBytes() }.getOrNull()
             if (existing != null && existing.contentEquals(bytes)) {
                 val currentMode = runCatching { Os.stat(target.absolutePath).st_mode and 0b111_111_111 }.getOrNull()
-                if (currentMode != desiredMode) {
-                    runCatching { Os.chmod(target.absolutePath, desiredMode) }
+                if (currentMode != null && currentMode != desiredMode) {
+                    setFileMode(target, executable)
                 }
                 return false
             }
@@ -167,10 +186,10 @@ object WineRuntimeUtils {
                 fos.write(bytes)
                 fos.fd.sync()
             }
-            Os.chmod(temp.absolutePath, desiredMode)
+            setFileMode(temp, executable)
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
-                Os.chmod(target.absolutePath, desiredMode)
+                setFileMode(target, executable)
                 temp.delete()
             }
             return true
@@ -192,12 +211,12 @@ object WineRuntimeUtils {
         val driveC = File(dosdevices, "c:")
         if (!Files.isSymbolicLink(driveC.toPath())) {
             driveC.deleteRecursively()
-            runCatching { Os.symlink("../drive_c", driveC.absolutePath) }
+            createSymlink(driveC, "../drive_c")
         }
         val driveZ = File(dosdevices, "z:")
         if (!Files.isSymbolicLink(driveZ.toPath())) {
             driveZ.deleteRecursively()
-            runCatching { Os.symlink("/", driveZ.absolutePath) }
+            createSymlink(driveZ, "/")
         }
     }
 
@@ -265,11 +284,7 @@ object WineRuntimeUtils {
                     if (outFile.exists() || Files.isSymbolicLink(outFile.toPath())) {
                         outFile.deleteRecursively()
                     }
-                    runCatching {
-                        Files.createSymbolicLink(outFile.toPath(), Paths.get(entry.linkName))
-                    }.onFailure {
-                        runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
-                    }
+                    createSymlink(outFile, entry.linkName)
                 }
                 entry.isLink -> {
                     val linkRel = if (stripComponents > 0) {
@@ -294,11 +309,10 @@ object WineRuntimeUtils {
                         }
                     }
                     val mode = entry.mode and 0b111_111_111
-                    if ((mode and 0b001_000_000) != 0) {
-                        runCatching { Os.chmod(outFile.absolutePath, 0b111_101_101) }
-                    } else {
-                        runCatching { Os.chmod(outFile.absolutePath, 0b110_100_100) }
-                    }
+                    val executable = (mode and 0b001_000_000) != 0 ||
+                        relPath.startsWith("bin/") ||
+                        relPath.endsWith(".so")
+                    setFileMode(outFile, executable)
                 }
             }
 
@@ -326,10 +340,8 @@ object WineRuntimeUtils {
             }.onFailure {
                 target.copyTo(outFile, overwrite = true)
                 val isExec = runCatching { (Os.stat(target.absolutePath).st_mode and 0b001_000_000) != 0 }
-                    .getOrDefault(false)
-                runCatching {
-                    Os.chmod(outFile.absolutePath, if (isExec) 0b111_101_101 else 0b110_100_100)
-                }
+                    .getOrElse { target.canExecute() }
+                setFileMode(outFile, isExec)
             }
         }
     }
