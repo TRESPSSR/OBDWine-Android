@@ -50,6 +50,19 @@ resolve_aidl_bin() {
     return 1
 }
 
+resolve_framework_aidl() {
+    local sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+    if [[ -d "${sdk_root}/platforms" ]]; then
+        local found
+        found="$(find "${sdk_root}/platforms" -maxdepth 2 -type f -name framework.aidl | sort -V | tail -n 1 || true)"
+        if [[ -n "$found" ]]; then
+            echo "$found"
+            return 0
+        fi
+    fi
+    return 1
+}
+
 NDK_HOME="$(resolve_ndk_dir || true)"
 if [[ -z "$NDK_HOME" ]]; then
     echo "ERROR: Android NDK not found (set ANDROID_NDK_HOME or install via sdkmanager)" >&2
@@ -62,8 +75,14 @@ if [[ -z "$AIDL_BIN" ]]; then
     exit 1
 fi
 
+FRAMEWORK_AIDL="$(resolve_framework_aidl || true)"
+if [[ -z "$FRAMEWORK_AIDL" ]]; then
+    echo "ERROR: Android platform framework.aidl not found" >&2
+    exit 1
+fi
+
 echo "[xlorie] Using NDK: ${NDK_HOME}"
-echo "[xlorie] Using aidl: ${AIDL_BIN}"
+echo "[xlorie] Using aidl: ${AIDL_BIN} (framework: ${FRAMEWORK_AIDL})"
 
 mkdir -p "${BUILD_DIR}" "${AIDL_HEADERS}" "${OUT_JNI_DIR}"
 
@@ -81,7 +100,7 @@ rm -rf "${AIDL_JAVA_OUT}"
 mkdir -p "${AIDL_JAVA_OUT}"
 
 for aidl_file in "${SRC_DIR}/lorie/src/main/aidl/com/termux/x11/"*.aidl; do
-    "${AIDL_BIN}" -I"${SRC_DIR}/lorie/src/main/aidl" -o"${AIDL_JAVA_OUT}" "${aidl_file}"
+    "${AIDL_BIN}" -p"${FRAMEWORK_AIDL}" -I"${SRC_DIR}/lorie/src/main/aidl" -o"${AIDL_JAVA_OUT}" "${aidl_file}"
 done
 
 python3 - "${AIDL_JAVA_OUT}" "${AIDL_HEADERS}" << 'PYEOF'
