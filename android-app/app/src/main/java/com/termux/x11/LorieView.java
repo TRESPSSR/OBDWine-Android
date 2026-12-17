@@ -1,5 +1,6 @@
 package com.termux.x11;
 
+import android.annotation.SuppressLint;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -93,6 +94,7 @@ public class LorieView extends FrameLayout {
             canvas.restore();
         }
 
+        @SuppressLint("MissingSuperCall")
         @Override
         public void draw(Canvas canvas) {
             punchHole(canvas);
