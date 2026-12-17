@@ -103,7 +103,7 @@ data class AppSettings(
     val allowNet: Boolean = false,
     val wineDir: String = DEFAULT_WINE_DIR,
     val winePrefix: String = DEFAULT_WINE_PREFIX,
-    val x11Preference: X11Preference = X11Preference.AUTO,
+    val x11Preference: X11Preference = X11Preference.EMBEDDED_LORIE,
     val executionBackend: ExecutionBackend = ExecutionBackend.DIRECT_GLIBC,
     val cpuTranslator: CpuTranslator = CpuTranslator.WOWBOX64,
     val diagnosticPreset: DiagnosticPreset = DiagnosticPreset.NORMAL,

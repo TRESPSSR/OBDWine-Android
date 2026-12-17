@@ -159,8 +159,16 @@ object BionicArm64ecEngine : RuntimeEngine {
             } else if (!noDynarecRange.isNullOrBlank()) {
                 env["BOX64_NODYNAREC"] = noDynarecRange
             }
-        } else if (settings.diagnosticPreset == DiagnosticPreset.LOADER_CRASH) {
-            env["FEX_OUTPUTLOG"] = "stderr"
+        } else {
+            val fexCache = File(prefixDir.parentFile ?: tmpDir, "fex-cache")
+            env["XDG_CACHE_HOME"] = fexCache.absolutePath
+            env["FEX_MULTIBLOCK"] = "1"
+            env["FEX_TSOENABLED"] = "1"
+            env["FEX_HALFBARRIERTSOENABLED"] = "1"
+            env["FEX_ENABLECODECACHINGWIP"] = "1"
+            if (settings.diagnosticPreset == DiagnosticPreset.LOADER_CRASH) {
+                env["FEX_OUTPUTLOG"] = "stderr"
+            }
         }
 
         return env
@@ -228,7 +236,9 @@ object BionicArm64ecEngine : RuntimeEngine {
         val fontConf = ensureBionicFontsConf(wineDir, tmpDir)
         ensureX11SocketSymlink(tmpDir, x11SocketDir)
         val homeDir = File(prefixDir.parentFile ?: tmpDir, "wine-home").apply { mkdirs() }
-        if (!homeDir.isDirectory) homeDir.mkdirs()
+        if (settings.cpuTranslator == CpuTranslator.FEXCORE) {
+            File(prefixDir.parentFile ?: tmpDir, "fex-cache").mkdirs()
+        }
 
         val pb = ProcessBuilder(listOf(wineBin.absolutePath) + wineArgs)
             .redirectErrorStream(true)
@@ -316,6 +326,18 @@ object BionicArm64ecEngine : RuntimeEngine {
             }
 
             val lower = targetExe.name.lowercase(Locale.US)
+            if (effectiveMode == LaunchMode.DIRECT_EXE &&
+                ftdiBrokerPort != null &&
+                ftdiBrokerPort > 0 &&
+                lower == "vcds.exe"
+            ) {
+                onLog(
+                    "[usb] Note: unmodified genuine VCDS.exe verifies Authenticode (WinVerifyTrust) on RT-USB.dll; if refused, use a patched helper or STM32 HID cable.",
+                )
+            }
+            if ((lower == "vcdsloader.exe" || lower == "viiplusloader.exe")) {
+                startWineserverLinger(context, settings)
+            }
             if ((lower == "vcdsloader.exe" || lower == "viiplusloader.exe") &&
                 settings.cpuTranslator == CpuTranslator.WOWBOX64 &&
                 !settings.interpreter
@@ -416,16 +438,38 @@ object BionicArm64ecEngine : RuntimeEngine {
         if (!serverBin.isFile) return
         val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
         val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
-        val pb = ProcessBuilder(serverBin.absolutePath, "-w").redirectErrorStream(true)
-        pb.environment().putAll(
-            buildEnvironmentMap(
-                wineDir = wineDir,
-                prefixDir = prefixDir,
-                tmpDir = tmpDir,
-                settings = settings,
-            ),
+        val envMap = buildEnvironmentMap(
+            wineDir = wineDir,
+            prefixDir = prefixDir,
+            tmpDir = tmpDir,
+            settings = settings,
         )
+        if (settings.cpuTranslator == CpuTranslator.FEXCORE) {
+            File(prefixDir.parentFile ?: tmpDir, "fex-cache").mkdirs()
+        }
+        val pb = ProcessBuilder(serverBin.absolutePath, "-w").redirectErrorStream(true)
+        pb.environment().putAll(envMap)
         DirectGlibcRuntime.executeProcess(pb, 0L, null, onLog)
+    }
+
+    private fun startWineserverLinger(context: Context, settings: AppSettings) {
+        val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
+        val serverBin = BionicRuntimeBootstrapper.resolveWineserverBinary(wineDir)
+        if (!serverBin.isFile) return
+        val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
+        val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
+        runCatching {
+            val pb = ProcessBuilder(serverBin.absolutePath, "-p3").redirectErrorStream(true)
+            pb.environment().putAll(
+                buildEnvironmentMap(
+                    wineDir = wineDir,
+                    prefixDir = prefixDir,
+                    tmpDir = tmpDir,
+                    settings = settings,
+                ),
+            )
+            DirectGlibcRuntime.executeProcess(pb, 5_000L, null) {}
+        }
     }
 
     override fun killWineserver(context: Context, settings: AppSettings) {

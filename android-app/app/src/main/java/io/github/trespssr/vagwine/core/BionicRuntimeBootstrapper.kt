@@ -113,27 +113,43 @@ object BionicRuntimeBootstrapper {
         val tarFile = File(dlCache, RUNTIME_TAR_NAME)
 
         try {
-            onProgress("Downloading Wine 11.18 Bionic checksum...")
-            val shaText = NonRootRuntimeBootstrapper.downloadText(RUNTIME_SHA_URL)
-            val expectedSha = parseSha256FromText(shaText, RUNTIME_TAR_NAME)
-                ?: error("Could not parse SHA-256 from $RUNTIME_SHA_URL")
+            val bundledAvailable = runCatching {
+                context.assets.open("runtime/$RUNTIME_TAR_NAME").use { true }
+            }.getOrDefault(false)
 
-            val cachedMatches = tarFile.isFile &&
-                NonRootRuntimeBootstrapper.sha256File(tarFile).equals(expectedSha, ignoreCase = true)
-            if (!cachedMatches) {
-                onProgress("Downloading Wine 11.18 Bionic ARM64EC...")
-                onLog("[bionic] Downloading $RUNTIME_TAR_URL")
-                val tmp = File(dlCache, "$RUNTIME_TAR_NAME.part")
-                tmp.delete()
-                NonRootRuntimeBootstrapper.downloadFile(RUNTIME_TAR_URL, tmp)
-                val actualSha = NonRootRuntimeBootstrapper.sha256File(tmp)
-                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                    tmp.delete()
-                    error("SHA-256 mismatch for $RUNTIME_TAR_NAME (got $actualSha, expected $expectedSha)")
+            if (bundledAvailable) {
+                onProgress("Unpacking bundled Wine 11.18 Bionic runtime...")
+                onLog("[bionic] Copying bundled offline runtime asset runtime/$RUNTIME_TAR_NAME")
+                val tmp = File(dlCache, "$RUNTIME_TAR_NAME.part").apply { delete() }
+                context.assets.open("runtime/$RUNTIME_TAR_NAME").use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
                 }
+                tarFile.delete()
                 tmp.renameTo(tarFile)
+            } else {
+                onProgress("Downloading Wine 11.18 Bionic checksum...")
+                val shaText = NonRootRuntimeBootstrapper.downloadText(RUNTIME_SHA_URL)
+                val expectedSha = parseSha256FromText(shaText, RUNTIME_TAR_NAME)
+                    ?: error("Could not parse SHA-256 from $RUNTIME_SHA_URL")
+
+                val cachedMatches = tarFile.isFile &&
+                    NonRootRuntimeBootstrapper.sha256File(tarFile).equals(expectedSha, ignoreCase = true)
+                if (!cachedMatches) {
+                    onProgress("Downloading Wine 11.18 Bionic ARM64EC...")
+                    onLog("[bionic] Downloading $RUNTIME_TAR_URL")
+                    val tmp = File(dlCache, "$RUNTIME_TAR_NAME.part")
+                    tmp.delete()
+                    NonRootRuntimeBootstrapper.downloadFile(RUNTIME_TAR_URL, tmp)
+                    val actualSha = NonRootRuntimeBootstrapper.sha256File(tmp)
+                    if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                        tmp.delete()
+                        error("SHA-256 mismatch for $RUNTIME_TAR_NAME (got $actualSha, expected $expectedSha)")
+                    }
+                    tarFile.delete()
+                    tmp.renameTo(tarFile)
+                }
+                onLog("[bionic] Verified SHA-256: $expectedSha")
             }
-            onLog("[bionic] Verified SHA-256: $expectedSha")
 
             onProgress("Extracting Wine 11.18 Bionic runtime...")
             NonRootRuntimeBootstrapper.extractTarArchive(
@@ -217,41 +233,51 @@ object BionicRuntimeBootstrapper {
             onLog("[bionic] wineboot -i exited with code $bootRc")
         }
 
-        val regCommands = listOf(
-            listOf(
-                "reg", "add",
-                "HKLM\\System\\CurrentControlSet\\Services\\winebus",
-                "/v", "DisableUdevd", "/t", "REG_DWORD", "/d", "1", "/f",
-            ),
-            listOf(
-                "reg", "add",
-                "HKLM\\System\\CurrentControlSet\\Services\\winebus",
-                "/v", "DisableHidraw", "/t", "REG_DWORD", "/d", "0", "/f",
-            ),
-            listOf(
-                "reg", "add",
-                "HKCU\\Software\\Wine",
-                "/v", "Version", "/t", "REG_SZ", "/d", "win10", "/f",
-            ),
-            listOf(
-                "reg", "add",
-                "HKLM\\Software\\Microsoft\\Wow64\\amd64",
-                "/ve", "/t", "REG_SZ", "/d", settings.cpuTranslator.hoDll64, "/f",
-            ),
-        )
-        for (cmd in regCommands) {
-            BionicArm64ecEngine.runWineCommand(
+        val initStamp = "${settings.cpuTranslator.hoDll64}|v2"
+        val sentinelFile = File(prefixDir, ".vagwine-bionic-init-v2")
+        val alreadyInitialized = sentinelFile.isFile &&
+            runCatching { sentinelFile.readText(Charsets.UTF_8).trim() == initStamp }.getOrDefault(false)
+
+        if (!alreadyInitialized) {
+            val regFile = File(prefixDir, "vagwine-init.reg")
+            val regContent = """
+                Windows Registry Editor Version 5.00
+
+                [HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\winebus]
+                "DisableUdevd"=dword:00000001
+                "DisableHidraw"=dword:00000000
+
+                [HKEY_CURRENT_USER\Software\Wine]
+                "Version"="win10"
+
+                [HKEY_LOCAL_MACHINE\Software\Microsoft\Wow64\amd64]
+                @="${settings.cpuTranslator.hoDll64}"
+
+                [HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes]
+                "MS Shell Dlg"="Tahoma"
+                "MS Shell Dlg 2"="Tahoma"
+            """.trimIndent() + "\n"
+            regFile.writeText(regContent, Charsets.UTF_8)
+            val regRc = BionicArm64ecEngine.runWineCommand(
                 context = context,
                 settings = settings,
-                wineArgs = cmd,
-                timeoutMs = 20_000L,
+                wineArgs = listOf("regedit", "/S", regFile.absolutePath),
+                timeoutMs = 30_000L,
                 onLog = onLog,
             )
+            regFile.delete()
+            if (regRc == 0) {
+                sentinelFile.writeText(initStamp, Charsets.UTF_8)
+            }
         }
 
         NonRootRuntimeBootstrapper.ensureDosDevicesLinks(prefixDir)
         BionicArm64ecEngine.killWineserver(context, settings)
         File(prefixDir, "drive_c/Ross-Tech/VCDS").mkdirs()
-        runCatching { Os.chmod(resolveWineBinary(wineDir(context, settings)).absolutePath, 0b111_101_101) }
+        val wDir = wineDir(context, settings)
+        runCatching {
+            Os.chmod(resolveWineBinary(wDir).absolutePath, 0b111_101_101)
+            Os.chmod(resolveWineserverBinary(wDir).absolutePath, 0b111_101_101)
+        }
     }
 }

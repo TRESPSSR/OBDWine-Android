@@ -7,11 +7,14 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.trespssr.vagwine.BuildConfig
+import io.github.trespssr.vagwine.core.AppFileImporter
+import io.github.trespssr.vagwine.core.AppFilesBrowser
 import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.LogRepository
+import io.github.trespssr.vagwine.core.QuickFolder
 import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
-import io.github.trespssr.vagwine.core.AppFileImporter
+import java.io.File
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableInfo
@@ -25,6 +28,7 @@ import io.github.trespssr.vagwine.service.VagWineSessionService
 import io.github.trespssr.vagwine.shizuku.ShizukuHelper
 import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.UsbPermissionHelper
+import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.TermuxX11Host
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -164,6 +168,10 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_RUN_PROBE)
     }
 
+    fun openEmbeddedDisplay() {
+        PrebuiltLorieX11Host().bringToForeground(appContext)
+    }
+
     fun openTermuxX11Fallback() {
         TermuxX11Host().bringToForeground(appContext)
     }
@@ -286,7 +294,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "VagWine-Android session-latest.log")
+                putExtra(Intent.EXTRA_SUBJECT, "VagWine session-latest.log")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             val chooser = Intent.createChooser(shareIntent, "Share Session Log").apply {
@@ -296,5 +304,63 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }.onFailure { err ->
             LogRepository.append("ui", "Share failed: ${err.message}")
         }
+    }
+
+    fun filesSandboxRoot(): File = AppFilesBrowser.resolveSandboxRoot(appContext)
+
+    fun resolveQuickFolder(folder: QuickFolder): File =
+        AppFilesBrowser.resolveQuickFolder(appContext, _settings.value, folder)
+
+    fun shareFile(file: File) {
+        runCatching {
+            val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
+            if (!file.isFile || !AppFilesBrowser.isInsideSandbox(file, sandbox)) return
+            val uri = FileProvider.getUriForFile(
+                appContext,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                file,
+            )
+            val mime = if (AppFilesBrowser.isViewableTextFile(file.name)) "text/plain" else "application/octet-stream"
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(shareIntent, file.name).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(chooser)
+        }.onFailure { err ->
+            LogRepository.append("ui", "Share file failed (${file.name}): ${err.message}")
+        }
+    }
+
+    fun exportFileToUri(sourceFile: File, targetUri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
+                if (!sourceFile.isFile || !AppFilesBrowser.isInsideSandbox(sourceFile, sandbox)) {
+                    error("File outside app sandbox")
+                }
+                appContext.contentResolver.openOutputStream(targetUri)?.use { out ->
+                    sourceFile.inputStream().use { inp -> inp.copyTo(out) }
+                } ?: error("Could not open destination URI")
+            }.onSuccess {
+                LogRepository.append("ui", "Saved ${sourceFile.name}")
+            }.onFailure { err ->
+                LogRepository.append("ui", "Save failed (${sourceFile.name}): ${err.message}")
+            }
+        }
+    }
+
+    fun deleteReportFile(file: File): Boolean {
+        val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
+        if (AppFilesBrowser.isProtectedBinary(file, sandbox)) return false
+        val deleted = runCatching { file.delete() }.getOrDefault(false)
+        if (deleted) {
+            LogRepository.append("ui", "Deleted ${file.name}")
+        }
+        return deleted
     }
 }

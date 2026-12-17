@@ -1,8 +1,11 @@
 package io.github.trespssr.vagwine.ui
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -21,16 +24,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.trespssr.vagwine.R
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
+    val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     val settings by viewModel.settings.collectAsState()
     val cables by viewModel.cables.collectAsState()
@@ -64,6 +70,15 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri: Uri? ->
         if (uri != null) viewModel.exportLogs(uri)
+    }
+
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    val browserSavePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri: Uri? ->
+        val src = pendingSaveFile
+        pendingSaveFile = null
+        if (uri != null && src != null) viewModel.exportFileToUri(src, uri)
     }
 
     Scaffold(
@@ -121,6 +136,8 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 )
                 1 -> DisplayScreen(
                     session = session,
+                    x11Preference = settings.x11Preference,
+                    onOpenEmbeddedDisplay = viewModel::openEmbeddedDisplay,
                     onOpenTermuxX11 = viewModel::openTermuxX11Fallback,
                     onStopSession = viewModel::killSession,
                 )
@@ -137,16 +154,37 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
                     onToggleAllowNet = viewModel::setAllowNet,
                     onApplyShizukuFix = viewModel::applyShizukuPhantomFix,
+                    onRequestIgnoreBatteryOptimizations = {
+                        val pkgUri = Uri.parse("package:${context.packageName}")
+                        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)
+                        val started = runCatching {
+                            context.startActivity(directIntent)
+                            true
+                        }.getOrDefault(false)
+                        if (!started) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                    },
                     onImportRootfsTarball = { tarballPicker.launch(arrayOf("*/*")) },
                     onSelectX11Preference = viewModel::setX11Preference,
                 )
                 else -> DiagnosticsScreen(
                     logLines = logLines,
                     session = session,
+                    sandboxRoot = remember { viewModel.filesSandboxRoot() },
+                    resolveQuickFolder = viewModel::resolveQuickFolder,
                     onRunProbe = viewModel::runProbe,
                     onShareLog = viewModel::shareSessionLog,
                     onExportLog = { logExportPicker.launch("vagwine-session-latest.log") },
                     onClearLog = viewModel::clearLogs,
+                    onShareFile = viewModel::shareFile,
+                    onSaveFile = { file ->
+                        pendingSaveFile = file
+                        browserSavePicker.launch(file.name)
+                    },
+                    onDeleteFile = viewModel::deleteReportFile,
                 )
             }
         }

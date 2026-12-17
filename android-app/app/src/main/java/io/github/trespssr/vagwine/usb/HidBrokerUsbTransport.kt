@@ -11,9 +11,12 @@ import io.github.trespssr.vagwine.model.DiagnosticPreset
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class HidBrokerUsbTransport {
     private val running = AtomicBoolean(false)
+    private val readerGen = AtomicInteger(0)
+    private var currentDevice: UsbDevice? = null
     private var connection: UsbDeviceConnection? = null
     private var hidInterface: UsbInterface? = null
     private var epIn: UsbEndpoint? = null
@@ -30,6 +33,8 @@ class HidBrokerUsbTransport {
 
     val activeSocketPath: String?
         get() = if (running.get()) socketPath else null
+
+    fun currentDeviceId(): Int? = currentDevice?.deviceId
 
     fun start(
         context: Context,
@@ -87,6 +92,7 @@ class HidBrokerUsbTransport {
         )
         reportDescriptor = if (rdescLen > 0) rdescBuf.copyOf(rdescLen) else DEFAULT_HEX_V2_RDESC
 
+        currentDevice = device
         connection = conn
         hidInterface = intf
         epIn = inEp
@@ -97,28 +103,7 @@ class HidBrokerUsbTransport {
             return false
         }
 
-        val usbDebug = diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL
-        if (inEp != null) {
-            Thread({
-                val pktBuf = ByteArray(inEp.maxPacketSize.coerceAtLeast(64))
-                while (running.get()) {
-                    val n = conn.bulkTransfer(inEp, pktBuf, pktBuf.size, 250)
-                    if (n > 0) {
-                        val payload = pktBuf.copyOf(n)
-                        if (usbDebug) {
-                            onLog(HidBrokerProtocol.formatHexDump("HID IN", payload))
-                        }
-                        val frame = HidBrokerProtocol.encodeDataFrame(payload)
-                        for (clientFd in dataClientFds) {
-                            val written = NativePty.writeAll(clientFd, frame, 0, frame.size)
-                            if (written < 0) {
-                                dataClientFds.remove(clientFd)
-                            }
-                        }
-                    }
-                }
-            }, "vagwine-hid-in").apply { isDaemon = true; start() }
-        }
+        startReaderLoop(conn, inEp, diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL, onLog)
 
         onLog(
             "HID socket bridge active: %04x:%04x rdesc=%dB sock=%s".format(
@@ -129,6 +114,84 @@ class HidBrokerUsbTransport {
             ),
         )
         return true
+    }
+
+    @Synchronized
+    fun reattachDevice(
+        context: Context,
+        device: UsbDevice,
+        diagnosticPreset: DiagnosticPreset,
+        onLog: (String) -> Unit,
+    ): Boolean {
+        if (!running.get()) return false
+        val manager = context.getSystemService(UsbManager::class.java) ?: return false
+        if (!manager.hasPermission(device)) return false
+        val intf = findHidInterface(device) ?: return false
+        val conn = manager.openDevice(device) ?: return false
+        if (!conn.claimInterface(intf, true)) {
+            runCatching { conn.close() }
+            return false
+        }
+
+        var inEp: UsbEndpoint? = null
+        var outEp: UsbEndpoint? = null
+        for (i in 0 until intf.endpointCount) {
+            val ep = intf.getEndpoint(i)
+            if (ep.direction == UsbConstants.USB_DIR_IN && ep.type == UsbConstants.USB_ENDPOINT_XFER_INT) {
+                inEp = ep
+            } else if (ep.direction == UsbConstants.USB_DIR_OUT && ep.type == UsbConstants.USB_ENDPOINT_XFER_INT) {
+                outEp = ep
+            }
+        }
+        val rdescBuf = ByteArray(4096)
+        val rdescLen = conn.controlTransfer(0x81, 0x06, 0x2200, intf.id, rdescBuf, rdescBuf.size, 2000)
+
+        readerGen.incrementAndGet()
+        hidInterface?.let { prevIntf -> runCatching { connection?.releaseInterface(prevIntf) } }
+        runCatching { connection?.close() }
+
+        currentDevice = device
+        connection = conn
+        hidInterface = intf
+        epIn = inEp
+        epOut = outEp
+        vendorId = device.vendorId
+        productId = device.productId
+        productName = device.productName?.takeIf { it.isNotBlank() } ?: productName
+        if (rdescLen > 0) reportDescriptor = rdescBuf.copyOf(rdescLen)
+
+        startReaderLoop(conn, inEp, diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL, onLog)
+        onLog("HID socket bridge reattached: %04x:%04x rdesc=%dB".format(vendorId, productId, reportDescriptor.size))
+        return true
+    }
+
+    private fun startReaderLoop(
+        conn: UsbDeviceConnection,
+        inEp: UsbEndpoint?,
+        usbDebug: Boolean,
+        onLog: (String) -> Unit,
+    ) {
+        if (inEp == null) return
+        val gen = readerGen.incrementAndGet()
+        Thread({
+            val pktBuf = ByteArray(inEp.maxPacketSize.coerceAtLeast(64))
+            while (running.get() && readerGen.get() == gen) {
+                val n = conn.bulkTransfer(inEp, pktBuf, pktBuf.size, 250)
+                if (n > 0) {
+                    val payload = pktBuf.copyOf(n)
+                    if (usbDebug) {
+                        onLog(HidBrokerProtocol.formatHexDump("HID IN", payload))
+                    }
+                    val frame = HidBrokerProtocol.encodeDataFrame(payload)
+                    for (clientFd in dataClientFds) {
+                        val written = NativePty.writeAll(clientFd, frame, 0, frame.size)
+                        if (written < 0) {
+                            dataClientFds.remove(clientFd)
+                        }
+                    }
+                }
+            }
+        }, "vagwine-hid-in-$gen").apply { isDaemon = true; start() }
     }
 
     fun startLoopbackTestServer(
@@ -316,6 +379,7 @@ class HidBrokerUsbTransport {
 
     fun stop() {
         running.set(false)
+        readerGen.incrementAndGet()
         allClientFds.forEach { NativePty.closeFd(it) }
         allClientFds.clear()
         dataClientFds.clear()
@@ -327,6 +391,7 @@ class HidBrokerUsbTransport {
         socketPath = null
         hidInterface?.let { intf -> runCatching { connection?.releaseInterface(intf) } }
         runCatching { connection?.close() }
+        currentDevice = null
         hidInterface = null
         epIn = null
         epOut = null

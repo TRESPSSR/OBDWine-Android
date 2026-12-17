@@ -1,20 +1,30 @@
 package io.github.trespssr.vagwine.x11
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.system.Os
+import dalvik.system.BaseDexClassLoader
 import java.io.File
+import java.util.zip.ZipFile
 import kotlinx.coroutines.delay
 
 /**
- * Loads an optional prebuilt `libXlorie.so` (either packaged in `jniLibs/arm64-v8a/` or placed in
- * `files/x11/libXlorie.so`) inside the dedicated `:x11` process so the X11 server shares VagWine-Android's
- * app UID. Falls back cleanly to [TermuxX11Host] when `libXlorie.so` is absent.
+ * Embedded `libXlorie.so` X11 server hosted inside VagWine's `:x11` process.
+ * Falls back to [TermuxX11Host] only if `libXlorie.so` is absent.
  */
 class PrebuiltLorieX11Host : X11Host {
-    override val backendName: String = "Embedded libXlorie (:x11)"
+    override val backendName: String = "Built-in Screen (:x11)"
 
-    override fun isAvailable(context: Context): Boolean = findLorieLibrary(context) != null
+    @Volatile
+    private var serviceConnection: ServiceConnection? = null
+
+    @Volatile
+    private var boundContext: Context? = null
+
+    override fun isAvailable(context: Context): Boolean = isLoriePackaged(context)
 
     override fun expectedSocketPath(
         context: Context,
@@ -26,28 +36,48 @@ class PrebuiltLorieX11Host : X11Host {
         displayNumber: Int,
         onLog: (String) -> Unit,
     ): X11Session? {
-        val libFile = findLorieLibrary(context)
-        if (libFile == null) {
-            onLog("Prebuilt libXlorie.so not present; falling back to Termux:X11")
+        if (!isLoriePackaged(context)) {
+            onLog("Embedded libXlorie.so unavailable; falling back to Termux:X11")
             return TermuxX11Host().startDisplay(context, displayNumber, onLog)
         }
 
-        val sockDir = socketDirFor(context)
-        sockDir.mkdirs()
+        val appContext = context.applicationContext
+        val tmpDir = tmpDirFor(appContext).apply { mkdirs() }
+        val sockDir = socketDirFor(appContext).apply { mkdirs() }
+        val sockFile = File(sockDir, "X$displayNumber")
+        val lockFile = File(tmpDir, ".X$displayNumber-lock")
+        runCatching { sockFile.delete() }
+        runCatching { lockFile.delete() }
+        runCatching { Os.chmod(tmpDir.absolutePath, 0b111_111_111) }
         runCatching { Os.chmod(sockDir.absolutePath, 0b111_111_111) }
 
-        val svcIntent = Intent(context, EmbeddedX11Service::class.java).apply {
+        val customLib = File(appContext.filesDir, "x11/libXlorie.so").takeIf { it.isFile && it.canRead() }
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+            override fun onServiceDisconnected(name: ComponentName?) = Unit
+        }
+        unbindQuietly()
+        runCatching {
+            val bindIntent = Intent(appContext, EmbeddedX11Service::class.java)
+            appContext.bindService(bindIntent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
+            serviceConnection = conn
+            boundContext = appContext
+        }
+
+        val svcIntent = Intent(appContext, EmbeddedX11Service::class.java).apply {
             action = EmbeddedX11Service.ACTION_START
             putExtra(EmbeddedX11Service.EXTRA_DISPLAY_NUM, displayNumber)
-            putExtra(EmbeddedX11Service.EXTRA_TMP_DIR, sockDir.parentFile?.absolutePath ?: context.cacheDir.absolutePath)
-            putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, libFile.absolutePath)
+            putExtra(EmbeddedX11Service.EXTRA_TMP_DIR, tmpDir.absolutePath)
+            if (customLib != null) {
+                putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
+            }
         }
-        context.startService(svcIntent)
+        appContext.startService(svcIntent)
 
-        val sockPath = "${sockDir.absolutePath}/X$displayNumber"
-        repeat(25) {
-            if (File(sockPath).exists()) {
-                onLog("Embedded :x11 socket ready at $sockPath")
+        onLog("Starting embedded libXlorie (:x11) on :$displayNumber (${sockFile.absolutePath})...")
+        repeat(35) {
+            if (sockFile.exists()) {
+                onLog("Embedded :x11 socket ready at ${sockFile.absolutePath}")
                 return X11Session(
                     backendName = backendName,
                     displayNumber = displayNumber,
@@ -58,7 +88,8 @@ class PrebuiltLorieX11Host : X11Host {
             delay(200)
         }
 
-        onLog("Embedded libXlorie (:x11) did not expose $sockPath (Termux:X11 remains available as fallback)")
+        unbindQuietly()
+        onLog("Embedded libXlorie (:x11) timed out waiting for ${sockFile.absolutePath}")
         return null
     }
 
@@ -70,10 +101,41 @@ class PrebuiltLorieX11Host : X11Host {
     }
 
     override suspend fun stopDisplay(session: X11Session) {
-        // EmbeddedX11Service stops via ACTION_STOP on teardown.
+        val ctx = boundContext
+        unbindQuietly()
+        if (ctx != null) {
+            runCatching {
+                ctx.startService(
+                    Intent(ctx, EmbeddedX11Service::class.java).apply {
+                        action = EmbeddedX11Service.ACTION_STOP
+                    },
+                )
+            }
+        }
+    }
+
+    private fun unbindQuietly() {
+        val ctx = boundContext
+        val conn = serviceConnection
+        boundContext = null
+        serviceConnection = null
+        if (ctx != null && conn != null) {
+            runCatching { ctx.unbindService(conn) }
+        }
     }
 
     companion object {
+        fun isLoriePackaged(context: Context): Boolean {
+            if (findLorieLibrary(context) != null) return true
+            val foundViaLoader = (context.classLoader as? BaseDexClassLoader)?.findLibrary("Xlorie")
+            if (!foundViaLoader.isNullOrBlank()) return true
+            return runCatching {
+                ZipFile(context.applicationInfo.sourceDir).use { zf ->
+                    zf.getEntry("lib/arm64-v8a/libXlorie.so") != null
+                }
+            }.getOrDefault(false)
+        }
+
         fun findLorieLibrary(context: Context): File? {
             val nativeCandidate = File(context.applicationInfo.nativeLibraryDir, "libXlorie.so")
             if (nativeCandidate.isFile && nativeCandidate.canRead()) return nativeCandidate
@@ -82,6 +144,8 @@ class PrebuiltLorieX11Host : X11Host {
             return null
         }
 
-        fun socketDirFor(context: Context): File = File(context.cacheDir, "x11/.X11-unix")
+        fun tmpDirFor(context: Context): File = File(context.cacheDir, "tmp")
+
+        fun socketDirFor(context: Context): File = File(tmpDirFor(context), ".X11-unix")
     }
 }

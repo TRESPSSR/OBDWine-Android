@@ -5,13 +5,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import io.github.trespssr.vagwine.MainActivity
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
@@ -37,6 +42,7 @@ import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.FtdiD2xxBroker
 import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
 import io.github.trespssr.vagwine.usb.HidBrokerUsbTransport
+import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.TermuxX11Host
 import io.github.trespssr.vagwine.x11.X11HostResolver
@@ -217,6 +223,7 @@ class VagWineSessionService : Service() {
 
             val usbDevices = androidUsbTransport.findMatchingUsbDevices()
             var ftdiBrokerPort: Int? = null
+            var usbHotplugReceiver: BroadcastReceiver? = null
             for (dev in usbDevices) {
                 val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
                 val isFtdi = spec?.type == CableType.FTDI_SERIAL
@@ -268,6 +275,27 @@ class VagWineSessionService : Service() {
                 )
             }
             updateNotification("${effectiveMode.title} active on :${x11Session.displayNumber}")
+            EmbeddedX11Runtime.persistGeometryPreset(this, settings.geometryPreset)
+            publishUsbBanner(usbDevices)
+            usbHotplugReceiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val action = intent?.action ?: return
+                    if (action != UsbManager.ACTION_USB_DEVICE_ATTACHED &&
+                        action != UsbManager.ACTION_USB_DEVICE_DETACHED
+                    ) {
+                        return
+                    }
+                    serviceScope.launch {
+                        handleUsbHotplugEvent(action, settings)
+                    }
+                }
+            }.also { receiver ->
+                val filter = IntentFilter().apply {
+                    addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                    addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+                }
+                ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            }
             x11Host.bringToForeground(this)
 
             val outcome = engine.launchTargetApp(
@@ -310,7 +338,11 @@ class VagWineSessionService : Service() {
                 )
             }
         } finally {
+            usbHotplugReceiver?.let { receiver ->
+                runCatching { unregisterReceiver(receiver) }
+            }
             stopUsbBridges()
+            publishUsbBanner(emptyList())
             val sessionToStop = x11Session ?: activeX11Session
             activeX11Session = null
             if (sessionToStop != null) {
@@ -404,6 +436,69 @@ class VagWineSessionService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun handleUsbHotplugEvent(action: String, settings: AppSettings) {
+        val currentDevices = androidUsbTransport.findMatchingUsbDevices()
+        if (action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+            LogRepository.append("usb", "USB cable detached during active session")
+            _sessionState.update {
+                it.copy(
+                    ftdiBridgeActive = ftdiTransport != null || (ftdiD2xxBroker != null && currentDevices.isNotEmpty()),
+                    hidBridgeActive = hidTransport != null && currentDevices.isNotEmpty(),
+                )
+            }
+            publishUsbBanner(currentDevices)
+            return
+        }
+
+        if (action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            var reattachedFtdi = false
+            var reattachedHid = false
+            for (dev in currentDevices) {
+                val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
+                val isFtdi = spec?.type == CableType.FTDI_SERIAL
+                val isHid = spec?.type == CableType.STM32_HID || AndroidUsbManagerTransport.hasHidInterface(dev)
+                if (isFtdi && !reattachedFtdi && ftdiD2xxBroker != null &&
+                    CableCatalog.isDirectFtdiD2xx(dev.vendorId, dev.productId) &&
+                    androidUsbTransport.hasPermission(dev)
+                ) {
+                    reattachedFtdi = ftdiD2xxBroker?.reattachDevice(this, dev) {
+                        LogRepository.append("usb", it)
+                    } == true
+                } else if (isHid && !reattachedHid && hidTransport != null &&
+                    androidUsbTransport.hasPermission(dev)
+                ) {
+                    reattachedHid = hidTransport?.reattachDevice(this, dev, settings.diagnosticPreset) {
+                        LogRepository.append("usb", it)
+                    } == true
+                }
+            }
+            _sessionState.update {
+                it.copy(
+                    ftdiBridgeActive = ftdiTransport != null || ftdiD2xxBroker != null,
+                    hidBridgeActive = hidTransport != null,
+                )
+            }
+            publishUsbBanner(currentDevices)
+        }
+    }
+
+    private fun publishUsbBanner(usbDevices: List<UsbDevice>) {
+        val first = usbDevices.firstOrNull()
+        val connected = first != null
+        val label = if (first != null) {
+            "USB: %04x:%04x".format(first.vendorId, first.productId)
+        } else {
+            "USB: none"
+        }
+        EmbeddedX11Runtime.persistUsbBanner(this, label, connected)
+        sendBroadcast(
+            Intent(EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED)
+                .setPackage(packageName)
+                .putExtra(EmbeddedX11Runtime.EXTRA_USB_LABEL, label)
+                .putExtra(EmbeddedX11Runtime.EXTRA_USB_CONNECTED, connected),
+        )
     }
 
     private fun stopUsbBridges() {
@@ -506,7 +601,7 @@ class VagWineSessionService : Service() {
         }
 
         suspend fun refreshStatusNow(context: Context, settings: AppSettings) {
-            val lorieOk = PrebuiltLorieX11Host.findLorieLibrary(context) != null
+            val lorieOk = PrebuiltLorieX11Host.isLoriePackaged(context)
             val termuxX11Ok = TermuxX11Host().isAvailable(context)
             val shizukuStatus = ShizukuHelper(context).queryStatus()
             val bionicReady = BionicRuntimeBootstrapper.isRuntimeReady(context, settings)

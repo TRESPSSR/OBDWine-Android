@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">VagWine-Android</string>
+    <string name="app_name">VagWine</string>
     <string name="notification_channel_name">Активная сессия VagWine</string>
     <string name="notification_channel_desc">Поддерживает работу Wine, USB-моста и экрана X11</string>
     <string name="notification_title_running">VagWine работает</string>
@@ -83,7 +83,7 @@
 
     <!-- Guided Instructions -->
     <string name="guide_title">Пошаговая инструкция</string>
-    <string name="guide_step1">1. Установите приложение Termux:X11 на телефон и нажмите «Установить движок» на шаге 1 (загружается один раз).</string>
+    <string name="guide_step1">1. Нажмите «Установить движок» на шаге 1 (встроенный экран X11 уже включён в приложение; Wine загружается один раз).</string>
     <string name="guide_step2">2. На шаге 2 нажмите «Установить (.exe)» и выберите установщик (32-битные файлы извлекаются автоматически) либо «Импорт готовой папки».</string>
     <string name="guide_step3">3. Если для кабеля нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
     <string name="guide_step4">4. Подключите кабель OTG к телефону, подтвердите доступ к USB, подключитесь к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
@@ -130,12 +130,19 @@
     <!-- Display Screen -->
     <string name="display_keyboard">Клавиатура</string>
     <string name="display_tap_click">Касание</string>
+    <string name="display_touch_mode">Экран</string>
+    <string name="display_trackpad_mode">Тачпад</string>
     <string name="display_right_click">ПКМ</string>
+    <string name="display_zoom_reset">Сброс</string>
     <string name="display_stop">Стоп</string>
     <string name="display_header_running">Программа запущена</string>
     <string name="display_header_idle">Экран</string>
     <string name="display_state_running">Сессия активна</string>
     <string name="display_state_idle">Экран готов</string>
+    <string name="display_builtin_active">Встроенный экран X11 активен. Нажмите ниже, чтобы открыть окно на весь экран.</string>
+    <string name="display_builtin_idle">Запустите программу на вкладке «Главная», чтобы открыть встроенный экран X11.</string>
+    <string name="display_open_builtin">Открыть экран</string>
+    <string name="display_open_termux_fallback">Открыть в Termux:X11</string>
     <string name="display_hint_no_termux">Установите Termux:X11 для отображения окон Windows-программы.</string>
     <string name="display_hint_active">Окно открыто в Termux:X11. Нажмите ниже, чтобы переключиться на него.</string>
     <string name="display_hint_idle">Запустите программу на вкладке «Главная», затем откройте окно здесь.</string>
@@ -174,8 +181,14 @@
     <string name="settings_shizuku_needs_perm">Shizuku активен. Нажмите ниже для выдачи прав и снятия лимита процессов.</string>
     <string name="settings_shizuku_ready">Разрешение Shizuku получено.</string>
     <string name="settings_shizuku_apply">Применить фикс фона</string>
+    <string name="settings_battery_title">Работа в фоне без ограничений</string>
+    <string name="settings_battery_ok">Оптимизация батареи для VagWine отключена (рекомендуется для автомагнитол Android).</string>
+    <string name="settings_battery_needed">Отключите контроль активности, чтобы автомагнитолы (FYT/Teyes/TS10) не закрывали USB-сессию.</string>
+    <string name="settings_battery_action">Разрешить фоновую работу</string>
 
     <!-- Diagnostics Screen -->
+    <string name="diag_tab_logs">Журнал сессии</string>
+    <string name="diag_tab_files">Файлы и отчёты</string>
     <string name="diag_run_check">Проверить</string>
     <string name="diag_share">Поделиться</string>
     <string name="diag_save">Сохранить</string>
@@ -184,4 +197,23 @@
     <string name="diag_probe_pass">OK</string>
     <string name="diag_probe_fail">СБОЙ</string>
     <string name="diag_empty_logs">Логов пока нет. Нажмите «Проверить» (после шага 1) или «Запустить» на главной.</string>
+
+    <!-- Files Browser -->
+    <string name="files_folder_logs">Logs</string>
+    <string name="files_folder_debug">Debug</string>
+    <string name="files_folder_scans">Scans</string>
+    <string name="files_folder_app">Программа</string>
+    <string name="files_folder_drive_c">Диск C</string>
+    <string name="files_folder_session_logs">Логи VagWine</string>
+    <string name="files_up">Вверх</string>
+    <string name="files_dir_tag">Папка</string>
+    <string name="files_view">Открыть</string>
+    <string name="files_delete">Удалить</string>
+    <string name="files_close">Закрыть</string>
+    <string name="files_folder_missing">Папка %1$s ещё не создана (появится после сохранения отчёта программой).</string>
+    <string name="files_folder_empty">Папка пуста.</string>
+    <string name="files_empty_text">(Пустой файл)</string>
+    <string name="files_truncated_notice">Показаны первые 256 КБ. Нажмите «Сохранить» или «Поделиться» для полного файла.</string>
+    <string name="files_delete_title">Удалить файл?</string>
+    <string name="files_delete_confirm">Удалить %1$s из префикса Wine?</string>
 </resources>

@@ -41,4 +41,23 @@ class HidBrokerProtocolTest {
         val dump = HidBrokerProtocol.formatHexDump("OUT", byteArrayOf(0x01, 0xFE.toByte()))
         assertTrue(dump.contains("[OUT len=2] 01 fe"))
     }
+
+    @Test
+    fun preservesExact64ByteFramesFor134ByteSecurityAccessSequence() {
+        val chunkLens = listOf(60, 60, 14)
+        var logicalTotal = 0
+        for ((idx, chunkLen) in chunkLens.withIndex()) {
+            val report = ByteArray(64)
+            report[0] = (idx + 1).toByte()
+            report[1] = chunkLen.toByte()
+            for (i in 0 until chunkLen) {
+                report[2 + i] = ((idx * 37 + i) and 0xFF).toByte()
+            }
+            val encoded = HidBrokerProtocol.encodeDataFrame(report)
+            assertEquals(66, encoded.size)
+            assertEquals(64, HidBrokerProtocol.decodeDataFrameLength(encoded))
+            logicalTotal += (encoded[3].toInt() and 0xFF)
+        }
+        assertEquals(134, logicalTotal)
+    }
 }

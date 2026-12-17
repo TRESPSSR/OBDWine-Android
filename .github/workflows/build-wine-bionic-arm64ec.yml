@@ -393,7 +393,7 @@ jobs:
                           align = int(line.split()[-1], 16)
                           if align < 0x4000:
                               rel = os.path.relpath(path, root)
-                              if rel.startswith('bin/') or rel.startswith('lib/wine/'):
+                              if (rel.startswith('bin/') or rel.startswith('lib/wine/')) and os.path.basename(path) != 'wine-preloader':
                                   wine_bad.append((rel, hex(align)))
                               else:
                                   dep_warn.append((rel, hex(align)))

@@ -34,6 +34,28 @@ android {
         }
     }
 
+    signingConfigs {
+        create("persistent") {
+            val keystorePath = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+            storeFile = if (keystorePath != null) file(keystorePath) else file("../signing/vagwine-ci-debug.keystore")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
+            keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "vagwine"
+            keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
+        }
+    }
+
+    flavorDimensions += "packaging"
+    productFlavors {
+        create("lean") {
+            dimension = "packaging"
+            buildConfigField("Boolean", "BUNDLED_RUNTIME", "false")
+        }
+        create("full") {
+            dimension = "packaging"
+            buildConfigField("Boolean", "BUNDLED_RUNTIME", "true")
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
@@ -41,7 +63,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("persistent")
+        }
         release {
+            signingConfig = signingConfigs.getByName("persistent")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -104,4 +130,16 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}")
+}
+
+tasks.register("assembleDebug") {
+    dependsOn("assembleLeanDebug")
+}
+
+tasks.register("testDebugUnitTest") {
+    dependsOn("testLeanDebugUnitTest")
+}
+
+tasks.register("lintDebug") {
+    dependsOn("lintLeanDebug")
 }

@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_full:
+        description: "Also build offline full APK bundling vagwine-11.18-bionic-arm64ec.tar.xz"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -23,6 +29,8 @@ jobs:
         run: |
           bash -n android-app/native-shims/build-shims.sh
           shellcheck android-app/native-shims/build-shims.sh
+          bash -n scripts/build-xlorie.sh
+          shellcheck scripts/build-xlorie.sh
 
   android-build:
     runs-on: ubuntu-latest
@@ -36,6 +44,29 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Install native X11 build tools (bison, ninja, xkb-data)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison ninja-build xkb-data
+
+      - name: Cache embedded libXlorie.so and XKB data
+        id: cache-xlorie
+        uses: actions/cache@v4
+        with:
+          path: |
+            android-app/app/src/main/jniLibs/arm64-v8a/libXlorie.so
+            android-app/app/src/main/assets/xkb
+          key: xlorie-arm64-${{ hashFiles('scripts/build-xlorie.sh') }}
+
+      - name: Build embedded libXlorie.so (arm64-v8a API 28)
+        if: steps.cache-xlorie.outputs.cache-hit != 'true'
+        run: ./scripts/build-xlorie.sh
+
+      - name: Verify embedded libXlorie.so and XKB assets exist
+        run: |
+          test -s android-app/app/src/main/jniLibs/arm64-v8a/libXlorie.so
+          test -f android-app/app/src/main/assets/xkb/rules/evdev
+
       - name: Build Box64/glibc and Win32 PE shims against Debian Bookworm (glibc 2.36)
         run: |
           docker run --rm -v "$PWD:/work" -w /work debian:bookworm-slim bash -lc '
@@ -44,26 +75,46 @@ jobs:
             ./android-app/native-shims/build-shims.sh
           '
 
-      - name: Test, lint, and build debug APK
+      - name: Configure persistent APK signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
+            echo "KEYSTORE_FILE=/tmp/release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using repository signing secret for APK signature."
+          else
+            echo "Using deterministic repo signing/vagwine-ci-debug.keystore for APK signature."
+          fi
+
+      - name: Test, lint, and build lean debug APK
         working-directory: android-app
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
-      - name: Verify 16 KB APK alignment and ELF headers
+      - name: Verify 16 KB APK alignment, libXlorie.so, XKB, and ELF headers
         run: |
           python3 - <<'PY'
           import struct, sys, zipfile
 
-          apk_path = "android-app/app/build/outputs/apk/debug/app-debug.apk"
+          apk_path = "android-app/app/build/outputs/apk/lean/debug/app-lean-debug.apk"
           with zipfile.ZipFile(apk_path, "r") as zf, open(apk_path, "rb") as raw:
               required_assets = [
                   "assets/shims/locales/ru_RU.utf8/LC_CTYPE",
                   "assets/shims/locales/ru_RU.utf8/LC_MESSAGES/SYS_LC_MESSAGES",
+                  "assets/xkb/rules/evdev",
+                  "lib/arm64-v8a/libXlorie.so",
               ]
               all_names = set(zf.namelist())
               for asset in required_assets:
                   if asset not in all_names:
-                      raise SystemExit(f"Missing required locale asset in APK: {asset}")
-              print(f"OK locale assets bundled: {', '.join(required_assets)}")
+                      raise SystemExit(f"Missing required asset/lib in APK: {asset}")
+              print(f"OK required assets bundled: {', '.join(required_assets)}")
 
               libs = [info for info in zf.infolist() if info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")]
               if not libs:
@@ -109,11 +160,32 @@ jobs:
                   print(f"OK {info.filename}: STORED offset={data_offset:#x} loads={len(loads)} relro={len(relros)}")
           PY
 
-      - name: Upload debug APK artifact
+      - name: Upload lean debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vagwine-android-debug-apk
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          name: vagwine-lean-debug-apk
+          path: android-app/app/build/outputs/apk/lean/debug/app-lean-debug.apk
+
+      - name: Download verified Bionic Wine 11.18 bundle for full APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
+        run: |
+          mkdir -p android-app/app/src/full/assets/runtime
+          BASE="https://github.com/TRESPSSR/VagWine-Android/releases/download/runtime-bionic-11.18"
+          curl -fsSL --retry 5 -o android-app/app/src/full/assets/runtime/vagwine-11.18-bionic-arm64ec.tar.xz "$BASE/vagwine-11.18-bionic-arm64ec.tar.xz"
+          curl -fsSL --retry 5 -o /tmp/runtime.sha256 "$BASE/vagwine-11.18-bionic-arm64ec.tar.xz.sha256"
+          (cd android-app/app/src/full/assets/runtime && sha256sum -c /tmp/runtime.sha256)
+
+      - name: Build offline full release APK
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
+        working-directory: android-app
+        run: ./gradlew :app:assembleFullRelease
+
+      - name: Upload full release APK artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vagwine-full-release-apk
+          path: android-app/app/build/outputs/apk/full/release/app-full-release.apk
 
       - name: Upload test and lint reports on failure
         if: failure()

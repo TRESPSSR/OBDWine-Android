@@ -12,10 +12,12 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -30,6 +32,8 @@ data class FtdiBrokerDeviceDescriptor(
 
 class FtdiD2xxBroker {
     private val running = AtomicBoolean(false)
+    private val readerGen = AtomicInteger(0)
+    private val activeClients = CopyOnWriteArrayList<Socket>()
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
     private var readerThread: Thread? = null
@@ -62,6 +66,8 @@ class FtdiD2xxBroker {
 
     val listenPort: Int
         get() = serverSocket?.localPort ?: 0
+
+    fun currentDeviceId(): Int? = device?.deviceId
 
     fun descriptorInfo(): FtdiBrokerDeviceDescriptor? = device?.let {
         FtdiBrokerDeviceDescriptor(
@@ -126,7 +132,10 @@ class FtdiD2xxBroker {
         usbDebug = diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL
 
         val srv = try {
-            ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 16)
+            }
         } catch (t: Throwable) {
             onLog("Failed to bind loopback FTDI broker socket: ${t.message}")
             runCatching { conn.releaseInterface(intf) }
@@ -142,7 +151,8 @@ class FtdiD2xxBroker {
         serverSocket = srv
         running.set(true)
 
-        readerThread = Thread({ bulkInLoop(conn, inEp, onLog) }, "vagwine-ftdi-d2xx-in").apply {
+        val gen = readerGen.incrementAndGet()
+        readerThread = Thread({ bulkInLoop(gen, conn, inEp, onLog) }, "vagwine-ftdi-d2xx-in-$gen").apply {
             isDaemon = true
             priority = (Thread.NORM_PRIORITY + 2).coerceAtMost(Thread.MAX_PRIORITY)
             start()
@@ -182,10 +192,72 @@ class FtdiD2xxBroker {
         return (buf[0].toInt() and 0xFF) or ((buf[1].toInt() and 0xFF) shl 8)
     }
 
+    @Synchronized
+    fun reattachDevice(
+        context: Context,
+        usbDevice: UsbDevice,
+        onLog: (String) -> Unit,
+    ): Boolean {
+        if (!running.get()) return false
+        val manager = context.getSystemService(UsbManager::class.java) ?: return false
+        if (!manager.hasPermission(usbDevice)) {
+            onLog("USB permission missing on reattach for ${usbDevice.deviceName}")
+            return false
+        }
+        val intf = (0 until usbDevice.interfaceCount).map { usbDevice.getInterface(it) }
+            .firstOrNull { findBulkEndpoint(it, UsbConstants.USB_DIR_IN) != null && findBulkEndpoint(it, UsbConstants.USB_DIR_OUT) != null }
+            ?: return false
+        val inEp = findBulkEndpoint(intf, UsbConstants.USB_DIR_IN) ?: return false
+        val outEp = findBulkEndpoint(intf, UsbConstants.USB_DIR_OUT) ?: return false
+        val conn = manager.openDevice(usbDevice) ?: return false
+        if (!conn.claimInterface(intf, true)) {
+            runCatching { conn.close() }
+            return false
+        }
+
+        val prevConn = connection
+        val prevIntf = usbInterface
+        readerGen.incrementAndGet()
+        if (prevConn != null && prevIntf != null) {
+            runCatching { prevConn.releaseInterface(prevIntf) }
+        }
+        runCatching { prevConn?.close() }
+
+        val raw = conn.rawDescriptors
+        bcdDevice = if (raw != null && raw.size >= 14) {
+            (raw[12].toInt() and 0xFF) or ((raw[13].toInt() and 0xFF) shl 8)
+        } else {
+            0x0600
+        }
+        chipType = FtdiD2xxProtocol.chipTypeFromBcdDevice(bcdDevice)
+        serialStr = usbDevice.serialNumber?.takeIf { it.isNotBlank() } ?: serialStr
+        descStr = usbDevice.productName?.takeIf { it.isNotBlank() } ?: descStr
+        locId = usbDevice.deviceId.takeIf { it > 0 } ?: locId
+
+        device = usbDevice
+        connection = conn
+        usbInterface = intf
+        epIn = inEp
+        epOut = outEp
+        ring.purge()
+
+        val gen = readerGen.incrementAndGet()
+        readerThread = Thread({ bulkInLoop(gen, conn, inEp, onLog) }, "vagwine-ftdi-d2xx-in-$gen").apply {
+            isDaemon = true
+            priority = (Thread.NORM_PRIORITY + 2).coerceAtMost(Thread.MAX_PRIORITY)
+            start()
+        }
+        onLog("FTDI D2XX broker reattached: %04x:%04x (%s)".format(usbDevice.vendorId, usbDevice.productId, descStr))
+        return true
+    }
+
     fun stop() {
         running.set(false)
+        readerGen.incrementAndGet()
         ring.purge()
         ring.wakeAll()
+        activeClients.forEach { runCatching { it.close() } }
+        activeClients.clear()
         runCatching { serverSocket?.close() }
         serverSocket = null
         runCatching {
@@ -208,6 +280,7 @@ class FtdiD2xxBroker {
             } catch (_: Throwable) {
                 break
             }
+            activeClients += client
             Thread({ handleClient(client, onLog) }, "vagwine-ftdi-rpc").apply {
                 isDaemon = true
                 start()
@@ -215,10 +288,10 @@ class FtdiD2xxBroker {
         }
     }
 
-    private fun bulkInLoop(conn: UsbDeviceConnection, inEp: UsbEndpoint, onLog: (String) -> Unit) {
+    private fun bulkInLoop(gen: Int, conn: UsbDeviceConnection, inEp: UsbEndpoint, onLog: (String) -> Unit) {
         val maxPkt = inEp.maxPacketSize.coerceAtLeast(64)
         val raw = ByteArray(maxPkt * 8)
-        while (running.get()) {
+        while (running.get() && readerGen.get() == gen) {
             val n = conn.bulkTransfer(inEp, raw, raw.size, 50)
             if (n > 0) {
                 val (modemPair, payload) = FtdiD2xxProtocol.stripBulkInPackets(raw, n, maxPkt)
@@ -246,29 +319,33 @@ class FtdiD2xxBroker {
     }
 
     private fun handleClient(sock: Socket, onLog: (String) -> Unit) {
-        sock.use { s ->
-            val inp = DataInputStream(s.getInputStream())
-            val out = s.getOutputStream()
-            val hdr = ByteArray(16)
-            while (running.get()) {
-                try {
-                    inp.readFully(hdr)
-                } catch (_: EOFException) {
-                    break
-                } catch (_: Throwable) {
-                    break
+        try {
+            sock.use { s ->
+                val inp = DataInputStream(s.getInputStream())
+                val out = s.getOutputStream()
+                val hdr = ByteArray(16)
+                while (running.get()) {
+                    try {
+                        inp.readFully(hdr)
+                    } catch (_: EOFException) {
+                        break
+                    } catch (_: Throwable) {
+                        break
+                    }
+                    val bb = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN)
+                    val magic = bb.int
+                    val cmd = bb.short.toInt() and 0xFFFF
+                    val flags = bb.short.toInt() and 0xFFFF
+                    val handle = bb.int
+                    val len = bb.int
+                    if (magic != FtdiD2xxProtocol.MAGIC || len < 0 || len > 1024 * 1024) break
+                    val payload = if (len > 0) ByteArray(len).also { inp.readFully(it) } else ByteArray(0)
+                    val resp = dispatch(cmd, flags, handle, payload, onLog)
+                    writeResponse(out, resp)
                 }
-                val bb = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN)
-                val magic = bb.int
-                val cmd = bb.short.toInt() and 0xFFFF
-                val flags = bb.short.toInt() and 0xFFFF
-                val handle = bb.int
-                val len = bb.int
-                if (magic != FtdiD2xxProtocol.MAGIC || len < 0 || len > 1024 * 1024) break
-                val payload = if (len > 0) ByteArray(len).also { inp.readFully(it) } else ByteArray(0)
-                val resp = dispatch(cmd, flags, handle, payload, onLog)
-                writeResponse(out, resp)
             }
+        } finally {
+            activeClients.remove(sock)
         }
     }
 

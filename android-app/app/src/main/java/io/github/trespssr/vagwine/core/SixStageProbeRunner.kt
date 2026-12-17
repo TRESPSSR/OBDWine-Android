@@ -1,6 +1,7 @@
 package io.github.trespssr.vagwine.core
 
 import android.content.Context
+import android.os.Build
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableType
 import io.github.trespssr.vagwine.model.CpuTranslator
@@ -9,7 +10,10 @@ import io.github.trespssr.vagwine.model.ProbeStageResult
 import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.FtdiD2xxBroker
 import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
+import io.github.trespssr.vagwine.usb.HidBrokerProtocol
 import io.github.trespssr.vagwine.usb.HidBrokerUsbTransport
+import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
+import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.X11Host
 import java.io.File
 import java.nio.ByteBuffer
@@ -139,7 +143,7 @@ object SixStageProbeRunner {
         val x11Available = x11Host.isAvailable(context)
         val xkbOk = File(rootfs, "usr/share/X11/xkb").isDirectory ||
             File(rootfs, "usr/share/xkeyboard-config-2").isDirectory
-        val isEmbeddedLorie = x11Host.backendName.contains("libXlorie", ignoreCase = true)
+        val isEmbeddedLorie = x11Host is PrebuiltLorieX11Host
         val s5Ok = if (isEmbeddedLorie) x11Available else x11Available && xkbOk
         val x11Sock = x11Host.expectedSocketPath(context, 0)
         val s5Detail = "${x11Host.backendName}: available=$x11Available xkb=${if (xkbOk) "OK" else "MISSING"} sock=$x11Sock"
@@ -240,13 +244,14 @@ object SixStageProbeRunner {
                 onLog(line)
             },
         )
+        val hasArm64Abi = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
         val hasWine1118 = s1Rc == 0 && wineVerOut.any { it.contains("11.18") }
         val hasWowbox = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, CpuTranslator.WOWBOX64.hoDll32)
         val hasWowFex = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, CpuTranslator.FEXCORE.hoDll32)
         val hasArm64ecFex = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, CpuTranslator.WOWBOX64.hoDll64)
-        val s1Ok = hasWine1118 && hasWowbox && hasWowFex && hasArm64ecFex
+        val s1Ok = hasArm64Abi && hasWine1118 && hasWowbox && hasWowFex && hasArm64ecFex
         val verLine = wineVerOut.firstOrNull { it.contains("11.18") } ?: wineVerOut.firstOrNull().orEmpty()
-        val s1Detail = "wine=${verLine.ifBlank { "rc=$s1Rc" }} wowbox64=$hasWowbox wow64fex=$hasWowFex arm64ecfex=$hasArm64ecFex"
+        val s1Detail = "abi64=$hasArm64Abi wine=${verLine.ifBlank { "rc=$s1Rc" }} wowbox64=$hasWowbox wow64fex=$hasWowFex arm64ecfex=$hasArm64ecFex"
         stages += ProbeStageResult(1, "Bionic Wine 11.18 + DLLs", s1Ok, s1Detail)
         onLog("[probe] Stage 1 (${if (s1Ok) "PASS" else "FAIL"}): $s1Detail")
 
@@ -328,17 +333,42 @@ object SixStageProbeRunner {
 
         // Stage 5: X11 display host availability
         val x11Available = x11Host.isAvailable(context)
-        val xkbOk = File(wineDir, "share/X11/xkb").isDirectory
-        val isEmbeddedLorie = x11Host.backendName.contains("libXlorie", ignoreCase = true)
-        val s5Ok = if (isEmbeddedLorie) x11Available else x11Available && xkbOk
+        val isEmbeddedLorie = x11Host is PrebuiltLorieX11Host
+        val xkbOk = if (isEmbeddedLorie) {
+            EmbeddedX11Runtime.resolveOrExtractXkbDir(context) { onLog("[probe] $it") } != null
+        } else {
+            File(wineDir, "share/X11/xkb").isDirectory
+        }
         val x11Sock = x11Host.expectedSocketPath(context, 0)
-        val s5Detail = "${x11Host.backendName}: available=$x11Available xkb=${if (xkbOk) "OK" else "MISSING"} sock=$x11Sock"
+        var sockReady = File(x11Sock).exists()
+        if (isEmbeddedLorie && x11Available && !sockReady) {
+            val probeSession = x11Host.startDisplay(context, 0) { onLog("[probe] $it") }
+            try {
+                sockReady = probeSession != null && File(x11Sock).exists()
+            } finally {
+                if (probeSession != null) {
+                    x11Host.stopDisplay(probeSession)
+                }
+            }
+        }
+        val s5Ok = if (isEmbeddedLorie) x11Available && xkbOk && sockReady else x11Available && xkbOk
+        val s5Detail = "${x11Host.backendName}: available=$x11Available xkb=${if (xkbOk) "OK" else "MISSING"} sockReady=$sockReady sock=$x11Sock"
         stages += ProbeStageResult(5, "X11 Display Host", s5Ok, s5Detail)
         onLog("[probe] Stage 5 (${if (s5Ok) "PASS" else "FAIL"}): $s5Detail")
 
         // Stage 6: Live USB + Native Bionic winebus.so HID Gate
         val cables = androidUsb.detectCables()
-        val cableSummary = if (cables.isEmpty()) "none" else cables.joinToString { "${it.vidPidHex}(${it.cableType.name})" }
+        val cableSummary = if (cables.isEmpty()) {
+            "none"
+        } else {
+            cables.joinToString { info ->
+                val permState = androidUsb.findDeviceForCable(info)
+                    ?.let { dev -> if (androidUsb.hasPermission(dev)) "OK" else "DENIED" }
+                    ?: "MISSING"
+                "${info.vidPidHex}(${info.cableType.name},perm=$permState)"
+            }
+        }
+        val sa134Ok = verify134ByteSecurityAccessFrames()
         val hidTestSock = File(tmpDir, "vagwine-bionic-hid-probe.sock").absolutePath
         val hidBroker = HidBrokerUsbTransport()
         val ftdi = FtdiPtyUsbTransport()
@@ -391,11 +421,11 @@ object SixStageProbeRunner {
                 )
                 BionicArm64ecEngine.killWineserver(context, settings)
                 val regLine = hidOut.firstOrNull { it.contains("Registered Android USB HID device", ignoreCase = true) }
-                s6Ok = hRc == 0 && regLine != null
+                s6Ok = hRc == 0 && regLine != null && sa134Ok
                 s6Detail = if (regLine != null) {
-                    "$s6Detail | $regLine"
+                    "$s6Detail | sa134=$sa134Ok | $regLine"
                 } else {
-                    "$s6Detail | winebusrc=$hRc"
+                    "$s6Detail | sa134=$sa134Ok | winebusrc=$hRc"
                 }
             } else {
                 s6Detail = "$s6Detail | failed to start HidBroker"
@@ -409,6 +439,15 @@ object SixStageProbeRunner {
         onLog("[probe] Stage 6 (${if (s6Ok) "PASS" else "FAIL"}): $s6Detail")
 
         return stages
+    }
+
+    private fun verify134ByteSecurityAccessFrames(): Boolean {
+        val report1 = ByteArray(64).apply { this[0] = 0x01; this[1] = 60 }
+        val report2 = ByteArray(64).apply { this[0] = 0x02; this[1] = 60 }
+        val report3 = ByteArray(64).apply { this[0] = 0x03; this[1] = 14 }
+        val frames = listOf(report1, report2, report3).map { HidBrokerProtocol.encodeDataFrame(it) }
+        val totalPayload = (report1[1].toInt() and 0xFF) + (report2[1].toInt() and 0xFF) + (report3[1].toInt() and 0xFF)
+        return totalPayload == 134 && frames.all { it.size == 66 && HidBrokerProtocol.decodeDataFrameLength(it) == 64 }
     }
 
     private fun syntheticPe32Sample(): ByteArray {

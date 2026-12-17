@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">VagWine-Android</string>
+    <string name="app_name">VagWine</string>
     <string name="notification_channel_name">VagWine Active Session</string>
     <string name="notification_channel_desc">Keeps the Wine runtime, USB bridge, and X11 display active</string>
     <string name="notification_title_running">VagWine Active</string>
@@ -83,7 +83,7 @@
 
     <!-- Guided Instructions -->
     <string name="guide_title">Step-by-Step Guide</string>
-    <string name="guide_step1">1. Install Termux:X11 on your phone, then tap Install Runtime Engine in Step 1 (one-time download).</string>
+    <string name="guide_step1">1. Tap Install Runtime Engine in Step 1 (built-in X11 screen is included; Wine downloads once).</string>
     <string name="guide_step2">2. In Step 2, tap Install App (.exe) and pick your Windows installer (32-bit binaries extract cleanly without running setup), or use Import Existing Folder.</string>
     <string name="guide_step3">3. If your aftermarket adapter uses a loader (VCDSLoader / VIIPlusLoader), tap Add Helper (.exe) to place it beside the main executable.</string>
     <string name="guide_step4">4. Plug USB-OTG into the phone first and accept the USB permission dialog, then connect to the OBD-II socket with ignition ON and tap Launch.</string>
@@ -130,12 +130,19 @@
     <!-- Display Screen -->
     <string name="display_keyboard">Keyboard</string>
     <string name="display_tap_click">Tap/Click</string>
+    <string name="display_touch_mode">Touch</string>
+    <string name="display_trackpad_mode">Trackpad</string>
     <string name="display_right_click">Right-Click</string>
+    <string name="display_zoom_reset">Reset Zoom</string>
     <string name="display_stop">Stop</string>
     <string name="display_header_running">Session Running</string>
     <string name="display_header_idle">Display</string>
     <string name="display_state_running">Session is Running</string>
     <string name="display_state_idle">Ready for Display</string>
+    <string name="display_builtin_active">Built-in X11 session is active. Tap below to open the full-screen window.</string>
+    <string name="display_builtin_idle">Start a session on Home to open the built-in X11 window here.</string>
+    <string name="display_open_builtin">Open Display</string>
+    <string name="display_open_termux_fallback">Open in Termux:X11</string>
     <string name="display_hint_no_termux">Install the Termux:X11 app to show Windows app windows.</string>
     <string name="display_hint_active">Session is active in Termux:X11. Tap below to bring it to the front.</string>
     <string name="display_hint_idle">Start a session on the Home tab, then open the Termux:X11 window here.</string>
@@ -174,8 +181,14 @@
     <string name="settings_shizuku_needs_perm">Shizuku is running. Tap below to grant permission and disable phantom process limits.</string>
     <string name="settings_shizuku_ready">Shizuku permission granted.</string>
     <string name="settings_shizuku_apply">Apply Background Fix</string>
+    <string name="settings_battery_title">Unrestricted Background Battery</string>
+    <string name="settings_battery_ok">Battery optimization is disabled for VagWine (recommended on Android head units).</string>
+    <string name="settings_battery_needed">Allow unrestricted battery use so Android head units (FYT/Teyes/TS10) do not freeze USB sessions.</string>
+    <string name="settings_battery_action">Allow Unrestricted Battery</string>
 
     <!-- Diagnostics Screen -->
+    <string name="diag_tab_logs">Session Log</string>
+    <string name="diag_tab_files">Files &amp; Reports</string>
     <string name="diag_run_check">Run Check</string>
     <string name="diag_share">Share</string>
     <string name="diag_save">Save</string>
@@ -184,4 +197,23 @@
     <string name="diag_probe_pass">PASS</string>
     <string name="diag_probe_fail">FAIL</string>
     <string name="diag_empty_logs">No logs recorded yet. Tap Run Check (after Step 1) or Launch on Home.</string>
+
+    <!-- Files Browser -->
+    <string name="files_folder_logs">Logs</string>
+    <string name="files_folder_debug">Debug</string>
+    <string name="files_folder_scans">Scans</string>
+    <string name="files_folder_app">App Folder</string>
+    <string name="files_folder_drive_c">Drive C</string>
+    <string name="files_folder_session_logs">App Logs</string>
+    <string name="files_up">Up</string>
+    <string name="files_dir_tag">Folder</string>
+    <string name="files_view">View</string>
+    <string name="files_delete">Delete</string>
+    <string name="files_close">Close</string>
+    <string name="files_folder_missing">Folder %1$s does not exist yet (created when the app writes reports).</string>
+    <string name="files_folder_empty">Folder is empty.</string>
+    <string name="files_empty_text">(Empty file)</string>
+    <string name="files_truncated_notice">Showing first 256 KB only. Use Save or Share for the full file.</string>
+    <string name="files_delete_title">Delete File?</string>
+    <string name="files_delete_confirm">Delete %1$s from the Wine prefix?</string>
 </resources>

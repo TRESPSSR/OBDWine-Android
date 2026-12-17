@@ -1,5 +1,6 @@
 package io.github.trespssr.vagwine.ui
 
+import android.os.PowerManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,9 +59,13 @@ fun SettingsScreen(
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onToggleAllowNet: (Boolean) -> Unit,
     onApplyShizukuFix: () -> Unit,
+    onRequestIgnoreBatteryOptimizations: () -> Unit,
     onImportRootfsTarball: () -> Unit,
     onSelectX11Preference: (X11Preference) -> Unit,
 ) {
+    val context = LocalContext.current
+    val ignoringBattery = context.getSystemService(PowerManager::class.java)
+        ?.isIgnoringBatteryOptimizations(context.packageName) == true
     var showAdvanced by remember { mutableStateOf(false) }
 
     Column(
@@ -347,6 +353,28 @@ fun SettingsScreen(
                             enabled = session.shizukuStatus.installed && session.shizukuStatus.binderAlive,
                         ) {
                             Text(stringResource(R.string.settings_shizuku_apply), maxLines = 1, softWrap = false)
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.settings_battery_title), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = stringResource(
+                                if (ignoringBattery) {
+                                    R.string.settings_battery_ok
+                                } else {
+                                    R.string.settings_battery_needed
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = onRequestIgnoreBatteryOptimizations,
+                        ) {
+                            Text(stringResource(R.string.settings_battery_action), maxLines = 1, softWrap = false)
                         }
                     }
                 }
