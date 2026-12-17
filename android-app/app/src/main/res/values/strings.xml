@@ -40,9 +40,8 @@
 
     <!-- Step 1: Runtime Engine -->
     <string name="step1_title">1. Runtime Engine</string>
-    <string name="step1_desc_bionic">Installs native Android Bionic Wine 11.18 with built-in USB HID and Cyrillic support. No Linux rootfs required.</string>
-    <string name="step1_desc_legacy">Installs the Debian Bookworm glibc + Box64 + Wine 11.18 compatibility runtime (~250 MB).</string>
-    <string name="step1_ready_hint">Runtime engine is installed. You can switch engine architecture in Settings.</string>
+    <string name="step1_desc_bionic">Installs native Android Bionic Wine 11.18 with built-in USB HID, FEXCore, 7zz, and Cyrillic support.</string>
+    <string name="step1_ready_hint">Native Bionic Wine 11.18 engine is installed and ready.</string>
     <string name="step1_action_install">Install Runtime Engine</string>
     <string name="step1_action_installing">Installing...</string>
     <string name="step1_termux_x11_missing">Termux:X11 app not found. Install com.termux.x11 to view Windows app windows.</string>
@@ -101,13 +100,11 @@
 
     <string name="backend_bionic_label">Native Bionic ARM64EC</string>
     <string name="backend_bionic_desc">Single-layer Android Bionic Wine 11.18 with built-in USB HID &amp; CPU translation (no Debian rootfs).</string>
-    <string name="backend_glibc_label">Legacy Direct Glibc</string>
-    <string name="backend_glibc_desc">Proven fallback mode using Bookworm glibc + Box64 + Wine 11.18.</string>
 
     <string name="translator_wowbox64_label">WowBox64</string>
     <string name="translator_fexcore_label">FEXCore</string>
-    <string name="translator_desc_wowbox64">Uses wowbox64.dll for 32-bit x86 (with loader entry-page guard) and libarm64ecfex.dll for 64-bit.</string>
-    <string name="translator_desc_fexcore">Uses FEXCore (libwow64fex.dll + libarm64ecfex.dll) for native Bionic PE translation.</string>
+    <string name="translator_desc_wowbox64">Optional Box64 PE fallback for direct EXE launches (loaders auto-switch to FEXCore).</string>
+    <string name="translator_desc_fexcore">Default CPU translator (libwow64fex.dll + libarm64ecfex.dll); supports loaders and direct VCDS.</string>
 
     <string name="locale_auto_label">Auto</string>
     <string name="locale_auto_desc">Detects Russian / Cyrillic builds automatically (CP1251); otherwise uses Western (CP1252).</string>
@@ -164,7 +161,7 @@
     <string name="settings_runtime_import">Import Archive</string>
 
     <string name="settings_advanced_title">Advanced &amp; Troubleshooting</string>
-    <string name="settings_advanced_desc">Engine backend, CPU translator, compatibility flags, and Shizuku</string>
+    <string name="settings_advanced_desc">CPU translator, logging level, screen mode, and Shizuku</string>
     <string name="settings_engine_mode">Engine Architecture</string>
     <string name="settings_cpu_translator">Bionic CPU Translator</string>
     <string name="settings_safe_dynarec_title">Compatibility Mode</string>

@@ -44,7 +44,7 @@ object NsisPackageExtractor {
         appDir: File,
         onLog: (String) -> Unit,
     ): Boolean {
-        val win32Split = NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDS-32.exe")
+        val win32Split = WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS-32.exe")
         val targetExe = File(appDir, "VCDS.exe")
 
         if (win32Split != null && win32Split.isFile) {
@@ -54,7 +54,7 @@ object NsisPackageExtractor {
                 win32Split.delete()
             }
         } else {
-            val singleArchExe = NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDS.exe")
+            val singleArchExe = WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exe")
             if (singleArchExe == null || !singleArchExe.isFile) {
                 onLog("[installer] ERROR: 32-bit target executable not found after extraction in ${appDir.absolutePath}")
                 return false
@@ -131,20 +131,23 @@ object NsisPackageExtractor {
         installerFile: File,
         onLog: (String) -> Unit,
     ): NsisExtractOutcome {
-        val rootfs = File(settings.effectiveRootfsPath(context))
-        val sevenZipBin = File(rootfs, "usr/lib/p7zip/7z")
-        if (!sevenZipBin.isFile) {
-            onLog("[installer] 7z binary missing inside ${rootfs.absolutePath}; falling back to Wine installer")
+        val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
+        val sevenZipBin = File(wineDir, "bin/7zz")
+        if (!sevenZipBin.isFile || !sevenZipBin.canExecute()) {
+            onLog("[installer] Bundled 7zz binary missing at ${sevenZipBin.absolutePath}; falling back to Wine installer")
             return NsisExtractOutcome.NOT_NSIS_32BIT_APP
         }
 
         val listingLines = mutableListOf<String>()
-        val listRc = DirectGlibcRuntime.runNativeGlibcCommand(
-            context = context,
-            settings = settings,
-            targetBinary = sevenZipBin,
-            nativeArgs = listOf("l", "-ba", installerFile.absolutePath),
-            workingDir = installerFile.parentFile,
+        val listPb = ProcessBuilder(listOf(sevenZipBin.absolutePath, "l", "-ba", installerFile.absolutePath)).apply {
+            directory(installerFile.parentFile ?: wineDir)
+            val libDir = File(wineDir, "lib").absolutePath
+            val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
+            environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
+        }
+        val listRc = WineRuntimeUtils.executeProcess(
+            pb = listPb,
+            timeoutMs = 60_000L,
             onLog = { listingLines.add(it) },
         )
         if (listRc != 0 || !hasWin32TargetInSevenZipListing(listingLines.joinToString("\n"))) {
@@ -165,16 +168,19 @@ object NsisPackageExtractor {
             EXCLUDED_NSIS_PATTERNS.forEach { add("-xr!$it") }
             add(installerFile.absolutePath)
         }
-        val extractRc = DirectGlibcRuntime.runNativeGlibcCommand(
-            context = context,
-            settings = settings,
-            targetBinary = sevenZipBin,
-            nativeArgs = extractArgs,
-            workingDir = appDir,
+        val extractPb = ProcessBuilder(listOf(sevenZipBin.absolutePath) + extractArgs).apply {
+            directory(appDir)
+            val libDir = File(wineDir, "lib").absolutePath
+            val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
+            environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
+        }
+        val extractRc = WineRuntimeUtils.executeProcess(
+            pb = extractPb,
+            timeoutMs = 180_000L,
             onLog = onLog,
         )
         if (extractRc != 0) {
-            onLog("[installer] ERROR: 7z extraction failed with code $extractRc")
+            onLog("[installer] ERROR: 7zz extraction failed with code $extractRc")
             return NsisExtractOutcome.EXTRACTION_FAILED
         }
 

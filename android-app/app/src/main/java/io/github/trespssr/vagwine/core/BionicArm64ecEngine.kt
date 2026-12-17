@@ -265,7 +265,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 wineDebugOverride = wineDebugOverride,
             ),
         )
-        return DirectGlibcRuntime.executeProcess(pb, timeoutMs, onProcessStarted, onLog)
+        return WineRuntimeUtils.executeProcess(pb, timeoutMs, onProcessStarted, onLog)
     }
 
     override fun launchTargetApp(
@@ -299,15 +299,15 @@ object BionicArm64ecEngine : RuntimeEngine {
                             File(prefixDir, "drive_c/VIIPlusLoader"),
                             appDir,
                         ).firstNotNullOfOrNull {
-                            NonRootRuntimeBootstrapper.findCaseInsensitive(it, "VIIPlusLoader.exe")
-                        } ?: NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDSLoader.exe")
+                            WineRuntimeUtils.findCaseInsensitive(it, "VIIPlusLoader.exe")
+                        } ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDSLoader.exe")
                     }
                     LaunchMode.SERIAL_HELPER -> {
-                        NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDSLoader.exe")
+                        WineRuntimeUtils.findCaseInsensitive(appDir, "VCDSLoader.exe")
                     }
                     else -> null
-                } ?: NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDS.exe")
-                    ?: NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "VCDS.exeL")
+                } ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exe")
+                    ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exeL")
                     ?: run {
                         onLog("[bionic] ERROR: No target executable or helper found inside ${appDir.absolutePath}")
                         return DirectLaunchOutcome(1, null)
@@ -316,7 +316,12 @@ object BionicArm64ecEngine : RuntimeEngine {
                 if (chosen.name.equals("VCDS.exeL", ignoreCase = true)) {
                     val plainExe = File(chosen.parentFile, "VCDS.exe")
                     if (!plainExe.exists()) {
-                        Os.link(chosen.absolutePath, plainExe.absolutePath)
+                        runCatching {
+                            Os.link(chosen.absolutePath, plainExe.absolutePath)
+                        }.onFailure {
+                            chosen.copyTo(plainExe, overwrite = true)
+                            runCatching { Os.chmod(plainExe.absolutePath, 0b111_101_101) }
+                        }
                         tempLink = plainExe
                     }
                     plainExe
@@ -326,6 +331,21 @@ object BionicArm64ecEngine : RuntimeEngine {
             }
 
             val lower = targetExe.name.lowercase(Locale.US)
+            val isLoader = lower == "vcdsloader.exe" || lower == "viiplusloader.exe"
+            val effectiveTranslator = WineRuntimeUtils.resolveEffectiveTranslator(
+                configured = settings.cpuTranslator,
+                targetExeName = targetExe.name,
+            )
+            if (effectiveTranslator != settings.cpuTranslator) {
+                onLog(
+                    "[bionic] Auto-selecting ${effectiveTranslator.label} (${effectiveTranslator.hoDll32}) for ${targetExe.name}",
+                )
+            }
+            val effectiveSettings = if (effectiveTranslator != settings.cpuTranslator) {
+                settings.copy(cpuTranslator = effectiveTranslator)
+            } else {
+                settings
+            }
             if (effectiveMode == LaunchMode.DIRECT_EXE &&
                 ftdiBrokerPort != null &&
                 ftdiBrokerPort > 0 &&
@@ -335,55 +355,56 @@ object BionicArm64ecEngine : RuntimeEngine {
                     "[usb] Note: unmodified genuine VCDS.exe verifies Authenticode (WinVerifyTrust) on RT-USB.dll; if refused, use a patched helper or STM32 HID cable.",
                 )
             }
-            if ((lower == "vcdsloader.exe" || lower == "viiplusloader.exe")) {
-                startWineserverLinger(context, settings)
-            }
-            if ((lower == "vcdsloader.exe" || lower == "viiplusloader.exe") &&
-                settings.cpuTranslator == CpuTranslator.WOWBOX64 &&
-                !settings.interpreter
-            ) {
-                val targetDir = targetExe.parentFile ?: appDir
-                val primaryBin = NonRootRuntimeBootstrapper.findCaseInsensitive(targetDir, "VCDS.exe")
-                    ?: NonRootRuntimeBootstrapper.findCaseInsensitive(targetDir, "VCDS.exeL")
-                val parsedBin = primaryBin?.let { PeHeaderParser.parseEntryPage(it) }
-                if (parsedBin?.is64Bit == true) {
-                    onLog("[bionic] WARNING: ${primaryBin.name} is 64-bit; helpers require 32-bit x86.")
-                }
-                appliedRange = parsedBin?.box64NoDynarecArg
-                if (appliedRange != null) {
-                    onLog("[pe] Computed BOX64_NODYNAREC=$appliedRange (HODLL=${settings.cpuTranslator.hoDll32})")
-                }
-            }
-
-            val wineArgs = if (settings.geometryPreset.isNotBlank()) {
-                listOf("explorer", "/desktop=VagWine,${settings.geometryPreset}", targetExe.name)
-            } else {
-                listOf(targetExe.name)
-            }
 
             BionicRuntimeBootstrapper.extractShims(context, wineDir)
             val dllDir = targetExe.parentFile ?: appDir
             val resolvedLocale = WineLocaleManager.resolveEffectiveLocale(
-                mode = settings.localeMode,
+                mode = effectiveSettings.localeMode,
                 appDir = dllDir,
                 targetExe = targetExe,
             )
             WineLocaleManager.syncWinePrefixLocale(
                 prefixDir = prefixDir,
                 resolved = resolvedLocale,
-                onBeforeWrite = { killWineserver(context, settings) },
+                onBeforeWrite = { killWineserver(context, effectiveSettings) },
                 onLog = onLog,
             )
 
+            if (isLoader) {
+                startWineserverLinger(context, effectiveSettings)
+            }
+            if (isLoader &&
+                effectiveSettings.cpuTranslator == CpuTranslator.WOWBOX64 &&
+                !effectiveSettings.interpreter
+            ) {
+                val targetDir = targetExe.parentFile ?: appDir
+                val primaryBin = WineRuntimeUtils.findCaseInsensitive(targetDir, "VCDS.exe")
+                    ?: WineRuntimeUtils.findCaseInsensitive(targetDir, "VCDS.exeL")
+                val parsedBin = primaryBin?.let { PeHeaderParser.parseEntryPage(it) }
+                if (parsedBin?.is64Bit == true) {
+                    onLog("[bionic] WARNING: ${primaryBin.name} is 64-bit; helpers require 32-bit x86.")
+                }
+                appliedRange = parsedBin?.box64NoDynarecArg
+                if (appliedRange != null) {
+                    onLog("[pe] Computed BOX64_NODYNAREC=$appliedRange (HODLL=${effectiveSettings.cpuTranslator.hoDll32})")
+                }
+            }
+
+            val wineArgs = if (effectiveSettings.geometryPreset.isNotBlank()) {
+                listOf("explorer", "/desktop=VagWine,${effectiveSettings.geometryPreset}", targetExe.name)
+            } else {
+                listOf(targetExe.name)
+            }
+
             if (ftdiBrokerPort != null && ftdiBrokerPort > 0 && dllDir.isDirectory) {
-                DirectGlibcRuntime.stageFtdiDllOverride(
+                WineRuntimeUtils.stageFtdiDllOverride(
                     dllDir,
                     File(wineDir, "vagwine-shims/win32/rt-usb.dll"),
                     "RT-USB.dll",
                     swappedDllBackups,
                     onLog,
                 )
-                DirectGlibcRuntime.stageFtdiDllOverride(
+                WineRuntimeUtils.stageFtdiDllOverride(
                     dllDir,
                     File(wineDir, "vagwine-shims/win64/rtus64.dll"),
                     "RTUS64.dll",
@@ -398,11 +419,11 @@ object BionicArm64ecEngine : RuntimeEngine {
                 "none"
             }
             onLog(
-                "[bionic] Launching ${targetExe.name} (HODLL=${settings.cpuTranslator.hoDll32}, HODLL64=${settings.cpuTranslator.hoDll64}, locale=${resolvedLocale.posixLocale}, DISPLAY=$displayDesc)",
+                "[bionic] Launching ${targetExe.name} (HODLL=${effectiveSettings.cpuTranslator.hoDll32}, HODLL64=${effectiveSettings.cpuTranslator.hoDll64}, locale=${resolvedLocale.posixLocale}, DISPLAY=$displayDesc)",
             )
             var rc = runWineCommand(
                 context = context,
-                settings = settings,
+                settings = effectiveSettings,
                 wineArgs = wineArgs,
                 workingDir = targetExe.parentFile,
                 displayNumber = displayNumber,
@@ -414,7 +435,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 onProcessStarted = onProcessStarted,
                 onLog = onLog,
             )
-            waitWineserver(context, settings, onLog)
+            waitWineserver(context, effectiveSettings, onLog)
             if (rc == 137) rc = 0
             return DirectLaunchOutcome(rc, appliedRange)
         } finally {
@@ -449,7 +470,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         }
         val pb = ProcessBuilder(serverBin.absolutePath, "-w").redirectErrorStream(true)
         pb.environment().putAll(envMap)
-        DirectGlibcRuntime.executeProcess(pb, 0L, null, onLog)
+        WineRuntimeUtils.executeProcess(pb, 0L, null, onLog)
     }
 
     private fun startWineserverLinger(context: Context, settings: AppSettings) {
@@ -468,15 +489,15 @@ object BionicArm64ecEngine : RuntimeEngine {
                     settings = settings,
                 ),
             )
-            DirectGlibcRuntime.executeProcess(pb, 5_000L, null) {}
+            WineRuntimeUtils.executeProcess(pb, 5_000L, null) {}
         }
     }
 
     override fun killWineserver(context: Context, settings: AppSettings) {
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val serverBin = BionicRuntimeBootstrapper.resolveWineserverBinary(wineDir)
+        val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
         if (serverBin.isFile) {
-            val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
             val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
             runCatching {
                 val pb = ProcessBuilder(serverBin.absolutePath, "-k").redirectErrorStream(true)
@@ -488,7 +509,12 @@ object BionicArm64ecEngine : RuntimeEngine {
                         settings = settings,
                     ),
                 )
-                DirectGlibcRuntime.executeProcess(pb, 10_000L, null) {}
+                WineRuntimeUtils.executeProcess(pb, 10_000L, null) {}
+            }
+        }
+        tmpDir.listFiles()?.forEach { child ->
+            if (child.name.startsWith("server-")) {
+                child.deleteRecursively()
             }
         }
         stopAllProcesses(context, settings)
@@ -496,6 +522,7 @@ object BionicArm64ecEngine : RuntimeEngine {
 
     override fun stopAllProcesses(context: Context, settings: AppSettings): Int {
         val winePath = BionicRuntimeBootstrapper.wineDir(context, settings).absolutePath
+        val prefixPath = BionicRuntimeBootstrapper.winePrefixDir(context, settings).absolutePath
         val myPid = android.os.Process.myPid()
         val procDirs = File("/proc").listFiles() ?: return 0
         var killed = 0
@@ -506,8 +533,9 @@ object BionicArm64ecEngine : RuntimeEngine {
                 File(entry, "cmdline").readBytes()
                     .toString(Charsets.UTF_8)
                     .replace('\u0000', ' ')
-            }.getOrNull() ?: continue
-            if (cmdline.contains(winePath)) {
+            }.getOrNull().orEmpty()
+            val exePath = runCatching { Os.readlink("/proc/$pid/exe") }.getOrNull().orEmpty()
+            if (WineRuntimeUtils.isWineProcessCmdline(cmdline, exePath, winePath, prefixPath)) {
                 runCatching {
                     android.os.Process.killProcess(pid)
                     killed++

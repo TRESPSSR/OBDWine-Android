@@ -5,7 +5,6 @@ import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
-import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.X11Preference
 
@@ -23,18 +22,6 @@ fun LaunchMode.subtitleRes(): Int = when (this) {
     LaunchMode.DIRECT_EXE -> R.string.mode_direct_desc
     LaunchMode.SERIAL_HELPER -> R.string.mode_serial_desc
     LaunchMode.HID_HELPER -> R.string.mode_hid_desc
-}
-
-@StringRes
-fun ExecutionBackend.labelRes(): Int = when (this) {
-    ExecutionBackend.BIONIC_ARM64EC -> R.string.backend_bionic_label
-    ExecutionBackend.DIRECT_GLIBC -> R.string.backend_glibc_label
-}
-
-@StringRes
-fun ExecutionBackend.descriptionRes(): Int = when (this) {
-    ExecutionBackend.BIONIC_ARM64EC -> R.string.backend_bionic_desc
-    ExecutionBackend.DIRECT_GLIBC -> R.string.backend_glibc_desc
 }
 
 @StringRes

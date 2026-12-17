@@ -20,10 +20,10 @@ class SettingsStore(context: Context) {
         allowNet = prefs.getBoolean(KEY_ALLOW_NET, false),
         x11Preference = X11Preference.fromId(prefs.getString(KEY_X11_PREF, X11Preference.AUTO.id)),
         executionBackend = ExecutionBackend.fromId(
-            prefs.getString(KEY_EXEC_BACKEND, ExecutionBackend.DIRECT_GLIBC.id),
+            prefs.getString(KEY_EXEC_BACKEND, ExecutionBackend.BIONIC_ARM64EC.id),
         ),
         cpuTranslator = CpuTranslator.fromId(
-            prefs.getString(KEY_CPU_TRANSLATOR, CpuTranslator.WOWBOX64.id),
+            prefs.getString(KEY_CPU_TRANSLATOR, CpuTranslator.FEXCORE.id),
         ),
         diagnosticPreset = DiagnosticPreset.fromId(
             prefs.getString(KEY_DIAG_PRESET, DiagnosticPreset.NORMAL.id),

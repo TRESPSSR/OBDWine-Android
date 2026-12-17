@@ -20,7 +20,6 @@ import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
-import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.X11Preference
@@ -136,7 +135,6 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setAllowNet(enabled: Boolean) = updateSettings { it.copy(allowNet = enabled) }
     fun setLocaleMode(mode: AppLocaleMode) = updateSettings { it.copy(localeMode = mode) }
     fun setX11Preference(pref: X11Preference) = updateSettings { it.copy(x11Preference = pref) }
-    fun setExecutionBackend(backend: ExecutionBackend) = updateSettings { it.copy(executionBackend = backend) }
     fun setCpuTranslator(translator: CpuTranslator) = updateSettings { it.copy(cpuTranslator = translator) }
     fun setDiagnosticPreset(preset: DiagnosticPreset) = updateSettings { it.copy(diagnosticPreset = preset) }
 
@@ -153,7 +151,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun launchSession() {
         LogRepository.append(
             "ui",
-            "Launch requested (backend=${_settings.value.executionBackend.id}, mode=${_settings.value.launchMode.id}, diag=${_settings.value.diagnosticPreset.id})",
+            "Launch requested (backend=${_settings.value.executionBackend.id}, translator=${_settings.value.cpuTranslator.id}, mode=${_settings.value.launchMode.id}, diag=${_settings.value.diagnosticPreset.id})",
         )
         VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_LAUNCH)
     }

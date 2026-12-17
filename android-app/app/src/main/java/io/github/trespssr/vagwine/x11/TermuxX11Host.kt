@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import io.github.trespssr.vagwine.core.NonRootRuntimeBootstrapper
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -40,14 +39,9 @@ class TermuxX11Host : X11Host {
         displayNumber: Int,
         onLog: (String) -> Unit,
     ): X11Session? {
-        val xkbDir = listOf(
-            File(context.filesDir, "xkb"),
-            File(context.filesDir, "wine/share/X11/xkb"),
-            File(context.filesDir, "rootfs/usr/share/X11/xkb"),
-        ).firstOrNull { File(it, "rules").isDirectory }
-            ?: NonRootRuntimeBootstrapper.ensureXkbDataAvailable(context, onLog)
+        val xkbDir = EmbeddedX11Runtime.resolveOrExtractXkbDir(context, onLog)
         if (xkbDir == null) {
-            onLog("XKB keyboard data missing — run Settings -> Repair Engine to install xkb-data")
+            onLog("XKB keyboard data missing — run Settings -> Repair Engine to restore keyboard files")
             return null
         }
 

@@ -56,7 +56,6 @@ data class SessionState(
     val statusMessage: String = "Ready",
     val nonRootRuntimeReady: Boolean = false,
     val bionicRuntimeReady: Boolean = false,
-    val legacyRuntimeReady: Boolean = false,
     val bootstrapProgress: String? = null,
     val hidBridgeActive: Boolean = false,
     val ftdiBridgeActive: Boolean = false,

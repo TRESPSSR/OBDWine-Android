@@ -24,7 +24,6 @@ import io.github.trespssr.vagwine.core.CableCatalog
 import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.ExitCodeClassifier
 import io.github.trespssr.vagwine.core.LogRepository
-import io.github.trespssr.vagwine.core.NonRootRuntimeBootstrapper
 import io.github.trespssr.vagwine.core.NsisExtractOutcome
 import io.github.trespssr.vagwine.core.NsisPackageExtractor
 import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
@@ -605,7 +604,6 @@ class VagWineSessionService : Service() {
             val termuxX11Ok = TermuxX11Host().isAvailable(context)
             val shizukuStatus = ShizukuHelper(context).queryStatus()
             val bionicReady = BionicRuntimeBootstrapper.isRuntimeReady(context, settings)
-            val legacyReady = NonRootRuntimeBootstrapper.isRuntimeReady(context, settings)
             val engine = RuntimeEngineRegistry.forSettings(settings)
             val nonRootReady = engine.isReady(context, settings)
             val summary = engine.inspectInstall(context, settings)
@@ -613,7 +611,6 @@ class VagWineSessionService : Service() {
                 it.copy(
                     nonRootRuntimeReady = nonRootReady,
                     bionicRuntimeReady = bionicReady,
-                    legacyRuntimeReady = legacyReady,
                     lorieLibraryAvailable = lorieOk,
                     termuxX11Installed = termuxX11Ok,
                     installSummary = summary,

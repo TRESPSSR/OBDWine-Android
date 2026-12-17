@@ -3,6 +3,7 @@ package io.github.trespssr.vagwine
 import io.github.trespssr.vagwine.core.ExitCodeClassifier
 import io.github.trespssr.vagwine.model.BannerSeverity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,7 +12,7 @@ class ExitCodeClassifierTest {
     fun classifiesWxorXAndX11AndNoDynarec() {
         val banners = ExitCodeClassifier.classify(
             exitCode = 126,
-            recentLogLines = listOf("sh: box64: Permission denied", "XOpenDisplay failed"),
+            recentLogLines = listOf("sh: wine: Permission denied", "XOpenDisplay failed"),
             appliedNoDynarec = "0xea7c000-0xea7d000",
         )
         val codes = banners.map { it.code }.toSet()
@@ -19,6 +20,16 @@ class ExitCodeClassifierTest {
         assertTrue(codes.contains("W_XOR_X_126"))
         assertTrue(codes.contains("X11_DISPLAY"))
         assertEquals(BannerSeverity.ERROR, banners.first { it.code == "W_XOR_X_126" }.severity)
+        assertFalse(banners.first { it.code == "X11_DISPLAY" }.detail.contains("Termux:X11"))
+    }
+
+    @Test
+    fun ignoresBenignWinemenubuilderPermissionDeniedOnCleanExit() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 0,
+            recentLogLines = listOf("0024:err:environ:run_wineboot failed to start winemenubuilder.exe: Permission denied"),
+        )
+        assertTrue(banners.none { it.code == "W_XOR_X_126" })
     }
 
     @Test

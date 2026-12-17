@@ -1,8 +1,30 @@
 # Changelog
 
-All notable changes to **VagWine-Android** are documented in this file.
+All notable changes to **VagWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0-alpha.1] - 2026-12-17
+
+### Added
+- **Single-APK Embedded X11 (`libXlorie.so` + `EmbeddedX11Service` + `EmbeddedX11Activity`):** Bundles compiled `arm64-v8a` `libXlorie.so` and XKB keyboard assets so GUI windows display directly inside VagWine (`:x11` process tied to the foreground session notification) with touch/trackpad toggle, right-click, virtual keyboard, pinch-zoom reset, and live USB status banner. External `Termux:X11` is no longer required.
+- **Patched `FEXCore` (`fex-patches/`) as Default ARM64EC CPU Translator:**
+  - `01-div-by-zero-exception.patch` traps integer `DIV`/`IDIV` divide-by-zero faults (`FAULT_SIGFPE` -> `EXCEPTION_INT_DIVIDE_BY_ZERO`) in `libwow64fex.dll` / `libarm64ecfex.dll`, fixing `VCDSLoader.exe` ("Hooking failed (5)") and protected loader SEH dispatch.
+  - `02-appconfig-nonfatal.patch` prevents nonfatal FEX config load failures from aborting process startup.
+  - Makes `FEXCore` the default translator in `AppSettings`/`SettingsStore` and automatically selects `FEXCore` when launching `VCDSLoader.exe` or `VIIPlusLoader.exe`.
+- **Bundled Native Bionic `bin/7zz` (`24.09`):** Compiled into `vagwine-11.18-bionic-arm64ec.tar.xz` for Android NDK API 28 with 16 KB page alignment; restores fast 32-bit NSIS extraction (`VCDS-32.exe` and single-arch `VCDS.exe`) inside `NsisPackageExtractor` (`60s` list / `180s` extract) with zero Debian rootfs.
+- **In-App Files & Reports Browser (`AppFilesBrowser`):** Adds the **Files & Reports** tab under Diagnostics to browse, inspect, share, save, or delete files inside `Logs`, `Debug`, `Scans`, `App Folder`, `Drive C`, and `App Logs`.
+- **Persistent Keystore Signing & Lean / Full Flavors:** Configures `persistent` signing and adds `lean` (network runtime download with SHA-256 verification) and `full` (offline bundled runtime) product flavors in Gradle and `android-apk.yml`.
+
+### Fixed
+- **Wine Prefix Locale Ordering (`BionicArm64ecEngine`):** Synchronizes `system.reg` (`ACP=1251`, Cyrillic `FontSubstitutes`) and `user.reg` **before** launching `wineserver -p3` linger so `VCDS` Russian UI strings read the active codepage on first launch.
+- **`Os.link` Android SELinux `EACCES` Fallback:** Falls back cleanly to file copy (`copyTo(..., overwrite = true)`) when Android's `untrusted_app` domain rejects `link()` inside `app_data_file` during tarball extraction or temporary `VCDS.exeL` -> `VCDS.exe` staging.
+- **Tarball Upgrade `wineboot -u` Sync (`BionicRuntimeBootstrapper`):** Runs `wineboot -u` with `mscoree,mshtml=,winemenubuilder.exe=d` whenever `share/wine/wine.inf` is newer than `wine-prefix/.update-timestamp`.
+- **X11 Lifecycle & Stale Socket Handling:** Cancels pending `EmbeddedX11Service` delayed exit when restarting quickly; checks live socket reachability in `PrebuiltLorieX11Host` and waits up to 500 ms on teardown; cleans stale `wine-tmp/server-*` dirs in `killWineserver()` and hardens `stopAllProcesses()` with `/proc/<pid>/exe` matching (`WineRuntimeUtils.isWineProcessCmdline`).
+- **False `W_XOR_X_126` & Stage 6 Probe Timing:** Ignores benign `winemenubuilder.exe: Permission denied` stderr lines when `exitCode == 0` in `ExitCodeClassifier`; keeps Stage 6 `cmd.exe` alive briefly with `ping -n 2 127.0.0.1` so `winebus.so` completes USB HID handshake before exiting.
+
+### Removed
+- **Legacy Debian/Glibc Runtime (`LegacyGlibcEngine`, `DirectGlibcRuntime`, `NonRootRuntimeBootstrapper`, `GlibcSeccompPatcher`, `FtdiD2xxTransport`):** Removed all Debian Bookworm rootfs bootstrapping, `box64-android` ELF seccomp patching, `x86_64`/`aarch64` C shims (`libvagwine_arm64_compat.so`, `libvagwine_net_filter.so`, `libandroid_hidraw_shim.so`, `hidraw_probe`), and glibc `ru_RU.utf8` asset bloat. Only `win32/rt-usb.dll` and `win64/rtus64.dll` PE shims remain.
 
 ## [0.1.0-alpha.2] - 2026-12-16
 

@@ -32,10 +32,6 @@ object WineLocaleManager {
         "Times New Roman,0" to "Times New Roman,204",
     )
 
-    fun hasRussianLocaleData(rootfs: File): Boolean =
-        File(rootfs, "usr/lib/locale/ru_RU.utf8/LC_CTYPE").isFile &&
-            File(rootfs, "usr/lib/locale/ru_RU.utf8/LC_MESSAGES/SYS_LC_MESSAGES").isFile
-
     fun detectCyrillicReason(
         appDir: File?,
         targetExe: File? = null,
@@ -48,7 +44,7 @@ object WineLocaleManager {
         }
         if (appDir == null || !appDir.isDirectory) return null
 
-        if (NonRootRuntimeBootstrapper.findCaseInsensitive(appDir, "Code-RUS.dat")?.isFile == true) {
+        if (WineRuntimeUtils.findCaseInsensitive(appDir, "Code-RUS.dat")?.isFile == true) {
             return "Code-RUS.dat"
         }
 
@@ -188,7 +184,7 @@ object WineLocaleManager {
     }
 
     private fun writeTextPreservingMode(file: File, text: String) {
-        NonRootRuntimeBootstrapper.writeBytesAtomicallyIfChanged(
+        WineRuntimeUtils.writeBytesAtomicallyIfChanged(
             file,
             text.toByteArray(Charsets.UTF_8),
             executable = false,

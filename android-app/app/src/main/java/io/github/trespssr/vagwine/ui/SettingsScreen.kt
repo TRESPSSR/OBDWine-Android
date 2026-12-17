@@ -40,7 +40,6 @@ import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
-import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.X11Preference
 
@@ -51,7 +50,6 @@ fun SettingsScreen(
     session: SessionState,
     onBootstrapRuntime: () -> Unit,
     onSelectLocaleMode: (AppLocaleMode) -> Unit,
-    onSelectExecutionBackend: (ExecutionBackend) -> Unit,
     onSelectCpuTranslator: (CpuTranslator) -> Unit,
     onSelectGeometry: (String) -> Unit,
     onToggleSafeDynarec: (Boolean) -> Unit,
@@ -136,7 +134,7 @@ fun SettingsScreen(
 
         // Runtime installer / archive import
         val activeEngineReady = session.nonRootRuntimeReady
-        val activeBackendName = stringResource(settings.executionBackend.labelRes())
+        val activeBackendName = stringResource(R.string.backend_bionic_label)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -219,68 +217,47 @@ fun SettingsScreen(
 
                 if (showAdvanced) {
                     HorizontalDivider()
-
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.settings_engine_mode), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_cpu_translator), style = MaterialTheme.typography.bodyLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExecutionBackend.entries.forEach { backend ->
+                            CpuTranslator.entries.forEach { translator ->
                                 FilterChip(
-                                    selected = settings.executionBackend == backend,
-                                    onClick = { onSelectExecutionBackend(backend) },
+                                    selected = settings.cpuTranslator == translator,
+                                    onClick = { onSelectCpuTranslator(translator) },
                                     enabled = !session.isBusy,
-                                    label = { Text(stringResource(backend.labelRes()), maxLines = 1, softWrap = false) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(translator.labelRes()),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    },
                                 )
                             }
                         }
                         Text(
-                            text = stringResource(settings.executionBackend.descriptionRes()),
+                            text = stringResource(settings.cpuTranslator.descriptionRes()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
-                    if (settings.executionBackend == ExecutionBackend.BIONIC_ARM64EC) {
+                    if (settings.cpuTranslator == CpuTranslator.WOWBOX64) {
                         HorizontalDivider()
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(stringResource(R.string.settings_cpu_translator), style = MaterialTheme.typography.bodyLarge)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CpuTranslator.entries.forEach { translator ->
-                                    FilterChip(
-                                        selected = settings.cpuTranslator == translator,
-                                        onClick = { onSelectCpuTranslator(translator) },
-                                        enabled = !session.isBusy,
-                                        label = {
-                                            Text(
-                                                text = stringResource(translator.labelRes()),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                            Text(
-                                text = stringResource(settings.cpuTranslator.descriptionRes()),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+
+                        SettingSwitchRow(
+                            title = stringResource(R.string.settings_safe_dynarec_title),
+                            subtitle = stringResource(R.string.settings_safe_dynarec_desc),
+                            checked = settings.safeDynarec,
+                            onCheckedChange = onToggleSafeDynarec,
+                        )
+                        SettingSwitchRow(
+                            title = stringResource(R.string.settings_interpreter_title),
+                            subtitle = stringResource(R.string.settings_interpreter_desc),
+                            checked = settings.interpreter,
+                            onCheckedChange = onToggleInterpreter,
+                        )
                     }
-
-                    HorizontalDivider()
-
-                    SettingSwitchRow(
-                        title = stringResource(R.string.settings_safe_dynarec_title),
-                        subtitle = stringResource(R.string.settings_safe_dynarec_desc),
-                        checked = settings.safeDynarec,
-                        onCheckedChange = onToggleSafeDynarec,
-                    )
-                    SettingSwitchRow(
-                        title = stringResource(R.string.settings_interpreter_title),
-                        subtitle = stringResource(R.string.settings_interpreter_desc),
-                        checked = settings.interpreter,
-                        onCheckedChange = onToggleInterpreter,
-                    )
 
                     HorizontalDivider()
 

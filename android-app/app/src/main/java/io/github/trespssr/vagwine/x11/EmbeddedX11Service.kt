@@ -20,6 +20,7 @@ import java.io.File
 class EmbeddedX11Service : Service() {
     private val localBinder = Binder()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingExitRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder = localBinder
 
@@ -27,6 +28,8 @@ class EmbeddedX11Service : Service() {
         when (intent?.action) {
             ACTION_STOP -> stopEmbeddedServer()
             ACTION_START -> {
+                pendingExitRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingExitRunnable = null
                 val displayNum = intent.getIntExtra(EXTRA_DISPLAY_NUM, 0)
                 val tmpDirPath = intent.getStringExtra(EXTRA_TMP_DIR)
                     ?: File(cacheDir, "tmp").absolutePath
@@ -103,7 +106,13 @@ class EmbeddedX11Service : Service() {
         runCatching { File(tmpDir, ".X11-unix/X$displayNum").delete() }
         runCatching { File(tmpDir, ".X$displayNum-lock").delete() }
         stopSelf()
-        mainHandler.postDelayed({ System.exit(0) }, 120L)
+        pendingExitRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingExitRunnable = Runnable {
+            pendingExitRunnable = null
+            System.exit(0)
+        }.also { runnable ->
+            mainHandler.postDelayed(runnable, 120L)
+        }
     }
 
     companion object {

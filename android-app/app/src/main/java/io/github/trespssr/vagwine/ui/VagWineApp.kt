@@ -146,7 +146,6 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     session = session,
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                     onSelectLocaleMode = viewModel::setLocaleMode,
-                    onSelectExecutionBackend = viewModel::setExecutionBackend,
                     onSelectCpuTranslator = viewModel::setCpuTranslator,
                     onSelectGeometry = viewModel::setGeometryPreset,
                     onToggleSafeDynarec = viewModel::setSafeDynarec,

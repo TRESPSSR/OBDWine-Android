@@ -43,19 +43,12 @@ enum class ExecutionBackend(val id: String, val label: String, val description: 
     BIONIC_ARM64EC(
         id = "bionic",
         label = "Native Bionic ARM64EC",
-        description = "Single-layer Android Bionic Wine 11.18 with native USB HID & pluggable WowBox64 / FEXCore.",
-    ),
-    DIRECT_GLIBC(
-        id = "glibc",
-        label = "Legacy Direct Glibc",
-        description = "Stable fallback mode using bundled Bookworm glibc + Box64 + Wine 11.18.",
+        description = "Single-layer Android Bionic Wine 11.18 with native USB HID & pluggable FEXCore / WowBox64.",
     );
 
     companion object {
-        fun fromId(id: String?): ExecutionBackend = when (id) {
-            "bionic" -> BIONIC_ARM64EC
-            else -> DIRECT_GLIBC
-        }
+        @Suppress("UNUSED_PARAMETER")
+        fun fromId(id: String?): ExecutionBackend = BIONIC_ARM64EC
     }
 }
 
@@ -76,7 +69,7 @@ enum class CpuTranslator(
     );
 
     companion object {
-        fun fromId(id: String?): CpuTranslator = entries.firstOrNull { it.id == id } ?: WOWBOX64
+        fun fromId(id: String?): CpuTranslator = entries.firstOrNull { it.id == id } ?: FEXCORE
     }
 }
 
@@ -104,12 +97,11 @@ data class AppSettings(
     val wineDir: String = DEFAULT_WINE_DIR,
     val winePrefix: String = DEFAULT_WINE_PREFIX,
     val x11Preference: X11Preference = X11Preference.EMBEDDED_LORIE,
-    val executionBackend: ExecutionBackend = ExecutionBackend.DIRECT_GLIBC,
-    val cpuTranslator: CpuTranslator = CpuTranslator.WOWBOX64,
+    val executionBackend: ExecutionBackend = ExecutionBackend.BIONIC_ARM64EC,
+    val cpuTranslator: CpuTranslator = CpuTranslator.FEXCORE,
     val diagnosticPreset: DiagnosticPreset = DiagnosticPreset.NORMAL,
     val localeMode: AppLocaleMode = AppLocaleMode.AUTO,
 ) {
-    fun effectiveRootfsPath(context: Context): String = File(context.filesDir, "rootfs").absolutePath
     fun effectiveBionicWineDir(context: Context): String = File(context.filesDir, "wine").absolutePath
     fun effectiveBionicPrefixDir(context: Context): String = File(context.filesDir, "wine-prefix").absolutePath
 

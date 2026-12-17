@@ -21,13 +21,14 @@ object ExitCodeClassifier {
             )
         }
 
-        if (exitCode == 126 ||
-            joined.contains("EACCES", ignoreCase = true) ||
-            joined.contains("Permission denied", ignoreCase = true)
-        ) {
+        val hasNonBenignPermDenied = recentLogLines.any { line ->
+            !line.contains("winemenubuilder", ignoreCase = true) &&
+                (line.contains("EACCES", ignoreCase = true) || line.contains("Permission denied", ignoreCase = true))
+        }
+        if (exitCode == 126 || (exitCode != 0 && hasNonBenignPermDenied)) {
             banners += DiagnosticBanner(
                 code = "W_XOR_X_126",
-                title = "Unable to start Wine/Box64 runtime",
+                title = "Unable to start Wine runtime",
                 detail = "Android blocked launching the runtime binary. Reinstall the APK or tap Repair Engine in Settings.",
                 severity = BannerSeverity.ERROR,
             )
@@ -61,7 +62,7 @@ object ExitCodeClassifier {
             banners += DiagnosticBanner(
                 code = "X11_DISPLAY",
                 title = "Could not connect to display",
-                detail = "Open Termux:X11 and try launching again.",
+                detail = "Restart the built-in display session from Home and try launching again.",
                 severity = BannerSeverity.ERROR,
             )
         }

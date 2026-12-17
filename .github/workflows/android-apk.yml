@@ -67,11 +67,11 @@ jobs:
           test -s android-app/app/src/main/jniLibs/arm64-v8a/libXlorie.so
           test -f android-app/app/src/main/assets/xkb/rules/evdev
 
-      - name: Build Box64/glibc and Win32 PE shims against Debian Bookworm (glibc 2.36)
+      - name: Build Win32/Win64 FTDI PE shims
         run: |
           docker run --rm -v "$PWD:/work" -w /work debian:bookworm-slim bash -lc '
             apt-get update &&
-            apt-get install -y --no-install-recommends gcc libc6-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 python3 binutils locales &&
+            apt-get install -y --no-install-recommends gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 python3 &&
             ./android-app/native-shims/build-shims.sh
           '
 
@@ -105,8 +105,8 @@ jobs:
           apk_path = "android-app/app/build/outputs/apk/lean/debug/app-lean-debug.apk"
           with zipfile.ZipFile(apk_path, "r") as zf, open(apk_path, "rb") as raw:
               required_assets = [
-                  "assets/shims/locales/ru_RU.utf8/LC_CTYPE",
-                  "assets/shims/locales/ru_RU.utf8/LC_MESSAGES/SYS_LC_MESSAGES",
+                  "assets/shims/win32/rt-usb.dll",
+                  "assets/shims/win64/rtus64.dll",
                   "assets/xkb/rules/evdev",
                   "lib/arm64-v8a/libXlorie.so",
               ]
@@ -114,6 +114,10 @@ jobs:
               for asset in required_assets:
                   if asset not in all_names:
                       raise SystemExit(f"Missing required asset/lib in APK: {asset}")
+              forbidden_prefixes = ("assets/shims/x86_64/", "assets/shims/aarch64/", "assets/shims/locales/")
+              forbidden = [name for name in all_names if name.startswith(forbidden_prefixes)]
+              if forbidden:
+                  raise SystemExit(f"Unexpected legacy glibc shims bundled in APK: {forbidden[:5]}")
               print(f"OK required assets bundled: {', '.join(required_assets)}")
 
               libs = [info for info in zf.infolist() if info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")]

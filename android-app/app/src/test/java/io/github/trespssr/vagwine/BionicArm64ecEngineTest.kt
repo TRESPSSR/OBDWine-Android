@@ -1,8 +1,8 @@
 package io.github.trespssr.vagwine
 
 import io.github.trespssr.vagwine.core.BionicArm64ecEngine
-import io.github.trespssr.vagwine.core.LegacyGlibcEngine
 import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
+import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
@@ -84,13 +84,28 @@ class BionicArm64ecEngineTest {
     }
 
     @Test
-    fun `execution backend mapping and engine registry preserve legacy default and bionic target`() {
-        assertEquals(ExecutionBackend.BIONIC_ARM64EC, ExecutionBackend.fromId("bionic"))
-        assertEquals(ExecutionBackend.DIRECT_GLIBC, ExecutionBackend.fromId("glibc"))
-        assertEquals(ExecutionBackend.DIRECT_GLIBC, ExecutionBackend.fromId("proot"))
-        assertEquals(ExecutionBackend.DIRECT_GLIBC, ExecutionBackend.fromId("unknown"))
+    fun `default settings use bionic fexcore and loaders auto-override wowbox64`() {
+        val defaults = AppSettings()
+        assertEquals(ExecutionBackend.BIONIC_ARM64EC, defaults.executionBackend)
+        assertEquals(CpuTranslator.FEXCORE, defaults.cpuTranslator)
 
+        assertEquals(ExecutionBackend.BIONIC_ARM64EC, ExecutionBackend.fromId("bionic"))
+        assertEquals(ExecutionBackend.BIONIC_ARM64EC, ExecutionBackend.fromId("glibc"))
+        assertEquals(ExecutionBackend.BIONIC_ARM64EC, ExecutionBackend.fromId("proot"))
+        assertEquals(ExecutionBackend.BIONIC_ARM64EC, ExecutionBackend.fromId("unknown"))
         assertSame(BionicArm64ecEngine, RuntimeEngineRegistry.forBackend(ExecutionBackend.BIONIC_ARM64EC))
-        assertSame(LegacyGlibcEngine, RuntimeEngineRegistry.forBackend(ExecutionBackend.DIRECT_GLIBC))
+
+        assertEquals(
+            CpuTranslator.FEXCORE,
+            WineRuntimeUtils.resolveEffectiveTranslator(CpuTranslator.WOWBOX64, "VCDSLoader.exe"),
+        )
+        assertEquals(
+            CpuTranslator.FEXCORE,
+            WineRuntimeUtils.resolveEffectiveTranslator(CpuTranslator.WOWBOX64, "VIIPlusLoader.exe"),
+        )
+        assertEquals(
+            CpuTranslator.WOWBOX64,
+            WineRuntimeUtils.resolveEffectiveTranslator(CpuTranslator.WOWBOX64, "VCDS.exe"),
+        )
     }
 }

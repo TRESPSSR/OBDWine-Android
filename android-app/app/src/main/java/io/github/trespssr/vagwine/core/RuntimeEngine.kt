@@ -70,10 +70,8 @@ interface RuntimeEngine {
 }
 
 object RuntimeEngineRegistry {
-    fun forBackend(backend: ExecutionBackend): RuntimeEngine = when (backend) {
-        ExecutionBackend.BIONIC_ARM64EC -> BionicArm64ecEngine
-        ExecutionBackend.DIRECT_GLIBC -> LegacyGlibcEngine
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun forBackend(backend: ExecutionBackend): RuntimeEngine = BionicArm64ecEngine
 
     fun forSettings(settings: AppSettings): RuntimeEngine = forBackend(settings.executionBackend)
 }

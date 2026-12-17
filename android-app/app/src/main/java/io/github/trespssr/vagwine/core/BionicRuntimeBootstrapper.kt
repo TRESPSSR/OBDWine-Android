@@ -34,30 +34,28 @@ object BionicRuntimeBootstrapper {
         val defaultDir = File(rossRoot, "VCDS")
         if (!rossRoot.isDirectory) return defaultDir
 
-        val candidates = rossRoot.listFiles()
-            ?.filter { it.isDirectory && NonRootRuntimeBootstrapper.hasVcdsExe(it) }
-            .orEmpty()
-        if (candidates.isEmpty()) return defaultDir
-
-        return candidates.maxByOrNull { dir ->
-            val primary = NonRootRuntimeBootstrapper.findCaseInsensitive(dir, "VCDS.exe")
-            val backup = NonRootRuntimeBootstrapper.findCaseInsensitive(dir, "VCDS.exeL")
-            maxOf(primary?.lastModified() ?: 0L, backup?.lastModified() ?: 0L)
-        } ?: defaultDir
+        return candidates.firstOrNull { it.isDirectory }
+            ?: File(rossRoot, "VCDS")
+            .takeIf { WineRuntimeUtils.hasVcdsExe(defaultDir) }
+            ?: rossRoot.listFiles()?.firstOrNull { it.isDirectory && WineRuntimeUtils.hasVcdsExe(it) }
+            ?: defaultDir
     }
 
     fun isRuntimeReady(context: Context, settings: AppSettings): Boolean {
         val wDir = wineDir(context, settings)
         val wineBin = resolveWineBinary(wDir)
         val serverBin = resolveWineserverBinary(wDir)
+        val sevenZipBin = File(wDir, "bin/7zz")
         val peDir = File(wDir, "lib/wine/aarch64-windows")
-        val wowboxDll = File(peDir, CpuTranslator.WOWBOX64.hoDll32)
-        val fex64Dll = File(peDir, CpuTranslator.WOWBOX64.hoDll64)
+        val fex32Dll = File(peDir, CpuTranslator.FEXCORE.hoDll32)
+        val fex64Dll = File(peDir, CpuTranslator.FEXCORE.hoDll64)
         return wineBin.isFile &&
             wineBin.canExecute() &&
             serverBin.isFile &&
             serverBin.canExecute() &&
-            wowboxDll.isFile &&
+            sevenZipBin.isFile &&
+            sevenZipBin.canExecute() &&
+            fex32Dll.isFile &&
             fex64Dll.isFile
     }
 
@@ -76,8 +74,8 @@ object BionicRuntimeBootstrapper {
             File(prefixDir, "drive_c/VIIPlusLoader"),
             appDirFile,
         )
-        val primaryExeFile = NonRootRuntimeBootstrapper.findCaseInsensitive(appDirFile, "VCDS.exe")
-        val backupExeFile = NonRootRuntimeBootstrapper.findCaseInsensitive(appDirFile, "VCDS.exeL")
+        val primaryExeFile = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exe")
+        val backupExeFile = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exeL")
         val parsedExe = (primaryExeFile ?: backupExeFile)?.let { PeHeaderParser.parseEntryPage(it) }
         val installerFile = appDirFile.listFiles()?.firstOrNull { file ->
             file.isFile &&
@@ -89,9 +87,9 @@ object BionicRuntimeBootstrapper {
             appDir = appDirFile.absolutePath,
             hasPrimaryExe = primaryExeFile != null,
             hasBackupExe = backupExeFile != null,
-            hasSerialHelper = NonRootRuntimeBootstrapper.findCaseInsensitive(appDirFile, "VCDSLoader.exe") != null,
+            hasSerialHelper = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDSLoader.exe") != null,
             hasHidHelper = hidHelperDirs.any {
-                NonRootRuntimeBootstrapper.findCaseInsensitive(it, "VIIPlusLoader.exe") != null
+                WineRuntimeUtils.findCaseInsensitive(it, "VIIPlusLoader.exe") != null
             },
             primaryExeIs64Bit = parsedExe?.is64Bit ?: false,
             bundledInstallerPath = installerFile?.absolutePath ?: "",
@@ -99,7 +97,7 @@ object BionicRuntimeBootstrapper {
     }
 
     fun extractShims(context: Context, wineDir: File) {
-        NonRootRuntimeBootstrapper.extractShimsToDir(context, File(wineDir, "vagwine-shims"))
+        WineRuntimeUtils.extractShimsToDir(context, File(wineDir, "vagwine-shims"))
     }
 
     suspend fun bootstrapFromNetwork(
@@ -128,19 +126,19 @@ object BionicRuntimeBootstrapper {
                 tmp.renameTo(tarFile)
             } else {
                 onProgress("Downloading Wine 11.18 Bionic checksum...")
-                val shaText = NonRootRuntimeBootstrapper.downloadText(RUNTIME_SHA_URL)
+                val shaText = WineRuntimeUtils.downloadText(RUNTIME_SHA_URL)
                 val expectedSha = parseSha256FromText(shaText, RUNTIME_TAR_NAME)
                     ?: error("Could not parse SHA-256 from $RUNTIME_SHA_URL")
 
                 val cachedMatches = tarFile.isFile &&
-                    NonRootRuntimeBootstrapper.sha256File(tarFile).equals(expectedSha, ignoreCase = true)
+                    WineRuntimeUtils.sha256File(tarFile).equals(expectedSha, ignoreCase = true)
                 if (!cachedMatches) {
                     onProgress("Downloading Wine 11.18 Bionic ARM64EC...")
                     onLog("[bionic] Downloading $RUNTIME_TAR_URL")
                     val tmp = File(dlCache, "$RUNTIME_TAR_NAME.part")
                     tmp.delete()
-                    NonRootRuntimeBootstrapper.downloadFile(RUNTIME_TAR_URL, tmp)
-                    val actualSha = NonRootRuntimeBootstrapper.sha256File(tmp)
+                    WineRuntimeUtils.downloadFile(RUNTIME_TAR_URL, tmp)
+                    val actualSha = WineRuntimeUtils.sha256File(tmp)
                     if (!actualSha.equals(expectedSha, ignoreCase = true)) {
                         tmp.delete()
                         error("SHA-256 mismatch for $RUNTIME_TAR_NAME (got $actualSha, expected $expectedSha)")
@@ -152,16 +150,16 @@ object BionicRuntimeBootstrapper {
             }
 
             onProgress("Extracting Wine 11.18 Bionic runtime...")
-            NonRootRuntimeBootstrapper.extractTarArchive(
+            WineRuntimeUtils.extractTarArchive(
                 archiveFile = tarFile,
-                destRoot = wDir,
+                destDir = wDir,
                 stripComponents = 0,
-                forceExecDirs = true,
+                onProgress = { msg -> onProgress(msg) },
             )
             extractShims(context, wDir)
 
             if (!isRuntimeReady(context, settings)) {
-                error("Extracted Bionic bundle is missing bin/wine or CPU emulator DLLs")
+                error("Extracted Bionic bundle is missing bin/wine, bin/7zz, or FEXCore DLLs")
             }
 
             onProgress("Initializing Wine 11.18 prefix...")
@@ -185,15 +183,14 @@ object BionicRuntimeBootstrapper {
         val wDir = wineDir(context, settings).apply { mkdirs() }
         try {
             onLog("[bionic] Extracting ${archiveFile.name} into ${wDir.absolutePath}...")
-            NonRootRuntimeBootstrapper.extractTarArchive(
+            WineRuntimeUtils.extractTarArchive(
                 archiveFile = archiveFile,
-                destRoot = wDir,
+                destDir = wDir,
                 stripComponents = 0,
-                forceExecDirs = true,
             )
             extractShims(context, wDir)
             if (!isRuntimeReady(context, settings)) {
-                onLog("[bionic] ERROR: Archive does not contain bin/wine + wowbox64.dll/libarm64ecfex.dll")
+                onLog("[bionic] ERROR: Archive does not contain bin/wine, bin/7zz, and FEXCore DLLs")
                 return@withContext false
             }
             initializeWinePrefix(context, settings, onLog)
@@ -218,19 +215,25 @@ object BionicRuntimeBootstrapper {
         onLog: (String) -> Unit,
     ) {
         val prefixDir = winePrefixDir(context, settings).apply { mkdirs() }
-        NonRootRuntimeBootstrapper.ensureDosDevicesLinks(prefixDir)
+        WineRuntimeUtils.ensureDosDevicesLinks(prefixDir)
 
-        if (!NonRootRuntimeBootstrapper.isWinePrefixReady(prefixDir)) {
-            onLog("[bionic] Running wineboot -i...")
+        val wasPrefixReady = WineRuntimeUtils.isWinePrefixReady(prefixDir)
+        val wineInf = File(wineDir(context, settings), "share/wine/wine.inf")
+        val updateTimestamp = File(prefixDir, ".update-timestamp")
+        val needsPrefixUpdate = !wasPrefixReady ||
+            (wineInf.isFile && (!updateTimestamp.isFile || wineInf.lastModified() > updateTimestamp.lastModified()))
+        if (needsPrefixUpdate) {
+            val bootFlag = if (wasPrefixReady) "-u" else "-i"
+            onLog("[bionic] Running wineboot $bootFlag...")
             val bootRc = BionicArm64ecEngine.runWineCommand(
                 context = context,
                 settings = settings,
-                wineArgs = listOf("wineboot", "-i"),
+                wineArgs = listOf("wineboot", bootFlag),
                 extraOverrides = "mscoree,mshtml=,winemenubuilder.exe=d",
                 timeoutMs = 120_000L,
                 onLog = onLog,
             )
-            onLog("[bionic] wineboot -i exited with code $bootRc")
+            onLog("[bionic] wineboot $bootFlag exited with code $bootRc")
         }
 
         val initStamp = "${settings.cpuTranslator.hoDll64}|v2"
@@ -271,7 +274,7 @@ object BionicRuntimeBootstrapper {
             }
         }
 
-        NonRootRuntimeBootstrapper.ensureDosDevicesLinks(prefixDir)
+        WineRuntimeUtils.ensureDosDevicesLinks(prefixDir)
         BionicArm64ecEngine.killWineserver(context, settings)
         File(prefixDir, "drive_c/Ross-Tech/VCDS").mkdirs()
         val wDir = wineDir(context, settings)

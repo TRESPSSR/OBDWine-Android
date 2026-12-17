@@ -46,6 +46,15 @@ class PrebuiltLorieX11Host : X11Host {
         val sockDir = socketDirFor(appContext).apply { mkdirs() }
         val sockFile = File(sockDir, "X$displayNumber")
         val lockFile = File(tmpDir, ".X$displayNumber-lock")
+        if (sockFile.exists() && isUnixSocketAlive(sockFile)) {
+            onLog("Embedded :x11 socket already active at ${sockFile.absolutePath}")
+            return X11Session(
+                backendName = backendName,
+                displayNumber = displayNumber,
+                socketDir = sockDir.absolutePath,
+                startedByUs = true,
+            )
+        }
         runCatching { sockFile.delete() }
         runCatching { lockFile.delete() }
         runCatching { Os.chmod(tmpDir.absolutePath, 0b111_111_111) }
@@ -112,7 +121,28 @@ class PrebuiltLorieX11Host : X11Host {
                 )
             }
         }
+        val tmpDir = session.socketDir.substringBeforeLast("/.X11-unix")
+        val sockFile = File("${session.socketDir}/X${session.displayNumber}")
+        val lockFile = File("$tmpDir/.X${session.displayNumber}-lock")
+        repeat(10) {
+            if (!sockFile.exists() && !lockFile.exists()) return
+            delay(50)
+        }
+        runCatching { sockFile.delete() }
+        runCatching { lockFile.delete() }
     }
+
+    private fun isUnixSocketAlive(sockFile: File): Boolean = runCatching {
+        android.net.LocalSocket().use { socket ->
+            socket.connect(
+                android.net.LocalSocketAddress(
+                    sockFile.absolutePath,
+                    android.net.LocalSocketAddress.Namespace.FILESYSTEM,
+                ),
+            )
+            true
+        }
+    }.getOrDefault(false)
 
     private fun unbindQuietly() {
         val ctx = boundContext

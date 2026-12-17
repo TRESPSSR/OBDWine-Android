@@ -46,7 +46,6 @@ import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CableType
-import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
@@ -94,7 +93,7 @@ fun LauncherScreen(
         SessionStatus.ERROR -> stringResource(R.string.status_attention_needed)
     }
 
-    val engineName = stringResource(settings.executionBackend.labelRes())
+    val engineName = stringResource(R.string.backend_bionic_label)
     val engineStateText = stringResource(
         if (runtimeReady) R.string.status_engine_state_ready else R.string.status_engine_state_missing,
     )
@@ -190,13 +189,7 @@ fun LauncherScreen(
                     completed = runtimeReady,
                 )
                 Text(
-                    text = stringResource(
-                        if (settings.executionBackend == ExecutionBackend.BIONIC_ARM64EC) {
-                            R.string.step1_desc_bionic
-                        } else {
-                            R.string.step1_desc_legacy
-                        },
-                    ),
+                    text = stringResource(R.string.step1_desc_bionic),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

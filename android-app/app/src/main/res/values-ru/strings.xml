@@ -40,9 +40,8 @@
 
     <!-- Step 1: Runtime Engine -->
     <string name="step1_title">1. Движок запуска</string>
-    <string name="step1_desc_bionic">Устанавливает нативный Android Bionic Wine 11.18 со встроенной поддержкой USB HID и кириллицы (без Debian rootfs).</string>
-    <string name="step1_desc_legacy">Устанавливает среду совместимости Debian Bookworm glibc + Box64 + Wine 11.18 (~250 МБ).</string>
-    <string name="step1_ready_hint">Движок установлен. Тип движка можно переключить в Настройках.</string>
+    <string name="step1_desc_bionic">Устанавливает нативный Android Bionic Wine 11.18 со встроенной поддержкой USB HID, FEXCore, 7zz и кириллицы.</string>
+    <string name="step1_ready_hint">Нативный движок Bionic Wine 11.18 установлен и готов к работе.</string>
     <string name="step1_action_install">Установить движок</string>
     <string name="step1_action_installing">Установка...</string>
     <string name="step1_termux_x11_missing">Termux:X11 не обнаружен. Установите com.termux.x11 для вывода окон Windows-программ.</string>
@@ -101,13 +100,11 @@
 
     <string name="backend_bionic_label">Нативный Bionic ARM64EC</string>
     <string name="backend_bionic_desc">Прямой Android Bionic Wine 11.18 без Debian rootfs, со встроенным USB HID и выбором транслятора.</string>
-    <string name="backend_glibc_label">Классический Glibc</string>
-    <string name="backend_glibc_desc">Проверенный режим на базе Debian Bookworm glibc + Box64 + Wine 11.18.</string>
 
     <string name="translator_wowbox64_label">WowBox64</string>
     <string name="translator_fexcore_label">FEXCore</string>
-    <string name="translator_desc_wowbox64">Использует wowbox64.dll для 32-бит (с защитой точки входа загрузчика) и libarm64ecfex.dll для 64-бит.</string>
-    <string name="translator_desc_fexcore">Использует FEXCore (libwow64fex.dll + libarm64ecfex.dll) для нативной трансляции PE в Bionic.</string>
+    <string name="translator_desc_wowbox64">Запасной вариант Box64 PE для прямого запуска EXE (загрузчики автоматически используют FEXCore).</string>
+    <string name="translator_desc_fexcore">Основной транслятор CPU (libwow64fex.dll + libarm64ecfex.dll) для загрузчиков и прямого запуска.</string>
 
     <string name="locale_auto_label">Авто</string>
     <string name="locale_auto_desc">Определяет русскую сборку автоматически (CP1251); для остальных использует CP1252.</string>
@@ -164,7 +161,7 @@
     <string name="settings_runtime_import">Импорт архива</string>
 
     <string name="settings_advanced_title">Расширенные настройки</string>
-    <string name="settings_advanced_desc">Архитектура движка, транслятор CPU, совместимость и Shizuku</string>
+    <string name="settings_advanced_desc">Транслятор CPU, уровень логов, режим экрана и Shizuku</string>
     <string name="settings_engine_mode">Архитектура движка</string>
     <string name="settings_cpu_translator">Транслятор CPU (Bionic)</string>
     <string name="settings_safe_dynarec_title">Режим совместимости</string>

@@ -1,0 +1,432 @@
+package io.github.trespssr.vagwine.core
+
+import android.content.Context
+import android.system.Os
+import io.github.trespssr.vagwine.model.CpuTranslator
+import io.github.trespssr.vagwine.model.LaunchMode
+import java.io.BufferedInputStream
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.io.DEFAULT_BUFFER_SIZE
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStream
+
+object WineRuntimeUtils {
+    private val WINE_PROCESS_MARKERS = listOf(
+        "wineserver",
+        "wine-preloader",
+        "VCDS.exe",
+        "VCDSLoader.exe",
+        "VIIPlusLoader.exe",
+    )
+
+    fun findCaseInsensitive(dir: File, targetName: String): File? {
+        if (!dir.isDirectory) return null
+        val exact = File(dir, targetName)
+        if (exact.exists()) return exact
+        return dir.listFiles()?.firstOrNull { it.name.equals(targetName, ignoreCase = true) }
+    }
+
+    fun hasVcdsExe(dir: File): Boolean =
+        findCaseInsensitive(dir, "VCDS.exe")?.isFile == true ||
+            findCaseInsensitive(dir, "VCDS.exeL")?.isFile == true
+
+    fun resolveNoDynarecForDir(vcdsDir: File): String? {
+        val vcdsBin = findCaseInsensitive(vcdsDir, "VCDS.exe")
+            ?: findCaseInsensitive(vcdsDir, "VCDS.exeL")
+            ?: return null
+        return PeHeaderParser.parseEntryPage(vcdsBin)?.box64NoDynarecArg
+    }
+
+    fun stageFtdiDllOverride(
+        targetDir: File,
+        shimDll: File,
+        dllName: String,
+        backups: MutableList<Pair<File, File>>,
+        onLog: (String) -> Unit,
+    ) {
+        if (!shimDll.isFile) {
+            onLog("[usb] Missing FTDI shim asset at ${shimDll.absolutePath}")
+            return
+        }
+        val existing = findCaseInsensitive(targetDir, dllName)
+        val targetFile = existing ?: File(targetDir, dllName)
+        val backupFile = File(targetDir, "${targetFile.name}.vagwine-orig")
+        if (targetFile.isFile && !backupFile.exists()) {
+            targetFile.copyTo(backupFile, overwrite = false)
+        }
+        shimDll.copyTo(targetFile, overwrite = true)
+        Os.chmod(targetFile.absolutePath, 0b111_101_101)
+        backups += targetFile to backupFile
+        onLog("[usb] Active FTDI D2XX shim -> ${targetFile.name}")
+    }
+
+    fun executeProcess(
+        pb: ProcessBuilder,
+        timeoutMs: Long,
+        onProcessStarted: ((Process) -> Unit)? = null,
+        onLog: (String) -> Unit,
+    ): Int {
+        pb.redirectErrorStream(true)
+        val proc = pb.start()
+        onProcessStarted?.invoke(proc)
+
+        val readerThread = Thread({
+            try {
+                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        val trimmed = line?.trimEnd() ?: continue
+                        if (trimmed.isNotEmpty()) {
+                            onLog(trimmed)
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Stream closed cleanly when process exits or is destroyed.
+            }
+        }, "vagwine-proc-reader").apply {
+            isDaemon = true
+            start()
+        }
+
+        val exitCode = if (timeoutMs > 0L) {
+            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                proc.waitFor(2_000L, TimeUnit.MILLISECONDS)
+                124
+            } else {
+                proc.exitValue()
+            }
+        } else {
+            proc.waitFor()
+        }
+
+        runCatching { readerThread.join(1_500L) }
+        return exitCode
+    }
+
+    fun extractShimsToDir(context: Context, shimsBase: File) {
+        for (legacyAbi in listOf("x86_64", "aarch64", "locales")) {
+            val staleDir = File(shimsBase, legacyAbi)
+            if (staleDir.exists()) {
+                staleDir.deleteRecursively()
+            }
+        }
+        for (abi in listOf("win32", "win64")) {
+            val names = runCatching { context.assets.list("shims/$abi").orEmpty().toList() }
+                .getOrDefault(emptyList())
+            if (names.isEmpty()) continue
+            val dstDir = File(shimsBase, abi).apply { mkdirs() }
+            for (name in names) {
+                val out = File(dstDir, name)
+                val bytes = context.assets.open("shims/$abi/$name").use { it.readBytes() }
+                writeBytesAtomicallyIfChanged(out, bytes, executable = true)
+            }
+        }
+    }
+
+    fun writeBytesAtomicallyIfChanged(
+        target: File,
+        bytes: ByteArray,
+        executable: Boolean,
+    ): Boolean {
+        val parent = target.parentFile ?: error("Missing parent for ${target.absolutePath}")
+        parent.mkdirs()
+
+        val desiredMode = if (executable) 0b111_101_101 else 0b110_100_100
+        if (target.isFile && target.length() == bytes.size.toLong()) {
+            val existing = runCatching { target.readBytes() }.getOrNull()
+            if (existing != null && existing.contentEquals(bytes)) {
+                val currentMode = runCatching { Os.stat(target.absolutePath).st_mode and 0b111_111_111 }.getOrNull()
+                if (currentMode != desiredMode) {
+                    runCatching { Os.chmod(target.absolutePath, desiredMode) }
+                }
+                return false
+            }
+        }
+
+        val temp = File(parent, ".${target.name}.${System.nanoTime()}.tmp")
+        try {
+            FileOutputStream(temp).use { fos ->
+                fos.write(bytes)
+                fos.fd.sync()
+            }
+            Os.chmod(temp.absolutePath, desiredMode)
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                Os.chmod(target.absolutePath, desiredMode)
+                temp.delete()
+            }
+            return true
+        } finally {
+            if (temp.exists()) {
+                temp.delete()
+            }
+        }
+    }
+
+    fun isWinePrefixReady(prefixHost: File): Boolean {
+        val systemReg = File(prefixHost, "system.reg")
+        val kernel32 = File(prefixHost, "drive_c/windows/system32/kernel32.dll")
+        return systemReg.isFile && systemReg.length() >= 4096L && kernel32.isFile
+    }
+
+    fun ensureDosDevicesLinks(prefixHost: File) {
+        val dosdevices = File(prefixHost, "dosdevices").apply { mkdirs() }
+        val driveC = File(dosdevices, "c:")
+        if (!Files.isSymbolicLink(driveC.toPath())) {
+            driveC.deleteRecursively()
+            runCatching { Os.symlink("../drive_c", driveC.absolutePath) }
+        }
+        val driveZ = File(dosdevices, "z:")
+        if (!Files.isSymbolicLink(driveZ.toPath())) {
+            driveZ.deleteRecursively()
+            runCatching { Os.symlink("/", driveZ.absolutePath) }
+        }
+    }
+
+    fun extractTarArchive(
+        archiveFile: File,
+        destDir: File,
+        stripComponents: Int = 0,
+        onProgress: ((String) -> Unit)? = null,
+    ) {
+        destDir.mkdirs()
+        BufferedInputStream(FileInputStream(archiveFile)).use { rawBis ->
+            val decompressed: InputStream = when {
+                archiveFile.name.endsWith(".tar.xz", ignoreCase = true) ||
+                    archiveFile.name.endsWith(".txz", ignoreCase = true) -> XZCompressorInputStream(rawBis)
+                archiveFile.name.endsWith(".tar.zst", ignoreCase = true) -> ZstdCompressorInputStream(rawBis)
+                archiveFile.name.endsWith(".tar.gz", ignoreCase = true) ||
+                    archiveFile.name.endsWith(".tgz", ignoreCase = true) -> GzipCompressorInputStream(rawBis)
+                else -> rawBis
+            }
+            TarArchiveInputStream(decompressed).use { tais ->
+                extractTarStream(tais, destDir, stripComponents, onProgress)
+            }
+        }
+    }
+
+    private fun extractTarStream(
+        tais: TarArchiveInputStream,
+        destDir: File,
+        stripComponents: Int,
+        onProgress: ((String) -> Unit)? = null,
+    ) {
+        val canonicalRoot = destDir.canonicalPath
+        val deferredLinks = ArrayList<Pair<File, String>>()
+        val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+        var entryCount = 0
+
+        var entry: TarArchiveEntry? = tais.nextEntry
+        while (entry != null) {
+            var relPath = entry.name.trimStart('.', '/')
+            if (stripComponents > 0 && relPath.isNotEmpty()) {
+                val parts = relPath.split('/').filter { it.isNotEmpty() }
+                relPath = if (parts.size <= stripComponents) {
+                    ""
+                } else {
+                    parts.drop(stripComponents).joinToString("/")
+                }
+            }
+            if (relPath.isEmpty()) {
+                entry = tais.nextEntry
+                continue
+            }
+
+            val outFile = File(destDir, relPath)
+            val parentCanon = outFile.parentFile?.canonicalPath ?: canonicalRoot
+            if (parentCanon != canonicalRoot && !parentCanon.startsWith(canonicalRoot + File.separator)) {
+                throw SecurityException("Blocked archive path traversal: ${entry.name}")
+            }
+
+            when {
+                entry.isDirectory -> {
+                    outFile.mkdirs()
+                }
+                entry.isSymbolicLink -> {
+                    outFile.parentFile?.mkdirs()
+                    if (outFile.exists() || Files.isSymbolicLink(outFile.toPath())) {
+                        outFile.deleteRecursively()
+                    }
+                    runCatching {
+                        Files.createSymbolicLink(outFile.toPath(), Paths.get(entry.linkName))
+                    }.onFailure {
+                        runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
+                    }
+                }
+                entry.isLink -> {
+                    val linkRel = if (stripComponents > 0) {
+                        val parts = entry.linkName.trimStart('.', '/').split('/').filter { it.isNotEmpty() }
+                        if (parts.size <= stripComponents) "" else parts.drop(stripComponents).joinToString("/")
+                    } else {
+                        entry.linkName.trimStart('.', '/')
+                    }
+                    if (linkRel.isNotEmpty()) {
+                        deferredLinks += outFile to linkRel
+                    }
+                }
+                entry.isFile -> {
+                    outFile.parentFile?.mkdirs()
+                    if (outFile.exists() || Files.isSymbolicLink(outFile.toPath())) {
+                        outFile.delete()
+                    }
+                    FileOutputStream(outFile).use { fos ->
+                        var read: Int
+                        while (tais.read(buf).also { read = it } > 0) {
+                            fos.write(buf, 0, read)
+                        }
+                    }
+                    val mode = entry.mode and 0b111_111_111
+                    if ((mode and 0b001_000_000) != 0) {
+                        runCatching { Os.chmod(outFile.absolutePath, 0b111_101_101) }
+                    } else {
+                        runCatching { Os.chmod(outFile.absolutePath, 0b110_100_100) }
+                    }
+                }
+            }
+
+            entryCount++
+            if (onProgress != null && entryCount % 1500 == 0) {
+                onProgress("Extracted $entryCount files...")
+            }
+            entry = tais.nextEntry
+        }
+
+        for ((outFile, linkRel) in deferredLinks) {
+            val target = File(destDir, linkRel)
+            val targetCanon = target.canonicalPath
+            if (targetCanon != canonicalRoot && !targetCanon.startsWith(canonicalRoot + File.separator)) {
+                continue
+            }
+            if (!target.exists()) continue
+            outFile.parentFile?.mkdirs()
+            if (outFile.exists() || Files.isSymbolicLink(outFile.toPath())) {
+                outFile.delete()
+            }
+            // Android untrusted_app SELinux blocks hardlinks (EACCES) on app_data_file; copy as fallback.
+            runCatching {
+                Os.link(target.absolutePath, outFile.absolutePath)
+            }.onFailure {
+                target.copyTo(outFile, overwrite = true)
+                val isExec = runCatching { (Os.stat(target.absolutePath).st_mode and 0b001_000_000) != 0 }
+                    .getOrDefault(false)
+                runCatching {
+                    Os.chmod(outFile.absolutePath, if (isExec) 0b111_101_101 else 0b110_100_100)
+                }
+            }
+        }
+    }
+
+    fun downloadFile(urlStr: String, dst: File) {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 20_000
+            readTimeout = 120_000
+            setRequestProperty("User-Agent", "VagWine-Android/1.0")
+        }
+        conn.connect()
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            conn.disconnect()
+            error("HTTP $code downloading $urlStr")
+        }
+        dst.parentFile?.mkdirs()
+        conn.inputStream.use { input ->
+            FileOutputStream(dst).use { output ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    output.write(buf, 0, n)
+                }
+            }
+        }
+        conn.disconnect()
+    }
+
+    fun downloadText(urlStr: String): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            setRequestProperty("User-Agent", "VagWine-Android/1.0")
+        }
+        conn.connect()
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            conn.disconnect()
+            error("HTTP $code reading $urlStr")
+        }
+        return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
+    }
+
+    fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        FileInputStream(file).use { fis ->
+            while (true) {
+                val n = fis.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(Locale.US, it) }
+    }
+
+    fun isWineProcessCmdline(
+        cmdline: String,
+        exePath: String,
+        wineDirPath: String,
+        prefixDirPath: String = "",
+    ): Boolean {
+        val normalizedWineDir = wineDirPath.trimEnd('/')
+        if (normalizedWineDir.isNotEmpty()) {
+            if (exePath == normalizedWineDir || exePath.startsWith("$normalizedWineDir/")) {
+                return true
+            }
+            if (cmdline.contains(normalizedWineDir)) {
+                return true
+            }
+        }
+        val hasWineMarker = WINE_PROCESS_MARKERS.any { cmdline.contains(it, ignoreCase = true) }
+        if (!hasWineMarker) return false
+        val normalizedPrefix = prefixDirPath.trimEnd('/')
+        return normalizedPrefix.isEmpty() ||
+            cmdline.contains(normalizedPrefix) ||
+            cmdline.contains("vagwine") ||
+            cmdline.contains("wine-tmp")
+    }
+
+    fun resolveEffectiveTranslator(
+        configured: CpuTranslator,
+        targetExeName: String,
+    ): CpuTranslator {
+        if (configured == CpuTranslator.WOWBOX64 &&
+            (targetExeName.equals("VCDSLoader.exe", ignoreCase = true) ||
+                targetExeName.equals("VIIPlusLoader.exe", ignoreCase = true))
+        ) {
+            return CpuTranslator.FEXCORE
+        }
+        return configured
+    }
+
+    fun isHelperLaunchMode(mode: LaunchMode): Boolean =
+        mode == LaunchMode.SERIAL_HELPER || mode == LaunchMode.HID_HELPER
+}
