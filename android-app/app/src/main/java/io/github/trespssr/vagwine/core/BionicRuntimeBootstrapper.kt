@@ -46,7 +46,7 @@ object BionicRuntimeBootstrapper {
         } ?: defaultDir
     }
 
-    fun isRuntimeReady(context: Context, settings: AppSettings): Boolean {
+    fun areRuntimeBinariesReady(context: Context, settings: AppSettings): Boolean {
         val wDir = wineDir(context, settings)
         val wineBin = resolveWineBinary(wDir)
         val serverBin = resolveWineserverBinary(wDir)
@@ -64,11 +64,15 @@ object BionicRuntimeBootstrapper {
             fex64Dll.isFile
     }
 
+    fun isRuntimeReady(context: Context, settings: AppSettings): Boolean =
+        areRuntimeBinariesReady(context, settings) &&
+            WineRuntimeUtils.isWinePrefixReady(winePrefixDir(context, settings))
+
     fun hasEmulatorDll(context: Context, settings: AppSettings, dllName: String): Boolean =
         File(wineDir(context, settings), "lib/wine/aarch64-windows/$dllName").isFile
 
     fun inspectInstall(context: Context, settings: AppSettings): AppInstallSummary {
-        if (!isRuntimeReady(context, settings)) {
+        if (!areRuntimeBinariesReady(context, settings)) {
             return AppInstallSummary(rootfsPresent = false)
         }
         val prefixDir = winePrefixDir(context, settings)
@@ -163,7 +167,7 @@ object BionicRuntimeBootstrapper {
             )
             extractShims(context, wDir)
 
-            if (!isRuntimeReady(context, settings)) {
+            if (!areRuntimeBinariesReady(context, settings)) {
                 error("Extracted Bionic bundle is missing bin/wine, bin/7zz, or FEXCore DLLs")
             }
 
@@ -194,7 +198,7 @@ object BionicRuntimeBootstrapper {
                 stripComponents = 0,
             )
             extractShims(context, wDir)
-            if (!isRuntimeReady(context, settings)) {
+            if (!areRuntimeBinariesReady(context, settings)) {
                 onLog("[bionic] ERROR: Archive does not contain bin/wine, bin/7zz, and FEXCore DLLs")
                 return@withContext false
             }
@@ -214,23 +218,40 @@ object BionicRuntimeBootstrapper {
         return hexRegex.find(matchingLine)?.groupValues?.get(1)?.lowercase()
     }
 
+    internal fun ensureWinePrefixInitialized(
+        context: Context,
+        settings: AppSettings,
+        onLog: (String) -> Unit,
+    ) {
+        initializeWinePrefix(context, settings, onLog)
+    }
+
     private fun initializeWinePrefix(
         context: Context,
         settings: AppSettings,
         onLog: (String) -> Unit,
     ) {
+        BionicArm64ecEngine.killWineserver(context, settings)
         val prefixDir = winePrefixDir(context, settings).apply { mkdirs() }
         WineRuntimeUtils.ensureDosDevicesLinks(prefixDir)
 
         val wasPrefixReady = WineRuntimeUtils.isWinePrefixReady(prefixDir)
-        val wineInf = File(wineDir(context, settings), "share/wine/wine.inf")
+        val initStamp = "${settings.cpuTranslator.hoDll64}|v2"
+        val sentinelFile = File(prefixDir, ".vagwine-bionic-init-v2")
         val updateTimestamp = File(prefixDir, ".update-timestamp")
+        if (!wasPrefixReady) {
+            updateTimestamp.delete()
+            sentinelFile.delete()
+        }
+
+        val wineInf = File(wineDir(context, settings), "share/wine/wine.inf")
         val needsPrefixUpdate = !wasPrefixReady ||
             (wineInf.isFile && (!updateTimestamp.isFile || wineInf.lastModified() > updateTimestamp.lastModified()))
+        var bootRc = 0
         if (needsPrefixUpdate) {
             val bootFlag = if (wasPrefixReady) "-u" else "-i"
             onLog("[bionic] Running wineboot $bootFlag...")
-            val bootRc = BionicArm64ecEngine.runWineCommand(
+            bootRc = BionicArm64ecEngine.runWineCommand(
                 context = context,
                 settings = settings,
                 wineArgs = listOf("wineboot", bootFlag),
@@ -239,10 +260,11 @@ object BionicRuntimeBootstrapper {
                 onLog = onLog,
             )
             onLog("[bionic] wineboot $bootFlag exited with code $bootRc")
+            if (bootRc == 124) {
+                BionicArm64ecEngine.killWineserver(context, settings)
+            }
         }
 
-        val initStamp = "${settings.cpuTranslator.hoDll64}|v2"
-        val sentinelFile = File(prefixDir, ".vagwine-bionic-init-v2")
         val alreadyInitialized = sentinelFile.isFile &&
             runCatching { sentinelFile.readText(Charsets.UTF_8).trim() == initStamp }.getOrDefault(false)
 
@@ -279,13 +301,17 @@ object BionicRuntimeBootstrapper {
             }
         }
 
-        WineRuntimeUtils.ensureDosDevicesLinks(prefixDir)
+        BionicArm64ecEngine.waitWineserver(context, settings, timeoutMs = 25_000L, onLog = onLog)
         BionicArm64ecEngine.killWineserver(context, settings)
+        WineRuntimeUtils.ensureDosDevicesLinks(prefixDir)
         File(prefixDir, "drive_c/Ross-Tech/VCDS").mkdirs()
         val wDir = wineDir(context, settings)
         runCatching {
             Os.chmod(resolveWineBinary(wDir).absolutePath, 0b111_101_101)
             Os.chmod(resolveWineserverBinary(wDir).absolutePath, 0b111_101_101)
+        }
+        if (!WineRuntimeUtils.isWinePrefixReady(prefixDir)) {
+            error("Wine prefix initialization incomplete (missing kernel32.dll or system.reg; wineboot rc=$bootRc)")
         }
     }
 }

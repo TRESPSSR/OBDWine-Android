@@ -282,6 +282,10 @@ object BionicArm64ecEngine : RuntimeEngine {
     ): DirectLaunchOutcome {
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
+        if (!WineRuntimeUtils.isWinePrefixReady(prefixDir)) {
+            onLog("[bionic] Wine prefix incomplete; initializing Wine 11.18 prefix before launch...")
+            BionicRuntimeBootstrapper.ensureWinePrefixInitialized(context, settings, onLog)
+        }
         val appDir = BionicRuntimeBootstrapper.resolveVcdsDir(context, settings)
 
         var tempLink: File? = null
@@ -435,7 +439,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 onProcessStarted = onProcessStarted,
                 onLog = onLog,
             )
-            waitWineserver(context, effectiveSettings, onLog)
+            waitWineserver(context, effectiveSettings, 0L, onLog)
             if (rc == 137) rc = 0
             return DirectLaunchOutcome(rc, appliedRange)
         } finally {
@@ -453,10 +457,15 @@ object BionicArm64ecEngine : RuntimeEngine {
         }
     }
 
-    private fun waitWineserver(context: Context, settings: AppSettings, onLog: (String) -> Unit) {
+    internal fun waitWineserver(
+        context: Context,
+        settings: AppSettings,
+        timeoutMs: Long = 0L,
+        onLog: (String) -> Unit,
+    ): Int {
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val serverBin = BionicRuntimeBootstrapper.resolveWineserverBinary(wineDir)
-        if (!serverBin.isFile) return
+        if (!serverBin.isFile) return 0
         val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
         val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
         val envMap = buildEnvironmentMap(
@@ -470,7 +479,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         }
         val pb = ProcessBuilder(serverBin.absolutePath, "-w").redirectErrorStream(true)
         pb.environment().putAll(envMap)
-        WineRuntimeUtils.executeProcess(pb, 0L, null, onLog)
+        return WineRuntimeUtils.executeProcess(pb, timeoutMs, null, onLog)
     }
 
     private fun startWineserverLinger(context: Context, settings: AppSettings) {

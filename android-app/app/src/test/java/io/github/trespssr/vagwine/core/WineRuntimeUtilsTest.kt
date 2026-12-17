@@ -50,6 +50,7 @@ class WineRuntimeUtilsTest {
         val prefix = tempFolder.newFolder("prefix")
         val systemReg = File(prefix, "system.reg")
         val kernel32 = File(prefix, "drive_c/windows/system32/kernel32.dll")
+        val wow64Kernel32 = File(prefix, "drive_c/windows/syswow64/kernel32.dll")
 
         assertFalse(WineRuntimeUtils.isWinePrefixReady(prefix))
 
@@ -61,6 +62,10 @@ class WineRuntimeUtilsTest {
 
         kernel32.parentFile?.mkdirs()
         kernel32.writeBytes(byteArrayOf(0x4d, 0x5a))
+        assertFalse(WineRuntimeUtils.isWinePrefixReady(prefix))
+
+        wow64Kernel32.parentFile?.mkdirs()
+        wow64Kernel32.writeBytes(byteArrayOf(0x4d, 0x5a))
         assertTrue(WineRuntimeUtils.isWinePrefixReady(prefix))
     }
 
@@ -69,9 +74,12 @@ class WineRuntimeUtilsTest {
         val prefix = tempFolder.newFolder("prefix-links")
         WineRuntimeUtils.ensureDosDevicesLinks(prefix)
 
+        val driveCDir = File(prefix, "drive_c")
         val cLink = File(prefix, "dosdevices/c:").toPath()
         val zLink = File(prefix, "dosdevices/z:").toPath()
+        assertTrue(driveCDir.isDirectory)
         assertTrue(Files.isSymbolicLink(cLink))
+        assertTrue(Files.exists(cLink))
         assertTrue(Files.isSymbolicLink(zLink))
         assertEquals("../drive_c", Files.readSymbolicLink(cLink).toString())
         assertEquals("/", Files.readSymbolicLink(zLink).toString())
@@ -79,6 +87,12 @@ class WineRuntimeUtilsTest {
         WineRuntimeUtils.ensureDosDevicesLinks(prefix)
         assertEquals("../drive_c", Files.readSymbolicLink(cLink).toString())
         assertEquals("/", Files.readSymbolicLink(zLink).toString())
+
+        Files.delete(cLink)
+        Files.createSymbolicLink(cLink, java.nio.file.Paths.get("../missing_drive"))
+        WineRuntimeUtils.ensureDosDevicesLinks(prefix)
+        assertEquals("../drive_c", Files.readSymbolicLink(cLink).toString())
+        assertTrue(Files.exists(cLink))
     }
 
     @Test

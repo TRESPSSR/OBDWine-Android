@@ -46,4 +46,21 @@ class ExitCodeClassifierTest {
         )
         assertEquals(BannerSeverity.INFO, cleanTeardown.single { it.code == "SIGKILL_137" }.severity)
     }
+
+    @Test
+    fun classifiesIncompleteWinePrefixExit53() {
+        val byExitCode = ExitCodeClassifier.classify(
+            exitCode = 53,
+            recentLogLines = listOf("Session ended"),
+        )
+        val exitBanner = byExitCode.single { it.code == "WINE_PREFIX_53" }
+        assertEquals(BannerSeverity.ERROR, exitBanner.severity)
+
+        val byLogLine = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf("wine: could not load kernel32.dll, status c0000135"),
+        )
+        val logBanner = byLogLine.single { it.code == "WINE_PREFIX_53" }
+        assertEquals(BannerSeverity.ERROR, logBanner.severity)
+    }
 }

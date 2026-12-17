@@ -203,18 +203,25 @@ object WineRuntimeUtils {
     fun isWinePrefixReady(prefixHost: File): Boolean {
         val systemReg = File(prefixHost, "system.reg")
         val kernel32 = File(prefixHost, "drive_c/windows/system32/kernel32.dll")
-        return systemReg.isFile && systemReg.length() >= 4096L && kernel32.isFile
+        val wow64Kernel32 = File(prefixHost, "drive_c/windows/syswow64/kernel32.dll")
+        return systemReg.isFile &&
+            systemReg.length() >= 4096L &&
+            kernel32.isFile &&
+            wow64Kernel32.isFile
     }
 
     fun ensureDosDevicesLinks(prefixHost: File) {
+        File(prefixHost, "drive_c").mkdirs()
         val dosdevices = File(prefixHost, "dosdevices").apply { mkdirs() }
         val driveC = File(dosdevices, "c:")
-        if (!Files.isSymbolicLink(driveC.toPath())) {
+        val cTarget = runCatching { Files.readSymbolicLink(driveC.toPath()).toString() }.getOrNull()
+        if (!Files.isSymbolicLink(driveC.toPath()) || cTarget != "../drive_c") {
             driveC.deleteRecursively()
             createSymlink(driveC, "../drive_c")
         }
         val driveZ = File(dosdevices, "z:")
-        if (!Files.isSymbolicLink(driveZ.toPath())) {
+        val zTarget = runCatching { Files.readSymbolicLink(driveZ.toPath()).toString() }.getOrNull()
+        if (!Files.isSymbolicLink(driveZ.toPath()) || zTarget != "/") {
             driveZ.deleteRecursively()
             createSymlink(driveZ, "/")
         }

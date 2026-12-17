@@ -54,6 +54,18 @@ object ExitCodeClassifier {
             )
         }
 
+        if (exitCode == 53 ||
+            joined.contains("could not load kernel32.dll", ignoreCase = true) ||
+            joined.contains("status c0000135", ignoreCase = true)
+        ) {
+            banners += DiagnosticBanner(
+                code = "WINE_PREFIX_53",
+                title = "Wine prefix is incomplete",
+                detail = "Core Windows system files (kernel32.dll) are missing from the prefix. Open Settings and tap Repair Engine to reinitialize without deleting your diagnostic files.",
+                severity = BannerSeverity.ERROR,
+            )
+        }
+
         if (joined.contains("XOpenDisplay", ignoreCase = true) ||
             joined.contains("Cannot open display", ignoreCase = true) ||
             joined.contains("Make sure that your X server is running", ignoreCase = true) ||
