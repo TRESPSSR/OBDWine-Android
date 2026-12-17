@@ -210,20 +210,28 @@ object WineRuntimeUtils {
             wow64Kernel32.isFile
     }
 
+    private fun replaceSymlink(linkFile: File, targetPath: String) {
+        val path = linkFile.toPath()
+        if (Files.isSymbolicLink(path)) {
+            runCatching { Files.deleteIfExists(path) }
+        } else if (linkFile.exists()) {
+            linkFile.deleteRecursively()
+        }
+        createSymlink(linkFile, targetPath)
+    }
+
     fun ensureDosDevicesLinks(prefixHost: File) {
         File(prefixHost, "drive_c").mkdirs()
         val dosdevices = File(prefixHost, "dosdevices").apply { mkdirs() }
         val driveC = File(dosdevices, "c:")
         val cTarget = runCatching { Files.readSymbolicLink(driveC.toPath()).toString() }.getOrNull()
         if (!Files.isSymbolicLink(driveC.toPath()) || cTarget != "../drive_c") {
-            driveC.deleteRecursively()
-            createSymlink(driveC, "../drive_c")
+            replaceSymlink(driveC, "../drive_c")
         }
         val driveZ = File(dosdevices, "z:")
         val zTarget = runCatching { Files.readSymbolicLink(driveZ.toPath()).toString() }.getOrNull()
         if (!Files.isSymbolicLink(driveZ.toPath()) || zTarget != "/") {
-            driveZ.deleteRecursively()
-            createSymlink(driveZ, "/")
+            replaceSymlink(driveZ, "/")
         }
     }
 
