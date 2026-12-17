@@ -1,0 +1,187 @@
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+index 7bb682e..53b4395 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -551,6 +551,7 @@ private:
+   IR::RegisterAllocationPass* RAPass {};
+   FEXCore::Core::DebugData* DebugData {};
+ 
++  void EmitBreak(const IR::BreakDefinition& Reason, ARMEmitter::Register FaultAddress);
+   void ResetStack();
+   /**
+    * @name Relocations
+diff --git a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+index d15ef9a..bf36675 100644
+--- a/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/MiscOps.cpp
+@@ -56,18 +56,16 @@ DEF_OP(Fence) {
+   }
+ }
+ 
+-DEF_OP(Break) {
+-  auto Op = IROp->C<IR::IROp_Break>();
+-
++void Arm64JITCore::EmitBreak(const IR::BreakDefinition& Reason, ARMEmitter::Register FaultAddress) {
+   // First we must reset the stack
+   ResetStack();
+ 
+   Core::CpuStateFrame::SynchronousFaultDataStruct State = {
+     .FaultToTopAndGeneratedException = 1,
+-    .Signal = Op->Reason.Signal,
+-    .TrapNo = Op->Reason.TrapNumber,
+-    .si_code = Op->Reason.si_code,
+-    .err_code = Op->Reason.ErrorRegister,
++    .Signal = Reason.Signal,
++    .TrapNo = Reason.TrapNumber,
++    .si_code = Reason.si_code,
++    .err_code = Reason.ErrorRegister,
+     .FaultAddress = 0, // Comes from SSA argument.
+   };
+ 
+@@ -76,16 +74,33 @@ DEF_OP(Break) {
+ 
+   LoadConstant(ARMEmitter::Size::i64Bit, TMP1, static_cast<uint64_t>(Constant));
+ 
+-  auto FaultGPR = GetZeroableReg(Op->FaultAddress);
+-
+   // Can't use stp, offset is too large.
+   str(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData));
+-  str(FaultGPR.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData) + 8);
++  str(FaultAddress.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, SynchronousFaultData) + 8);
+ 
+   ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.GuestSignal_SynchronousFault));
+   br(TMP1);
+ }
+ 
++DEF_OP(Break) {
++  auto Op = IROp->C<IR::IROp_Break>();
++  EmitBreak(Op->Reason, GetZeroableReg(Op->FaultAddress));
++}
++
++DEF_OP(BreakIfZero) {
++  auto Op = IROp->C<IR::IROp_BreakIfZero>();
++  const auto Size = Op->CompareSize == IR::OpSize::i64Bit ? ARMEmitter::Size::i64Bit : ARMEmitter::Size::i32Bit;
++
++  ARMEmitter::ForwardLabel Nonzero;
++  cbnz(Size, GetReg(Op->Value), &Nonzero);
++
++  auto GuestPC = GetReg(Op->GuestPC);
++  str(GuestPC.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, State.rip));
++  EmitBreak(Op->Reason, GuestPC);
++
++  (void)Bind(&Nonzero);
++}
++
+ DEF_OP(GetRoundingMode) {
+   auto Dst = GetReg(Node);
+   mrs(Dst, ARMEmitter::SystemRegister::FPCR);
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+index 356fc3b..74cfaeb 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -3801,6 +3801,18 @@ void OpDispatchBuilder::NEGOp(OpcodeArgs) {
+   }
+ }
+ 
++void OpDispatchBuilder::CheckDivisor(OpcodeArgs, Ref Divisor) {
++  CalculateDeferredFlags();
++  FlushRegisterCache();
++  _BreakIfZero(OpSizeFromSrc(Op), Divisor, GetRelocatedPC(Op, -static_cast<int64_t>(Op->InstSize)),
++               IR::BreakDefinition {
++                 .ErrorRegister = 0,
++                 .Signal = Core::FAULT_SIGFPE,
++                 .TrapNumber = X86State::X86_TRAPNO_DE,
++                 .si_code = 1,
++               });
++}
++
+ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
+   const auto GPRSize = GetGPROpSize();
+   auto Size = OpSizeFromSrc(Op);
+@@ -3814,6 +3826,8 @@ void OpDispatchBuilder::DIVOp(OpcodeArgs) {
+     return;
+   }
+ 
++  CheckDivisor(Op, Divisor);
++
+   Ref Quotient = _AllocateGPR(true);
+   Ref Remainder = _AllocateGPR(true);
+ 
+@@ -3859,6 +3873,8 @@ void OpDispatchBuilder::IDIVOp(OpcodeArgs) {
+     return;
+   }
+ 
++  CheckDivisor(Op, Divisor);
++
+   Ref Quotient = _AllocateGPR(true);
+   Ref Remainder = _AllocateGPR(true);
+ 
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+index d3e523d..289cf03 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.h
+@@ -465,6 +465,7 @@ public:
+   void INCOp(OpcodeArgs);
+   void DECOp(OpcodeArgs);
+   void NEGOp(OpcodeArgs);
++  void CheckDivisor(OpcodeArgs, Ref Divisor);
+   void DIVOp(OpcodeArgs);
+   void IDIVOp(OpcodeArgs);
+   void BSFOp(OpcodeArgs);
+diff --git a/FEXCore/Source/Interface/IR/IR.json b/FEXCore/Source/Interface/IR/IR.json
+index 4b79cf3..156f65a 100644
+--- a/FEXCore/Source/Interface/IR/IR.json
++++ b/FEXCore/Source/Interface/IR/IR.json
+@@ -324,6 +324,10 @@
+       "Break BreakDefinition:$Reason, GPR:$FaultAddress": {
+         "HasSideEffects": true
+       },
++      "BreakIfZero OpSize:$CompareSize, GPR:$Value, GPR:$GuestPC, BreakDefinition:$Reason": {
++        "HasSideEffects": true,
++        "Desc": ["Conditionally raises a synchronous fault if Value is zero without splitting the IR block or clobbering flags."]
++      },
+       "CallbackReturn": {
+         "HasSideEffects": true
+       },
+diff --git a/FEXCore/include/FEXCore/Core/SignalDelegator.h b/FEXCore/include/FEXCore/Core/SignalDelegator.h
+index 4386f0c..7063b18 100644
+--- a/FEXCore/include/FEXCore/Core/SignalDelegator.h
++++ b/FEXCore/include/FEXCore/Core/SignalDelegator.h
+@@ -14,10 +14,12 @@ namespace Core {
+     FAULT_SIGSEGV = SIGSEGV,
+     FAULT_SIGTRAP = SIGTRAP,
+     FAULT_SIGILL = SIGILL,
++    FAULT_SIGFPE = SIGFPE,
+ #else
+     FAULT_SIGSEGV = 11,
+     FAULT_SIGTRAP = 5,
+     FAULT_SIGILL = 4,
++    FAULT_SIGFPE = 8,
+ #endif
+   };
+ } // namespace Core
+diff --git a/Source/Windows/Common/Exception.h b/Source/Windows/Common/Exception.h
+index 9e54a69..a9dab7f 100644
+--- a/Source/Windows/Common/Exception.h
++++ b/Source/Windows/Common/Exception.h
+@@ -25,6 +25,7 @@ static inline EXCEPTION_RECORD ReconstructExceptionRecordFromSynchronousFault(FE
+     }
+     break;
+   case FEXCore::Core::FAULT_SIGSEGV: Record.ExceptionCode = EXCEPTION_ACCESS_VIOLATION; break;
++  case FEXCore::Core::FAULT_SIGFPE: Record.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; break;
+   default: ERROR_AND_DIE_FMT("Unknown fault signal"); break;
+   }
+ 
+@@ -105,6 +106,12 @@ static inline EXCEPTION_RECORD HandleGuestException(FEXCore::Core::CpuStateFrame
+     default: LogMan::Msg::EFmt("Unknown SIGSEGV trap: {}", Fault.TrapNo); break;
+     }
+     break;
++  case FEXCore::Core::FAULT_SIGFPE:
++    switch (Fault.TrapNo) {
++    case FEXCore::X86State::X86_TRAPNO_DE: Dst.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; return Dst;
++    default: LogMan::Msg::EFmt("Unknown SIGFPE trap: {}", Fault.TrapNo); break;
++    }
++    break;
+   default: LogMan::Msg::EFmt("Unknown signal type: {}", Fault.Signal); break;
+   }
+ 
