@@ -300,6 +300,7 @@ jobs:
           STAGE_DIR="$HOME/vagwine-bionic-stage"
           mkdir -p "$HOME/7zip-src" "$STAGE_DIR/bin"
           tar -xJf "$DEPS_CACHE/7z2409-src.tar.xz" -C "$HOME/7zip-src"
+          sed -i 's/#if defined(TIME_UTC)/#if defined(TIME_UTC) \&\& (!defined(__ANDROID__) || __ANDROID_API__ >= 29)/' "$HOME/7zip-src/CPP/Windows/TimeUtils.cpp"
 
           cd "$HOME/7zip-src/CPP/7zip/Bundles/Alone2"
           make -j"$(nproc)" -f makefile.gcc \
