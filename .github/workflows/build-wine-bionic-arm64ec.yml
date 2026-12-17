@@ -327,7 +327,8 @@ jobs:
 
           # Strip heavy unused 3D/media/gaming/legacy-browser PE bloat while keeping 2D Win32,
           # HID/serial, crypt32/wintrust, and Cyrillic/NLS support intact.
-          rm -rf "$STAGE_DIR/include" "$STAGE_DIR/share/man" "$STAGE_DIR/share/doc" "$STAGE_DIR/share/wine/winmd"
+          # Keep share/wine/winmd (~110 KB): wine.inf BaseInstall copies WinmdFiles during wineboot -i.
+          rm -rf "$STAGE_DIR/include" "$STAGE_DIR/share/man" "$STAGE_DIR/share/doc"
           find "$STAGE_DIR/lib/wine" -name '*.a' -delete
           BLOAT_PATTERNS=(
             'd3dx9_*.dll' 'd3dx10_*.dll' 'd3dx11_*.dll' 'd3dcompiler_*.dll'
