@@ -137,6 +137,7 @@ class VagWineSessionService : Service() {
     private suspend fun runNonRootLaunch(settings: AppSettings, installerHostPath: String?) {
         var x11Host = X11HostResolver.resolve(this, settings.x11Preference)
         var x11Session: X11Session? = null
+        var usbHotplugReceiver: BroadcastReceiver? = null
         var ftdiActive = false
         var hidActive = false
         var appliedNoDynarec: String? = null
@@ -223,7 +224,6 @@ class VagWineSessionService : Service() {
 
             val usbDevices = androidUsbTransport.findMatchingUsbDevices()
             var ftdiBrokerPort: Int? = null
-            var usbHotplugReceiver: BroadcastReceiver? = null
             for (dev in usbDevices) {
                 val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
                 val isFtdi = spec?.type == CableType.FTDI_SERIAL
