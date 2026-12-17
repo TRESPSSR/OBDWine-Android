@@ -3,6 +3,7 @@ package io.github.trespssr.vagwine.x11
 import android.content.Context
 import android.content.res.AssetManager
 import com.termux.x11.CmdEntryPoint
+import io.github.trespssr.vagwine.model.WallpaperMode
 import java.io.File
 import java.io.FileOutputStream
 
@@ -12,11 +13,13 @@ import java.io.FileOutputStream
  */
 object EmbeddedX11Runtime {
     const val ACTION_USB_STATUS_CHANGED = "io.github.trespssr.vagwine.x11.USB_STATUS_CHANGED"
+    const val ACTION_SESSION_STOPPED = "io.github.trespssr.vagwine.x11.SESSION_STOPPED"
     const val EXTRA_USB_LABEL = "usb_label"
     const val EXTRA_USB_CONNECTED = "usb_connected"
 
     private const val FILE_USB_BANNER = "x11-usb-banner.txt"
     private const val FILE_GEOMETRY = "x11-geometry.txt"
+    private const val FILE_WALLPAPER = "x11-wallpaper.txt"
 
     @Volatile
     var cmdEntryPoint: CmdEntryPoint? = null
@@ -56,6 +59,17 @@ object EmbeddedX11Runtime {
         val f = File(context.cacheDir, FILE_GEOMETRY)
         if (f.isFile) f.readText(Charsets.UTF_8).trim() else null
     }.getOrNull()
+
+    fun persistWallpaperConfig(context: Context, mode: WallpaperMode) {
+        runCatching {
+            File(context.cacheDir, FILE_WALLPAPER).writeText(mode.id, Charsets.UTF_8)
+        }
+    }
+
+    fun readPersistedWallpaperMode(context: Context): WallpaperMode = runCatching {
+        val f = File(context.cacheDir, FILE_WALLPAPER)
+        if (f.isFile) WallpaperMode.fromId(f.readText(Charsets.UTF_8).trim()) else WallpaperMode.DEFAULT
+    }.getOrDefault(WallpaperMode.DEFAULT)
 
     fun resolveOrExtractXkbDir(context: Context, onLog: (String) -> Unit): File? {
         val candidates = listOf(

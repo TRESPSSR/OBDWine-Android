@@ -1,7 +1,6 @@
 package io.github.trespssr.vagwine.x11
 
 import android.content.Context
-import io.github.trespssr.vagwine.model.X11Preference
 
 data class X11Session(
     val backendName: String,
@@ -33,20 +32,9 @@ interface X11Host {
 
     fun bringToForeground(context: Context)
 
-    suspend fun stopDisplay(session: X11Session)
+    suspend fun stopDisplay(context: Context, session: X11Session)
 }
 
 object X11HostResolver {
-    fun resolve(
-        context: Context,
-        preference: X11Preference,
-    ): X11Host {
-        val lorie = PrebuiltLorieX11Host()
-        val termux = TermuxX11Host()
-        return when (preference) {
-            X11Preference.EMBEDDED_LORIE -> if (lorie.isAvailable(context)) lorie else termux
-            X11Preference.TERMUX_X11 -> termux
-            X11Preference.AUTO -> if (lorie.isAvailable(context)) lorie else termux
-        }
-    }
+    fun resolve(): X11Host = PrebuiltLorieX11Host
 }

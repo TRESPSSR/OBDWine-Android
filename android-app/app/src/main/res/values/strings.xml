@@ -8,7 +8,6 @@
 
     <!-- Bottom navigation -->
     <string name="nav_home">Home</string>
-    <string name="nav_display">Display</string>
     <string name="nav_settings">Settings</string>
     <string name="nav_logs">Logs</string>
 
@@ -18,25 +17,24 @@
     <string name="action_collapse">Collapse</string>
     <string name="badge_done">Done</string>
     <string name="badge_required">Required</string>
-    <string name="badge_optional">Optional</string>
     <string name="badge_locked">Locked</string>
-    <string name="badge_connected">Connected</string>
-    <string name="badge_ready">Ready</string>
 
-    <!-- Status card -->
+    <!-- Status card & Daily dashboard -->
     <string name="status_ready">Ready</string>
-    <string name="status_setup_needed">Setup Needed</string>
+    <string name="status_setup_needed">First-Time Setup</string>
+    <string name="setup_subtitle">Complete these two steps once. Afterward Home opens directly to launch controls.</string>
     <string name="status_starting">Starting...</string>
     <string name="status_running">Running</string>
     <string name="status_stopping">Stopping...</string>
     <string name="status_attention_needed">Attention Needed</string>
-    <string name="status_engine_line">Engine: %1$s (%2$s)</string>
-    <string name="status_engine_state_ready">Ready</string>
-    <string name="status_engine_state_missing">Not installed</string>
-    <string name="status_display_builtin">Display: Built-in</string>
-    <string name="status_display_termux_x11">Display: Termux:X11</string>
-    <string name="status_display_missing">Display: Install Termux:X11</string>
     <string name="status_setting_up">Setting up: %1$s</string>
+    <string name="home_status_runtime">Runtime</string>
+    <string name="home_status_runtime_ok">OK (Wine 11.18)</string>
+    <string name="home_status_software">Software</string>
+    <string name="home_status_cable">USB Cable</string>
+    <string name="home_status_cable_none">Not connected</string>
+    <string name="home_status_cable_perm">Permission needed</string>
+    <string name="home_active_mode_line">Mode: %1$s</string>
 
     <!-- Step 1: Runtime Engine -->
     <string name="step1_title">1. Runtime Engine</string>
@@ -44,7 +42,6 @@
     <string name="step1_ready_hint">Native Bionic Wine 11.18 engine is installed and ready.</string>
     <string name="step1_action_install">Install Runtime Engine</string>
     <string name="step1_action_installing">Installing...</string>
-    <string name="step1_termux_x11_missing">Termux:X11 app not found. Install com.termux.x11 to view Windows app windows.</string>
 
     <!-- Step 2: Diagnostic Software -->
     <string name="step2_title">2. Diagnostic Software</string>
@@ -57,28 +54,20 @@
     <string name="step2_bin_hid_helper">HID Helper</string>
     <string name="step2_arch_32">32-bit</string>
     <string name="step2_arch_64">64-bit</string>
-    <string name="step2_64bit_warning">64-bit main binary detected. Helper executables require the 32-bit x86 binary.</string>
     <string name="step2_switch_32bit">Switch to 32-bit Binary</string>
     <string name="step2_install_exe">Install App (.exe)</string>
     <string name="step2_add_helper">Add Helper (.exe)</string>
     <string name="step2_import_folder">Import Existing Folder</string>
 
-    <!-- Step 3: USB Cable & Launch Mode -->
-    <string name="step3_title">3. USB Cable &amp; Mode</string>
-    <string name="step3_no_cable">No USB cable detected. Plug in your OTG adapter or select a mode manually below.</string>
+    <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Allow USB Access</string>
     <string name="step3_ftdi_plug_order">Plug order: connect USB to the phone first, allow Android USB access, then plug into the car OBD-II port (ignition ON).</string>
-    <string name="step3_auto_selected">Auto-selected mode: %1$s</string>
+    <string name="step3_auto_selected">Auto (%1$s)</string>
     <string name="step3_mode_title">Launch Mode</string>
 
-    <!-- Step 4: Launch -->
-    <string name="step4_title">4. Launch</string>
+    <!-- Launch controls -->
     <string name="step4_launch">Launch</string>
-    <string name="step4_running">Running...</string>
     <string name="step4_stop">Stop Session</string>
-    <string name="step4_req_runtime">Disabled: complete Step 1 (Install Runtime Engine) first.</string>
-    <string name="step4_req_software">Disabled: complete Step 2 (Install App or Import Folder) first.</string>
-    <string name="step4_req_busy">Session is currently active. Wait for exit or tap Stop Session.</string>
 
     <!-- Guided Instructions -->
     <string name="guide_title">Step-by-Step Guide</string>
@@ -86,7 +75,7 @@
     <string name="guide_step2">2. In Step 2, tap Install App (.exe) and pick your Windows installer (32-bit binaries extract cleanly without running setup), or use Import Existing Folder.</string>
     <string name="guide_step3">3. If your aftermarket adapter uses a loader (VCDSLoader / VIIPlusLoader), tap Add Helper (.exe) to place it beside the main executable.</string>
     <string name="guide_step4">4. Plug USB-OTG into the phone first and accept the USB permission dialog, then connect to the OBD-II socket with ignition ON and tap Launch.</string>
-    <string name="guide_step5">5. Russian / Cyrillic builds (RUS): encoding (CP1251) is detected automatically from Code-RUS.dat or Labels/RUS, or forced in Settings.</string>
+    <string name="guide_step5">5. Russian / Cyrillic builds (RUS): encoding (CP1251) is detected automatically from Code-RUS.dat or Labels/RUS.</string>
 
     <!-- Enum labels & descriptions -->
     <string name="mode_auto_title">Auto</string>
@@ -99,12 +88,6 @@
     <string name="mode_hid_desc">For STM32 USB-HID cables (0483:A0CB) using VIIPlusLoader.</string>
 
     <string name="backend_bionic_label">Native Bionic ARM64EC</string>
-    <string name="backend_bionic_desc">Single-layer Android Bionic Wine 11.18 with built-in USB HID &amp; CPU translation (no Debian rootfs).</string>
-
-    <string name="translator_wowbox64_label">WowBox64</string>
-    <string name="translator_fexcore_label">FEXCore</string>
-    <string name="translator_desc_wowbox64">Optional Box64 PE fallback for direct EXE launches (loaders auto-switch to FEXCore).</string>
-    <string name="translator_desc_fexcore">Default CPU translator (libwow64fex.dll + libarm64ecfex.dll); supports loaders and direct VCDS.</string>
 
     <string name="locale_auto_label">Auto</string>
     <string name="locale_auto_desc">Detects Russian / Cyrillic builds automatically (CP1251); otherwise uses Western (CP1252).</string>
@@ -120,64 +103,44 @@
     <string name="diag_usb_label">USB Traffic</string>
     <string name="diag_usb_desc">Records USB packet hex dumps, FTDI baud/DTR/RTS transitions, and HID activity.</string>
 
-    <string name="x11_auto_label">Auto</string>
-    <string name="x11_lorie_label">Built-in Screen</string>
-    <string name="x11_termux_label">Termux:X11</string>
+    <string name="wallpaper_default_label">Dark Coupe</string>
+    <string name="wallpaper_custom_label">Custom Photo</string>
+    <string name="wallpaper_black_label">Pure Black</string>
 
-    <!-- Display Screen -->
+    <!-- Embedded X11 Toolbar -->
+    <string name="display_tools">Tools</string>
     <string name="display_keyboard">Keyboard</string>
-    <string name="display_tap_click">Tap/Click</string>
     <string name="display_touch_mode">Touch</string>
     <string name="display_trackpad_mode">Trackpad</string>
     <string name="display_right_click">Right-Click</string>
     <string name="display_zoom_reset">Reset Zoom</string>
     <string name="display_stop">Stop</string>
-    <string name="display_header_running">Session Running</string>
-    <string name="display_header_idle">Display</string>
-    <string name="display_state_running">Session is Running</string>
-    <string name="display_state_idle">Ready for Display</string>
-    <string name="display_builtin_active">Built-in X11 session is active. Tap below to open the full-screen window.</string>
-    <string name="display_builtin_idle">Start a session on Home to open the built-in X11 window here.</string>
-    <string name="display_open_builtin">Open Display</string>
-    <string name="display_open_termux_fallback">Open in Termux:X11</string>
-    <string name="display_hint_no_termux">Install the Termux:X11 app to show Windows app windows.</string>
-    <string name="display_hint_active">Session is active in Termux:X11. Tap below to bring it to the front.</string>
-    <string name="display_hint_idle">Start a session on the Home tab, then open the Termux:X11 window here.</string>
-    <string name="display_open_termux">Open Display</string>
+    <string name="display_open_builtin">Open Screen</string>
 
     <!-- Settings Screen -->
-    <string name="settings_general_title">General</string>
+    <string name="settings_general_title">Display &amp; Connection</string>
     <string name="settings_screen_size">Screen Size</string>
     <string name="settings_fullscreen">Full Screen</string>
-    <string name="settings_app_language">App Language / Encoding</string>
+    <string name="settings_fullscreen_hint">Full Screen avoids popup notifications hiding behind the main window. Fixed sizes run inside a virtual desktop.</string>
+    <string name="settings_wallpaper_title">Background Wallpaper</string>
+    <string name="settings_wallpaper_custom_saved">Custom image is ready.</string>
+    <string name="settings_wallpaper_custom_none">No image chosen yet.</string>
+    <string name="settings_wallpaper_choose">Choose Photo</string>
     <string name="settings_allow_net_title">Allow Online Update Checks</string>
     <string name="settings_allow_net_desc">Blocked by default so aftermarket cables stay offline. Turn on only if required by a genuine cable.</string>
 
-    <string name="settings_runtime_title">Compatibility Runtime</string>
-    <string name="settings_runtime_ready">Active runtime (%1$s) is installed and ready.</string>
-    <string name="settings_runtime_missing">Active runtime (%1$s) is not installed yet.</string>
+    <string name="settings_software_engine_title">Software &amp; Engine</string>
+    <string name="settings_storage_used">Storage used: %1$d MB</string>
+    <string name="settings_runtime_ready">Runtime (%1$s) is installed and ready.</string>
+    <string name="settings_runtime_missing">Runtime (%1$s) is not installed yet.</string>
     <string name="settings_runtime_repair">Repair Engine</string>
     <string name="settings_runtime_install">Install Engine</string>
     <string name="settings_runtime_import">Import Archive</string>
 
-    <string name="settings_advanced_title">Advanced &amp; Troubleshooting</string>
-    <string name="settings_advanced_desc">CPU translator, logging level, screen mode, and Shizuku</string>
-    <string name="settings_engine_mode">Engine Architecture</string>
-    <string name="settings_cpu_translator">Bionic CPU Translator</string>
-    <string name="settings_safe_dynarec_title">Compatibility Mode</string>
-    <string name="settings_safe_dynarec_desc">Stronger Box64 memory ordering if helper executables freeze on startup.</string>
-    <string name="settings_interpreter_title">Slow Interpreter Mode</string>
-    <string name="settings_interpreter_desc">Disables JIT dynarec completely (very slow; use only for crash isolation).</string>
+    <string name="settings_advanced_title">Advanced</string>
+    <string name="settings_advanced_desc">Text encoding override, log detail level, and background battery</string>
+    <string name="settings_app_language">Windows App Encoding</string>
     <string name="settings_log_level">Log Detail Level</string>
-    <string name="settings_screen_mode">Screen Mode</string>
-    <string name="settings_screen_lorie_ok">Built-in X11 surface library detected.</string>
-    <string name="settings_screen_termux_only">Uses Termux:X11 companion app for window output.</string>
-    <string name="settings_shizuku_title">Prevent Background Kills (Shizuku)</string>
-    <string name="settings_shizuku_not_installed">Optional: install Shizuku if Android stops background Wine processes.</string>
-    <string name="settings_shizuku_not_running">Shizuku is installed but stopped. Start it via Wireless Debugging first.</string>
-    <string name="settings_shizuku_needs_perm">Shizuku is running. Tap below to grant permission and disable phantom process limits.</string>
-    <string name="settings_shizuku_ready">Shizuku permission granted.</string>
-    <string name="settings_shizuku_apply">Apply Background Fix</string>
     <string name="settings_battery_title">Unrestricted Background Battery</string>
     <string name="settings_battery_ok">Battery optimization is disabled for VagWine (recommended on Android head units).</string>
     <string name="settings_battery_needed">Allow unrestricted battery use so Android head units (FYT/Teyes/TS10) do not freeze USB sessions.</string>

@@ -38,33 +38,42 @@ import androidx.compose.ui.unit.dp
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
-import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
+import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
-import io.github.trespssr.vagwine.model.X11Preference
+import io.github.trespssr.vagwine.model.WallpaperMode
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     session: SessionState,
+    hasCustomWallpaper: Boolean,
     onBootstrapRuntime: () -> Unit,
     onSelectLocaleMode: (AppLocaleMode) -> Unit,
-    onSelectCpuTranslator: (CpuTranslator) -> Unit,
     onSelectGeometry: (String) -> Unit,
-    onToggleSafeDynarec: (Boolean) -> Unit,
-    onToggleInterpreter: (Boolean) -> Unit,
+    onSelectWallpaperMode: (WallpaperMode) -> Unit,
+    onPickCustomWallpaper: () -> Unit,
+    onPickInstallerExe: () -> Unit,
+    onPickLoaderExe: () -> Unit,
+    onPickAppFolder: () -> Unit,
+    onConvertTo32Bit: () -> Unit,
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onToggleAllowNet: (Boolean) -> Unit,
-    onApplyShizukuFix: () -> Unit,
     onRequestIgnoreBatteryOptimizations: () -> Unit,
     onImportRootfsTarball: () -> Unit,
-    onSelectX11Preference: (X11Preference) -> Unit,
 ) {
     val context = LocalContext.current
     val ignoringBattery = context.getSystemService(PowerManager::class.java)
         ?.isIgnoringBatteryOptimizations(context.packageName) == true
+    var showGuide by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
+    val install = session.installSummary
+    val runtimeReady = session.nonRootRuntimeReady
+    val bootstrapping = session.bootstrapProgress != null
+    val canEditFiles = runtimeReady && !session.isBusy && !bootstrapping
+    val needs32BitWarning = install.primaryExeIs64Bit &&
+        (install.hasSerialHelper || install.hasHidHelper || settings.launchMode != LaunchMode.DIRECT_EXE)
 
     Column(
         modifier = Modifier
@@ -73,7 +82,7 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // General settings
+        // Display, Wallpaper & Network
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -99,27 +108,46 @@ fun SettingsScreen(
                         )
                     }
                 }
+                Text(
+                    text = stringResource(R.string.settings_fullscreen_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
                 HorizontalDivider()
 
-                Text(stringResource(R.string.settings_app_language), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.settings_wallpaper_title), style = MaterialTheme.typography.bodyLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    AppLocaleMode.entries.forEach { mode ->
+                    WallpaperMode.entries.forEach { mode ->
                         FilterChip(
-                            selected = settings.localeMode == mode,
-                            onClick = { onSelectLocaleMode(mode) },
+                            selected = settings.wallpaperMode == mode,
+                            onClick = { onSelectWallpaperMode(mode) },
                             label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
                         )
                     }
                 }
-                Text(
-                    text = stringResource(settings.localeMode.descriptionRes()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (settings.wallpaperMode == WallpaperMode.CUSTOM) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (hasCustomWallpaper) R.string.settings_wallpaper_custom_saved else R.string.settings_wallpaper_custom_none,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        OutlinedButton(onClick = onPickCustomWallpaper) {
+                            Text(stringResource(R.string.settings_wallpaper_choose), maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
 
                 HorizontalDivider()
 
@@ -132,19 +160,87 @@ fun SettingsScreen(
             }
         }
 
-        // Runtime installer / archive import
-        val activeEngineReady = session.nonRootRuntimeReady
-        val activeBackendName = stringResource(R.string.backend_bionic_label)
+        // Software & Compatibility Engine management
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = stringResource(R.string.settings_runtime_title),
+                    text = stringResource(R.string.settings_software_engine_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
+
+                val archTag = stringResource(
+                    if (install.primaryExeIs64Bit) R.string.step2_arch_64 else R.string.step2_arch_32,
+                )
+                val swSummary = if (install.hasAnyExecutable) {
+                    val parts = buildList {
+                        if (install.hasPrimaryExe) add(stringResource(R.string.step2_bin_primary_exe, archTag))
+                        if (install.hasBackupExe) add(stringResource(R.string.step2_bin_backup_exe, archTag))
+                        if (install.hasSerialHelper) add(stringResource(R.string.step2_bin_serial_helper))
+                        if (install.hasHidHelper) add(stringResource(R.string.step2_bin_hid_helper))
+                    }.joinToString(" • ")
+                    stringResource(R.string.step2_installed_summary, parts)
+                } else {
+                    stringResource(R.string.step2_empty_hint)
+                }
+                Text(
+                    text = swSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (session.storageBytes > 0L) {
+                    val mb = (session.storageBytes / (1024 * 1024)).coerceAtLeast(1)
+                    Text(
+                        text = stringResource(R.string.settings_storage_used, mb),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (needs32BitWarning && install.bundledInstallerPath.isNotBlank()) {
+                    Button(
+                        onClick = onConvertTo32Bit,
+                        enabled = canEditFiles,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.step2_switch_32bit), maxLines = 1, softWrap = false)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onPickInstallerExe,
+                        enabled = canEditFiles,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.step2_install_exe), maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = onPickLoaderExe,
+                        enabled = canEditFiles,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onPickAppFolder,
+                    enabled = canEditFiles,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.step2_import_folder), maxLines = 1, softWrap = false)
+                }
+
+                HorizontalDivider()
+
+                val activeBackendName = stringResource(R.string.backend_bionic_label)
                 Text(
                     text = stringResource(
-                        if (activeEngineReady) R.string.settings_runtime_ready else R.string.settings_runtime_missing,
+                        if (runtimeReady) R.string.settings_runtime_ready else R.string.settings_runtime_missing,
                         activeBackendName,
                     ),
                     style = MaterialTheme.typography.bodySmall,
@@ -163,12 +259,12 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = onBootstrapRuntime,
-                        enabled = !session.isBusy && session.bootstrapProgress == null,
+                        enabled = !session.isBusy && !bootstrapping,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(
                             text = stringResource(
-                                if (activeEngineReady) R.string.settings_runtime_repair else R.string.settings_runtime_install,
+                                if (runtimeReady) R.string.settings_runtime_repair else R.string.settings_runtime_install,
                             ),
                             maxLines = 1,
                             softWrap = false,
@@ -176,11 +272,39 @@ fun SettingsScreen(
                     }
                     OutlinedButton(
                         onClick = onImportRootfsTarball,
-                        enabled = !session.isBusy && session.bootstrapProgress == null,
+                        enabled = !session.isBusy && !bootstrapping,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(stringResource(R.string.settings_runtime_import), maxLines = 1, softWrap = false)
                     }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showGuide = !showGuide },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.guide_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Icon(
+                        imageVector = if (showGuide) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = stringResource(
+                            if (showGuide) R.string.action_collapse else R.string.action_expand,
+                        ),
+                    )
+                }
+                if (showGuide) {
+                    Text(text = stringResource(R.string.guide_step1), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step2), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step3), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step4), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step5), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -217,45 +341,25 @@ fun SettingsScreen(
 
                 if (showAdvanced) {
                     HorizontalDivider()
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.settings_cpu_translator), style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CpuTranslator.entries.forEach { translator ->
+                        Text(stringResource(R.string.settings_app_language), style = MaterialTheme.typography.bodyLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            AppLocaleMode.entries.forEach { mode ->
                                 FilterChip(
-                                    selected = settings.cpuTranslator == translator,
-                                    onClick = { onSelectCpuTranslator(translator) },
-                                    enabled = !session.isBusy,
-                                    label = {
-                                        Text(
-                                            text = stringResource(translator.labelRes()),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
-                                    },
+                                    selected = settings.localeMode == mode,
+                                    onClick = { onSelectLocaleMode(mode) },
+                                    label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
                                 )
                             }
                         }
                         Text(
-                            text = stringResource(settings.cpuTranslator.descriptionRes()),
+                            text = stringResource(settings.localeMode.descriptionRes()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    if (settings.cpuTranslator == CpuTranslator.WOWBOX64) {
-                        HorizontalDivider()
-
-                        SettingSwitchRow(
-                            title = stringResource(R.string.settings_safe_dynarec_title),
-                            subtitle = stringResource(R.string.settings_safe_dynarec_desc),
-                            checked = settings.safeDynarec,
-                            onCheckedChange = onToggleSafeDynarec,
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.settings_interpreter_title),
-                            subtitle = stringResource(R.string.settings_interpreter_desc),
-                            checked = settings.interpreter,
-                            onCheckedChange = onToggleInterpreter,
                         )
                     }
 
@@ -277,60 +381,6 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-
-                    HorizontalDivider()
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.settings_screen_mode), style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            X11Preference.entries.forEach { pref ->
-                                FilterChip(
-                                    selected = settings.x11Preference == pref,
-                                    onClick = { onSelectX11Preference(pref) },
-                                    label = { Text(stringResource(pref.labelRes()), maxLines = 1, softWrap = false) },
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(
-                                if (session.lorieLibraryAvailable) {
-                                    R.string.settings_screen_lorie_ok
-                                } else {
-                                    R.string.settings_screen_termux_only
-                                },
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    HorizontalDivider()
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.settings_shizuku_title), style = MaterialTheme.typography.bodyLarge)
-                        val shizukuSummary = stringResource(
-                            when {
-                                !session.shizukuStatus.installed -> R.string.settings_shizuku_not_installed
-                                !session.shizukuStatus.binderAlive -> R.string.settings_shizuku_not_running
-                                !session.shizukuStatus.permissionGranted -> R.string.settings_shizuku_needs_perm
-                                else -> R.string.settings_shizuku_ready
-                            },
-                        )
-                        Text(
-                            text = shizukuSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (session.shizukuStatus.lastResult.isNotBlank()) {
-                            Text(text = session.shizukuStatus.lastResult, style = MaterialTheme.typography.bodySmall)
-                        }
-                        OutlinedButton(
-                            onClick = onApplyShizukuFix,
-                            enabled = session.shizukuStatus.installed && session.shizukuStatus.binderAlive,
-                        ) {
-                            Text(stringResource(R.string.settings_shizuku_apply), maxLines = 1, softWrap = false)
-                        }
                     }
 
                     HorizontalDivider()

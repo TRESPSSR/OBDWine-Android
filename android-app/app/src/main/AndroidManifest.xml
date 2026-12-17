@@ -13,12 +13,6 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
 
-    <queries>
-        <package android:name="com.termux.x11" />
-        <package android:name="com.termux" />
-        <package android:name="moe.shizuku.privileged.api" />
-    </queries>
-
     <application
         android:allowBackup="false"
         android:extractNativeLibs="false"

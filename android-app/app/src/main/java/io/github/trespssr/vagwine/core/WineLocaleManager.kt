@@ -183,7 +183,7 @@ object WineLocaleManager {
         return true
     }
 
-    private fun writeTextPreservingMode(file: File, text: String) {
+    internal fun writeTextPreservingMode(file: File, text: String) {
         WineRuntimeUtils.writeBytesAtomicallyIfChanged(
             file,
             text.toByteArray(Charsets.UTF_8),
@@ -227,7 +227,7 @@ object WineLocaleManager {
     private fun formatEntry(key: String, value: String): String =
         if (key == "@") "@=\"$value\"" else "\"$key\"=\"$value\""
 
-    private fun patchSection(
+    internal fun patchSection(
         content: String,
         targetSection: String,
         upserts: LinkedHashMap<String, String>,

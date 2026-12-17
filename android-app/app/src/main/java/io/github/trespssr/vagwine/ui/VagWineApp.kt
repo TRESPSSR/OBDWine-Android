@@ -5,12 +5,10 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,9 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.trespssr.vagwine.R
+import io.github.trespssr.vagwine.model.WallpaperMode
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,6 +54,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     ) { uri: Uri? ->
         if (uri != null) viewModel.launchInstallerExe(uri)
     }
+
     val loaderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -64,6 +65,12 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) viewModel.importRootfsTarball(uri)
+    }
+
+    val wallpaperPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.importCustomWallpaper(uri)
     }
 
     val logExportPicker = rememberLauncherForActivityResult(
@@ -81,6 +88,11 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         if (uri != null && src != null) viewModel.exportFileToUri(src, uri)
     }
 
+    val onSwitch32Bit: () -> Unit = {
+        val path = session.installSummary.bundledInstallerPath
+        if (path.isNotBlank()) viewModel.installFromLocalExe(path)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(title = { Text(stringResource(R.string.app_name)) })
@@ -96,18 +108,12 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.DesktopWindows, contentDescription = stringResource(R.string.nav_display)) },
-                    label = { Text(stringResource(R.string.nav_display)) },
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.nav_settings)) },
                     label = { Text(stringResource(R.string.nav_settings)) },
                 )
                 NavigationBarItem(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
                     icon = { Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.nav_logs)) },
                     label = { Text(stringResource(R.string.nav_logs)) },
                 )
@@ -127,32 +133,32 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onPickAppFolder = { folderPicker.launch(null) },
                     onPickInstallerExe = { installerPicker.launch(arrayOf("*/*")) },
                     onPickLoaderExe = { loaderPicker.launch(arrayOf("*/*")) },
-                    onConvertTo32Bit = {
-                        val path = session.installSummary.bundledInstallerPath
-                        if (path.isNotBlank()) viewModel.installFromLocalExe(path)
-                    },
+                    onConvertTo32Bit = onSwitch32Bit,
                     onLaunch = viewModel::launchSession,
+                    onOpenDisplay = viewModel::openEmbeddedDisplay,
                     onKill = viewModel::killSession,
                 )
-                1 -> DisplayScreen(
-                    session = session,
-                    x11Preference = settings.x11Preference,
-                    onOpenEmbeddedDisplay = viewModel::openEmbeddedDisplay,
-                    onOpenTermuxX11 = viewModel::openTermuxX11Fallback,
-                    onStopSession = viewModel::killSession,
-                )
-                2 -> SettingsScreen(
+                1 -> SettingsScreen(
                     settings = settings,
                     session = session,
+                    hasCustomWallpaper = viewModel.hasCustomWallpaper(),
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                     onSelectLocaleMode = viewModel::setLocaleMode,
-                    onSelectCpuTranslator = viewModel::setCpuTranslator,
                     onSelectGeometry = viewModel::setGeometryPreset,
-                    onToggleSafeDynarec = viewModel::setSafeDynarec,
-                    onToggleInterpreter = viewModel::setInterpreter,
+                    onSelectWallpaperMode = { mode ->
+                        if (mode == WallpaperMode.CUSTOM && !viewModel.hasCustomWallpaper()) {
+                            wallpaperPicker.launch(arrayOf("image/*"))
+                        } else {
+                            viewModel.setWallpaperMode(mode)
+                        }
+                    },
+                    onPickCustomWallpaper = { wallpaperPicker.launch(arrayOf("image/*")) },
+                    onPickInstallerExe = { installerPicker.launch(arrayOf("*/*")) },
+                    onPickLoaderExe = { loaderPicker.launch(arrayOf("*/*")) },
+                    onPickAppFolder = { folderPicker.launch(null) },
+                    onConvertTo32Bit = onSwitch32Bit,
                     onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
                     onToggleAllowNet = viewModel::setAllowNet,
-                    onApplyShizukuFix = viewModel::applyShizukuPhantomFix,
                     onRequestIgnoreBatteryOptimizations = {
                         val pkgUri = Uri.parse("package:${context.packageName}")
                         val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)
@@ -167,7 +173,6 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                         }
                     },
                     onImportRootfsTarball = { tarballPicker.launch(arrayOf("*/*")) },
-                    onSelectX11Preference = viewModel::setX11Preference,
                 )
                 else -> DiagnosticsScreen(
                     logLines = logLines,

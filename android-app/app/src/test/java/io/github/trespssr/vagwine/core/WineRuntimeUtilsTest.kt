@@ -179,4 +179,42 @@ class WineRuntimeUtilsTest {
             ),
         )
     }
+
+    @Test
+    fun deduplicatePrefixDllsReplacesIdenticalDllsWithSymlinksAndPreservesModifiedFiles() {
+        val wineDir = tempFolder.newFolder("wine-dedup")
+        val prefixDir = tempFolder.newFolder("prefix-dedup")
+        val aarchPe = File(wineDir, "lib/wine/aarch64-windows").apply { mkdirs() }
+        val i386Pe = File(wineDir, "lib/wine/i386-windows").apply { mkdirs() }
+        val sys32 = File(prefixDir, "drive_c/windows/system32").apply { mkdirs() }
+        val syswow = File(prefixDir, "drive_c/windows/syswow64").apply { mkdirs() }
+
+        val payload64 = ByteArray(16384) { (it % 251).toByte() }
+        val payload32 = ByteArray(8192) { ((it * 7) % 199).toByte() }
+        val modifiedPayload = ByteArray(16384) { 0x5A }
+
+        val srcK32 = File(aarchPe, "kernel32.dll").apply { writeBytes(payload64) }
+        val srcMod = File(aarchPe, "custom.dll").apply { writeBytes(payload64) }
+        val srcWowK32 = File(i386Pe, "kernel32.dll").apply { writeBytes(payload32) }
+
+        val dstK32 = File(sys32, "kernel32.dll").apply { writeBytes(payload64) }
+        val dstMod = File(sys32, "custom.dll").apply { writeBytes(modifiedPayload) }
+        val dstWowK32 = File(syswow, "kernel32.dll").apply { writeBytes(payload32) }
+
+        val stats = WineRuntimeUtils.deduplicatePrefixDlls(wineDir, prefixDir) {}
+        assertEquals(2, stats.linkedFiles)
+        assertEquals((payload64.size + payload32.size).toLong(), stats.bytesSaved)
+        assertTrue(Files.isSymbolicLink(dstK32.toPath()))
+        assertEquals(srcK32.absolutePath, Files.readSymbolicLink(dstK32.toPath()).toString())
+        assertTrue(Files.isSymbolicLink(dstWowK32.toPath()))
+        assertEquals(srcWowK32.absolutePath, Files.readSymbolicLink(dstWowK32.toPath()).toString())
+        assertFalse(Files.isSymbolicLink(dstMod.toPath()))
+        assertArrayEquals(modifiedPayload, dstMod.readBytes())
+
+        // Idempotent second pass skips already-linked files.
+        val secondPass = WineRuntimeUtils.deduplicatePrefixDlls(wineDir, prefixDir) {}
+        assertEquals(0, secondPass.linkedFiles)
+        assertEquals(0L, secondPass.bytesSaved)
+        assertFalse(srcMod.isDirectory)
+    }
 }

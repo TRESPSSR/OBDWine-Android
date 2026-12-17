@@ -32,18 +32,15 @@ import io.github.trespssr.vagwine.core.SixStageProbeRunner
 import io.github.trespssr.vagwine.core.WineLocaleManager
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableType
-import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
-import io.github.trespssr.vagwine.shizuku.ShizukuHelper
 import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.FtdiD2xxBroker
 import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
 import io.github.trespssr.vagwine.usb.HidBrokerUsbTransport
 import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
-import io.github.trespssr.vagwine.x11.TermuxX11Host
 import io.github.trespssr.vagwine.x11.X11HostResolver
 import io.github.trespssr.vagwine.x11.X11Session
 import java.io.File
@@ -134,7 +131,7 @@ class VagWineSessionService : Service() {
     }
 
     private suspend fun runNonRootLaunch(settings: AppSettings, installerHostPath: String?) {
-        var x11Host = X11HostResolver.resolve(this, settings.x11Preference)
+        val x11Host = X11HostResolver.resolve()
         var x11Session: X11Session? = null
         var usbHotplugReceiver: BroadcastReceiver? = null
         var ftdiActive = false
@@ -153,7 +150,7 @@ class VagWineSessionService : Service() {
                 it.copy(
                     status = SessionStatus.STARTING,
                     diagnosticBanners = emptyList(),
-                    statusMessage = "Starting ${engine.backend.label}...",
+                    statusMessage = "Starting ${engine.engineName}...",
                 )
             }
 
@@ -252,7 +249,6 @@ class VagWineSessionService : Service() {
                 }
             }
 
-            x11Host = X11HostResolver.resolve(this, settings.x11Preference)
             updateNotification("Starting ${x11Host.backendName}...")
             x11Session = x11Host.startDisplay(this, 0) { msg ->
                 LogRepository.append("x11", msg)
@@ -275,6 +271,7 @@ class VagWineSessionService : Service() {
             }
             updateNotification("${effectiveMode.title} active on :${x11Session.displayNumber}")
             EmbeddedX11Runtime.persistGeometryPreset(this, settings.geometryPreset)
+            EmbeddedX11Runtime.persistWallpaperConfig(this, settings.wallpaperMode)
             publishUsbBanner(usbDevices)
             usbHotplugReceiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -312,7 +309,7 @@ class VagWineSessionService : Service() {
             activeProcess = null
             rc = outcome.exitCode
             appliedNoDynarec = outcome.appliedNoDynarec
-            LogRepository.append("session", "${engine.backend.label} session exited with code $rc")
+            LogRepository.append("session", "${engine.engineName} session exited with code $rc")
 
             val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
             _sessionState.update {
@@ -345,8 +342,11 @@ class VagWineSessionService : Service() {
             val sessionToStop = x11Session ?: activeX11Session
             activeX11Session = null
             if (sessionToStop != null) {
-                x11Host.stopDisplay(sessionToStop)
+                x11Host.stopDisplay(this, sessionToStop)
             }
+            sendBroadcast(
+                Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
+            )
             refreshStatusNow(this, settings)
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -370,7 +370,7 @@ class VagWineSessionService : Service() {
                         statusMessage = "Running system check...",
                     )
                 }
-                val x11Host = X11HostResolver.resolve(this@VagWineSessionService, settings.x11Preference)
+                val x11Host = X11HostResolver.resolve()
                 val stages = SixStageProbeRunner.runNonRootProbe(
                     context = this@VagWineSessionService,
                     settings = settings,
@@ -415,12 +415,15 @@ class VagWineSessionService : Service() {
             stopUsbBridges()
 
             RuntimeEngineRegistry.forSettings(settings).killWineserver(this@VagWineSessionService, settings)
-            LogRepository.append("session", "Stopped Wine/Box64 processes and USB bridges")
+            LogRepository.append("session", "Stopped Wine processes and USB bridges")
 
             activeX11Session?.let { sess ->
-                X11HostResolver.resolve(this@VagWineSessionService, settings.x11Preference).stopDisplay(sess)
+                X11HostResolver.resolve().stopDisplay(this@VagWineSessionService, sess)
             }
             activeX11Session = null
+            sendBroadcast(
+                Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
+            )
             _sessionState.update {
                 it.copy(
                     status = SessionStatus.IDLE,
@@ -595,26 +598,20 @@ class VagWineSessionService : Service() {
             }
         }
 
-        fun updateShizukuStatus(status: io.github.trespssr.vagwine.model.ShizukuStatus) {
-            _sessionState.update { it.copy(shizukuStatus = status) }
-        }
-
         suspend fun refreshStatusNow(context: Context, settings: AppSettings) {
             val lorieOk = PrebuiltLorieX11Host.isLoriePackaged(context)
-            val termuxX11Ok = TermuxX11Host().isAvailable(context)
-            val shizukuStatus = ShizukuHelper(context).queryStatus()
             val bionicReady = BionicRuntimeBootstrapper.isRuntimeReady(context, settings)
             val engine = RuntimeEngineRegistry.forSettings(settings)
             val nonRootReady = engine.isReady(context, settings)
             val summary = engine.inspectInstall(context, settings)
+            val storageBytes = io.github.trespssr.vagwine.core.WineRuntimeUtils.computeAppStorageBytes(context)
             _sessionState.update {
                 it.copy(
                     nonRootRuntimeReady = nonRootReady,
                     bionicRuntimeReady = bionicReady,
                     lorieLibraryAvailable = lorieOk,
-                    termuxX11Installed = termuxX11Ok,
                     installSummary = summary,
-                    shizukuStatus = shizukuStatus,
+                    storageBytes = storageBytes,
                 )
             }
         }

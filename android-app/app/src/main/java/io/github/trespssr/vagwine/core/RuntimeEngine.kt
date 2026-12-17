@@ -3,7 +3,6 @@ package io.github.trespssr.vagwine.core
 import android.content.Context
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
-import io.github.trespssr.vagwine.model.ExecutionBackend
 import io.github.trespssr.vagwine.model.LaunchMode
 import java.io.File
 
@@ -13,7 +12,7 @@ data class DirectLaunchOutcome(
 )
 
 interface RuntimeEngine {
-    val backend: ExecutionBackend
+    val engineName: String
 
     fun isReady(context: Context, settings: AppSettings): Boolean
 
@@ -76,7 +75,7 @@ interface RuntimeEngine {
 
 object RuntimeEngineRegistry {
     @Suppress("UNUSED_PARAMETER")
-    fun forBackend(backend: ExecutionBackend): RuntimeEngine = BionicArm64ecEngine
+    fun forSettings(settings: AppSettings): RuntimeEngine = BionicArm64ecEngine
 
-    fun forSettings(settings: AppSettings): RuntimeEngine = forBackend(settings.executionBackend)
+    fun defaultEngine(): RuntimeEngine = BionicArm64ecEngine
 }

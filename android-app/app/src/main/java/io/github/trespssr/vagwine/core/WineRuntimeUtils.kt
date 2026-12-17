@@ -2,7 +2,6 @@ package io.github.trespssr.vagwine.core
 
 import android.content.Context
 import android.system.Os
-import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.LaunchMode
 import java.io.BufferedInputStream
 import java.io.BufferedReader
@@ -441,17 +440,125 @@ object WineRuntimeUtils {
             cmdline.contains("wine-tmp")
     }
 
-    fun resolveEffectiveTranslator(
-        configured: CpuTranslator,
-        targetExeName: String,
-    ): CpuTranslator {
-        if (configured == CpuTranslator.WOWBOX64 &&
-            (targetExeName.equals("VCDSLoader.exe", ignoreCase = true) ||
-                targetExeName.equals("VIIPlusLoader.exe", ignoreCase = true))
-        ) {
-            return CpuTranslator.FEXCORE
+    data class DeduplicateStats(val linkedFiles: Int, val bytesSaved: Long)
+
+    fun deduplicatePrefixDlls(
+        wineDir: File,
+        prefixDir: File,
+        onLog: (String) -> Unit,
+    ): DeduplicateStats {
+        val pairs = listOf(
+            File(prefixDir, "drive_c/windows/system32") to File(wineDir, "lib/wine/aarch64-windows"),
+            File(prefixDir, "drive_c/windows/syswow64") to File(wineDir, "lib/wine/i386-windows"),
+        )
+        var linked = 0
+        var saved = 0L
+        for ((prefixSubdir, winePeDir) in pairs) {
+            if (!prefixSubdir.isDirectory || !winePeDir.isDirectory) continue
+            val peByLowerName = HashMap<String, File>(512)
+            winePeDir.listFiles()?.forEach { candidate ->
+                val path = candidate.toPath()
+                if (!Files.isSymbolicLink(path) && candidate.isFile && candidate.length() > 0L) {
+                    peByLowerName[candidate.name.lowercase(Locale.US)] = candidate
+                }
+            }
+            if (peByLowerName.isEmpty()) continue
+
+            prefixSubdir.listFiles()?.forEach { dst ->
+                val dstPath = dst.toPath()
+                if (Files.isSymbolicLink(dstPath) || !dst.isFile) return@forEach
+                val len = dst.length()
+                if (len <= 0L) return@forEach
+                val src = peByLowerName[dst.name.lowercase(Locale.US)] ?: return@forEach
+                if (src.length() != len || !filesEqual(src, dst)) return@forEach
+
+                val tmpLink = File(dst.parentFile, ".${dst.name}.${System.nanoTime()}.vaglink")
+                val swapped = runCatching {
+                    Files.deleteIfExists(tmpLink.toPath())
+                    createSymlink(tmpLink, src.absolutePath)
+                    runCatching {
+                        Os.rename(tmpLink.absolutePath, dst.absolutePath)
+                    }.getOrElse {
+                        Files.move(
+                            tmpLink.toPath(),
+                            dst.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        )
+                    }
+                    true
+                }.getOrDefault(false)
+                if (!swapped) {
+                    runCatching { Files.deleteIfExists(tmpLink.toPath()) }
+                } else {
+                    linked++
+                    saved += len
+                }
+            }
         }
-        return configured
+        if (linked > 0) {
+            onLog("[storage] Symlink-deduplicated $linked Windows DLL/EXE files (reclaimed ${saved / (1024 * 1024)} MB)")
+        }
+        return DeduplicateStats(linked, saved)
+    }
+
+    private fun filesEqual(a: File, b: File): Boolean {
+        val len = a.length()
+        if (len != b.length()) return false
+        val bufA = ByteArray(64 * 1024)
+        val bufB = ByteArray(64 * 1024)
+        FileInputStream(a).use { fisA ->
+            FileInputStream(b).use { fisB ->
+                while (true) {
+                    val nA = fisA.read(bufA)
+                    val nB = fisB.read(bufB)
+                    if (nA != nB) return false
+                    if (nA <= 0) return true
+                    for (i in 0 until nA) {
+                        if (bufA[i] != bufB[i]) return false
+                    }
+                }
+            }
+        }
+    }
+
+    fun cleanupDownloadCache(context: Context, onLog: (String) -> Unit): Long {
+        val dlCache = File(context.filesDir, "dl-cache")
+        if (!dlCache.isDirectory) return 0L
+        var freed = 0L
+        dlCache.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name.endsWith(".tar.xz", ignoreCase = true) || file.name.endsWith(".part", ignoreCase = true))) {
+                val len = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    freed += len
+                }
+            }
+        }
+        if (freed > 0L) {
+            onLog("[storage] Removed cached runtime archive (${freed / (1024 * 1024)} MB freed)")
+        }
+        return freed
+    }
+
+    fun computeAppStorageBytes(context: Context): Long {
+        val root = context.filesDir
+        if (!root.isDirectory) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            val children = dir.listFiles() ?: continue
+            for (child in children) {
+                if (Files.isSymbolicLink(child.toPath())) continue
+                if (child.isDirectory) {
+                    stack.addLast(child)
+                } else if (child.isFile) {
+                    total += child.length()
+                }
+            }
+        }
+        return total
     }
 
     fun isHelperLaunchMode(mode: LaunchMode): Boolean =

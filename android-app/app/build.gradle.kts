@@ -14,8 +14,8 @@ android {
         // targetSdk 28 allows execve() from writable app data / nativeLibraryDir without W^X EACCES.
         @Suppress("ExpiredTargetSdkVersion")
         targetSdk = 28
-        versionCode = 4
-        versionName = "0.2.0-alpha.1"
+        versionCode = 5
+        versionName = "0.2.0-alpha.2"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -88,7 +88,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        aidl = true
+        aidl = false
     }
 
     lint {
@@ -121,8 +121,6 @@ dependencies {
     implementation(libs.androidx.graphics.path)
 
     implementation(libs.usb.serial.android)
-    implementation(libs.shizuku.api)
-    implementation(libs.shizuku.provider)
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
     implementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}@aar")

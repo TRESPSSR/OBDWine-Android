@@ -46,7 +46,7 @@ object ExitCodeClassifier {
                     "Session closed cleanly"
                 },
                 detail = if (looksLikePhantomOrOom) {
-                    "Android killed background child processes. Open Settings -> Advanced & Troubleshooting -> Apply Background Fix."
+                    "Android stopped background child processes. Open Settings -> Advanced -> Allow Unrestricted Battery."
                 } else {
                     "Session finished normally."
                 },

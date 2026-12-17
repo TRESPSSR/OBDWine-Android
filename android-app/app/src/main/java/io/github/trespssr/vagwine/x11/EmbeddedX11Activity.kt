@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PointF
 import android.graphics.drawable.GradientDrawable
@@ -12,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
@@ -24,23 +27,26 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.termux.x11.LorieView
 import com.termux.x11.MainActivity
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.SettingsStore
+import io.github.trespssr.vagwine.core.WallpaperManager
+import io.github.trespssr.vagwine.model.WallpaperMode
 import io.github.trespssr.vagwine.service.VagWineSessionService
 import java.io.File
+import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Full-screen embedded X11 surface activity running in `:x11`.
- *
- * Connects directly to [EmbeddedX11Runtime.cmdEntryPoint], adapts desktop aspect ratios for
- * phones and wide landscape car head units, and provides a collapsible floating micro-toolbar.
  */
 class EmbeddedX11Activity : MainActivity() {
+    private lateinit var wallpaperView: ImageView
     private lateinit var lorieView: LorieView
     private lateinit var toolbarContainer: LinearLayout
     private lateinit var expandedBar: LinearLayout
@@ -52,21 +58,44 @@ class EmbeddedX11Activity : MainActivity() {
     private lateinit var usbStatusPill: TextView
     private lateinit var stopBtn: TextView
 
-    private var trackpadMode = false
+    private var trackpadMode = true
     private var nextTapRightClick = false
     private var toolbarExpanded = false
-    private var desktopW = 1024
-    private var desktopH = 768
+    private var desktopW = 0
+    private var desktopH = 0
+    private var wallpaperMode = WallpaperMode.DEFAULT
 
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val bgExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "vagwine-x11-bg").apply { isDaemon = true }
+    }
     private var retryConnectPosted = false
+    private var backdropBitmap: Bitmap? = null
 
-    private val usbReceiver = object : BroadcastReceiver() {
+    @Volatile
+    private var lastRootPixmapId = 0
+
+    @Volatile
+    private var lastPaintedW = -1
+
+    @Volatile
+    private var lastPaintedH = -1
+
+    @Volatile
+    private var lastPaintedMode: WallpaperMode? = null
+
+    private val sessionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED) return
-            val label = intent.getStringExtra(EmbeddedX11Runtime.EXTRA_USB_LABEL) ?: return
-            val connected = intent.getBooleanExtra(EmbeddedX11Runtime.EXTRA_USB_CONNECTED, false)
-            updateUsbPill(label, connected)
+            when (intent?.action) {
+                EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED -> {
+                    val label = intent.getStringExtra(EmbeddedX11Runtime.EXTRA_USB_LABEL) ?: return
+                    val connected = intent.getBooleanExtra(EmbeddedX11Runtime.EXTRA_USB_CONNECTED, false)
+                    updateUsbPill(label, connected)
+                }
+                EmbeddedX11Runtime.ACTION_SESSION_STOPPED -> {
+                    finish()
+                }
+            }
         }
     }
 
@@ -75,15 +104,29 @@ class EmbeddedX11Activity : MainActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        parseDesiredResolution()
+        reloadDisplayPreferences()
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
 
+        wallpaperView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        root.addView(
+            wallpaperView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
         lorieView = LorieView(this).apply {
             activity = this@EmbeddedX11Activity
             setTargetResolution(desktopW, desktopH)
+            setOnFramebufferResizeListener { fbW, fbH ->
+                scheduleX11Wallpaper(fbW, fbH)
+            }
         }
         root.addView(
             lorieView,
@@ -97,6 +140,7 @@ class EmbeddedX11Activity : MainActivity() {
         buildFloatingToolbar(root)
         setContentView(root)
         applyImmersiveFullscreen()
+        refreshBackingWallpaperView()
 
         val (usbLabel, usbConnected) = EmbeddedX11Runtime.readPersistedUsbBanner(this)
         updateUsbPill(usbLabel, usbConnected)
@@ -104,28 +148,53 @@ class EmbeddedX11Activity : MainActivity() {
 
     override fun onStart() {
         super.onStart()
-        val filter = IntentFilter(EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED)
+        val filter = IntentFilter().apply {
+            addAction(EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED)
+            addAction(EmbeddedX11Runtime.ACTION_SESSION_STOPPED)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(sessionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("DEPRECATION")
-            registerReceiver(usbReceiver, filter)
+            registerReceiver(sessionReceiver, filter)
         }
     }
 
     override fun onStop() {
-        runCatching { unregisterReceiver(usbReceiver) }
+        runCatching { unregisterReceiver(sessionReceiver) }
         super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        reloadDisplayPreferences()
+        lorieView.setTargetResolution(desktopW, desktopH)
+        refreshBackingWallpaperView()
     }
 
     override fun onResume() {
         super.onResume()
         applyImmersiveFullscreen()
+        reloadDisplayPreferences()
+        lorieView.setTargetResolution(desktopW, desktopH)
+        refreshBackingWallpaperView()
         val (usbLabel, usbConnected) = EmbeddedX11Runtime.readPersistedUsbBanner(this)
         updateUsbPill(usbLabel, usbConnected)
         ensureConnectedToServer()
         lorieView.sendSurface()
         lorieView.requestFocus()
+        val fb = lorieView.framebufferSize
+        if (fb.x > 0 && fb.y > 0) {
+            scheduleX11Wallpaper(fb.x, fb.y)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyImmersiveFullscreen()
+        lorieView.setTargetResolution(desktopW, desktopH)
+        refreshBackingWallpaperView()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -136,6 +205,20 @@ class EmbeddedX11Activity : MainActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    @Deprecated("Handled for legacy back press compatibility on minSdk 26/targetSdk 28")
+    override fun onBackPressed() {
+        // Leave the X11 session running in the foreground service so the user can jump back in.
+        finish()
+    }
+
+    override fun onDestroy() {
+        bgExecutor.shutdownNow()
+        backdropBitmap?.recycle()
+        backdropBitmap = null
+        super.onDestroy()
+    }
+
     override fun windowChanged(surface: Surface?) {
         EmbeddedX11Runtime.cmdEntryPoint?.windowChanged(surface)
     }
@@ -144,9 +227,9 @@ class EmbeddedX11Activity : MainActivity() {
         EmbeddedX11Runtime.cmdEntryPoint?.cursorWindowChanged(surface)
     }
 
-    private fun parseDesiredResolution() {
+    private fun reloadDisplayPreferences() {
         val preset = EmbeddedX11Runtime.readPersistedGeometryPreset(this)
-            ?: runCatching { SettingsStore(this).load().geometryPreset }.getOrDefault("1024x768")
+            ?: runCatching { SettingsStore(this).load().geometryPreset }.getOrDefault("")
         val parts = preset.lowercase().split("x")
         if (parts.size == 2) {
             val w = parts[0].toIntOrNull()
@@ -154,11 +237,63 @@ class EmbeddedX11Activity : MainActivity() {
             if (w != null && h != null && w >= 640 && h >= 480) {
                 desktopW = w
                 desktopH = h
-                return
+            } else {
+                desktopW = 0
+                desktopH = 0
+            }
+        } else {
+            desktopW = 0
+            desktopH = 0
+        }
+        wallpaperMode = EmbeddedX11Runtime.readPersistedWallpaperMode(this)
+    }
+
+    private fun refreshBackingWallpaperView() {
+        if (!::wallpaperView.isInitialized) return
+        val metrics = resources.displayMetrics
+        val targetW = maxOf(640, metrics.widthPixels / 2)
+        val targetH = maxOf(480, metrics.heightPixels / 2)
+        val mode = wallpaperMode
+        bgExecutor.execute {
+            val bmp = WallpaperManager.renderWallpaperBitmap(applicationContext, mode, targetW, targetH)
+            uiHandler.post {
+                if (isDestroyed || isFinishing) {
+                    bmp.recycle()
+                    return@post
+                }
+                val old = backdropBitmap
+                backdropBitmap = bmp
+                wallpaperView.setImageBitmap(bmp)
+                old?.recycle()
             }
         }
-        desktopW = 0
-        desktopH = 0
+    }
+
+    private fun scheduleX11Wallpaper(fbW: Int, fbH: Int) {
+        if (fbW <= 0 || fbH <= 0) return
+        val sockPath = PrebuiltLorieX11Host.expectedSocketPath(this, 0)
+        if (!File(sockPath).exists()) return
+        val mode = wallpaperMode
+        if (fbW == lastPaintedW && fbH == lastPaintedH && mode == lastPaintedMode && lastRootPixmapId != 0) {
+            return
+        }
+        bgExecutor.execute {
+            if (!File(sockPath).exists()) return@execute
+            val newId = WallpaperManager.applyX11RootWallpaper(
+                context = applicationContext,
+                socketPath = sockPath,
+                width = fbW,
+                height = fbH,
+                mode = mode,
+                previousPixmapId = lastRootPixmapId,
+            )
+            if (newId != 0) {
+                lastRootPixmapId = newId
+                lastPaintedW = fbW
+                lastPaintedH = fbH
+                lastPaintedMode = mode
+            }
+        }
     }
 
     private fun ensureConnectedToServer() {
@@ -181,13 +316,21 @@ class EmbeddedX11Activity : MainActivity() {
                 lorieView.connectFd(pfd.detachFd())
                 lorieView.sendSurface()
                 lorieView.setTargetResolution(desktopW, desktopH)
+                val fb = lorieView.framebufferSize
+                if (fb.x > 0 && fb.y > 0) {
+                    scheduleX11Wallpaper(fb.x, fb.y)
+                }
             }
         }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupGestureOverlay() {
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        val viewConfig = ViewConfiguration.get(this)
+        val touchSlop = viewConfig.scaledTouchSlop.toFloat()
+        val doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat()
+        val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+
         var activeDownX = 0f
         var activeDownY = 0f
         var lastMoveX = 0f
@@ -195,13 +338,23 @@ class EmbeddedX11Activity : MainActivity() {
         var movedSignificantly = false
         var directButtonDown = 0
         var scaling = false
+        var trackpadLeftHeld = false
+        var lastSingleTapUpTime = 0L
+        var lastSingleTapX = 0f
+        var lastSingleTapY = 0f
+
         var twoFingerCandidate = false
         var twoFingerMaxCount = 1
+        var twoFingerStartSpan = 0f
+        var lastTwoFingerMidY = 0f
+        var scrollAccumY = 0f
+        var twoFingerScrolled = false
 
         val scaleDetector = ScaleGestureDetector(
             this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    if (twoFingerScrolled) return false
                     scaling = true
                     val pt = lorieView.mapViewToFramebuffer(detector.focusX, detector.focusY)
                     val vp = lorieView.inputViewport
@@ -227,7 +380,7 @@ class EmbeddedX11Activity : MainActivity() {
             this,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onLongPress(e: MotionEvent) {
-                    if (trackpadMode || scaling) return
+                    if (trackpadMode || scaling || movedSignificantly) return
                     val pt = lorieView.mapViewToFramebuffer(e.x, e.y)
                     if (directButtonDown != 0) {
                         lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
@@ -252,12 +405,28 @@ class EmbeddedX11Activity : MainActivity() {
                     movedSignificantly = false
                     twoFingerMaxCount = 1
                     twoFingerCandidate = false
-                    if (!trackpadMode && !scaling) {
+                    twoFingerScrolled = false
+                    scrollAccumY = 0f
+
+                    if (trackpadMode && !scaling) {
+                        val now = SystemClock.uptimeMillis()
+                        val isSecondTap = !nextTapRightClick &&
+                            (now - lastSingleTapUpTime) <= doubleTapTimeout &&
+                            hypot(event.x - lastSingleTapX, event.y - lastSingleTapY) <= doubleTapSlop
+                        if (isSecondTap) {
+                            val cur = lorieView.cursorPositionPoint
+                            lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, true, false)
+                            trackpadLeftHeld = true
+                            lastSingleTapUpTime = 0L
+                        }
+                    } else if (!trackpadMode && !scaling) {
                         val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
                         val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
                         nextTapRightClick = false
                         updateRightClickBadge()
                         directButtonDown = btn
+                        // Position cursor before pressing button so touch targets align accurately.
+                        lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
                         lorieView.sendPointerEvent(pt.x, pt.y, btn, true, false)
                     }
                 }
@@ -266,6 +435,15 @@ class EmbeddedX11Activity : MainActivity() {
                     twoFingerMaxCount = maxOf(twoFingerMaxCount, event.pointerCount)
                     if (event.pointerCount == 2) {
                         twoFingerCandidate = true
+                        twoFingerScrolled = false
+                        scrollAccumY = 0f
+                        lastTwoFingerMidY = (event.getY(0) + event.getY(1)) * 0.5f
+                        twoFingerStartSpan = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+                        if (trackpadLeftHeld) {
+                            val cur = lorieView.cursorPositionPoint
+                            lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, false, false)
+                            trackpadLeftHeld = false
+                        }
                         if (directButtonDown != 0) {
                             val pt = lorieView.mapViewToFramebuffer(lastMoveX, lastMoveY)
                             lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
@@ -275,17 +453,54 @@ class EmbeddedX11Activity : MainActivity() {
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    if (!scaling && event.pointerCount == 1) {
+                    if (event.pointerCount == 2 && trackpadMode && !scaling) {
+                        val curMidY = (event.getY(0) + event.getY(1)) * 0.5f
+                        val curSpan = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+                        val spanDelta = abs(curSpan - twoFingerStartSpan)
+                        val dyMid = curMidY - lastTwoFingerMidY
+                        if (abs(dyMid) > touchSlop * 0.6f && spanDelta < touchSlop * 2.2f) {
+                            twoFingerScrolled = true
+                            movedSignificantly = true
+                        }
+                        if (twoFingerScrolled) {
+                            scrollAccumY += dyMid
+                            val stepPx = dp(20).toFloat().coerceAtLeast(12f)
+                            while (abs(scrollAccumY) >= stepPx) {
+                                val wheelDelta = if (scrollAccumY > 0f) 40f else -40f
+                                lorieView.sendPointerEvent(0f, wheelDelta, LorieView.BUTTON_SCROLL, false, true)
+                                scrollAccumY += if (scrollAccumY > 0f) -stepPx else stepPx
+                            }
+                        }
+                        lastTwoFingerMidY = curMidY
+                    } else if (!scaling && event.pointerCount == 1 && twoFingerMaxCount == 1) {
                         val dx = event.x - lastMoveX
                         val dy = event.y - lastMoveY
                         if (abs(event.x - activeDownX) > touchSlop || abs(event.y - activeDownY) > touchSlop) {
                             movedSignificantly = true
                         }
                         if (trackpadMode) {
-                            lorieView.sendPointerEvent(dx * 1.4f, dy * 1.4f, LorieView.BUTTON_UNDEFINED, false, true)
+                            val vp = lorieView.inputViewport
+                            val fb = lorieView.framebufferSize
+                            val scaleX = fb.x.toFloat() / maxOf(1, vp.width()).toFloat()
+                            val scaleY = fb.y.toFloat() / maxOf(1, vp.height()).toFloat()
+                            val density = maxOf(1f, resources.displayMetrics.density)
+                            val distDp = hypot(dx, dy) / density
+                            val gain = when {
+                                distDp < 3f -> 0.72f
+                                distDp < 14f -> 0.92f
+                                else -> 1.25f
+                            }
+                            lorieView.sendPointerEvent(
+                                dx * scaleX * gain,
+                                dy * scaleY * gain,
+                                LorieView.BUTTON_UNDEFINED,
+                                false,
+                                true,
+                            )
                         } else if (directButtonDown != 0) {
                             val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
-                            lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, true, false)
+                            // Move without re-sending buttonDown=true on every drag sample.
+                            lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
                         }
                         lastMoveX = event.x
                         lastMoveY = event.y
@@ -293,7 +508,7 @@ class EmbeddedX11Activity : MainActivity() {
                 }
 
                 MotionEvent.ACTION_POINTER_UP -> {
-                    if (trackpadMode && twoFingerCandidate && !movedSignificantly && twoFingerMaxCount == 2 && event.pointerCount == 2) {
+                    if (trackpadMode && twoFingerCandidate && !twoFingerScrolled && !movedSignificantly && twoFingerMaxCount == 2 && event.pointerCount == 2) {
                         val cur = lorieView.cursorPositionPoint
                         lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_RIGHT, true, false)
                         lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_RIGHT, false, false)
@@ -302,13 +517,23 @@ class EmbeddedX11Activity : MainActivity() {
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (trackpadMode && !movedSignificantly && twoFingerMaxCount == 1 && !scaling) {
+                    if (trackpadLeftHeld) {
+                        val cur = lorieView.cursorPositionPoint
+                        lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, false, false)
+                        trackpadLeftHeld = false
+                        lastSingleTapUpTime = 0L
+                    } else if (trackpadMode && !movedSignificantly && twoFingerMaxCount == 1 && !scaling && event.actionMasked == MotionEvent.ACTION_UP) {
                         val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
                         nextTapRightClick = false
                         updateRightClickBadge()
                         val cur: PointF = lorieView.cursorPositionPoint
                         lorieView.sendPointerEvent(cur.x, cur.y, btn, true, false)
                         lorieView.sendPointerEvent(cur.x, cur.y, btn, false, false)
+                        if (btn == LorieView.BUTTON_LEFT) {
+                            lastSingleTapUpTime = SystemClock.uptimeMillis()
+                            lastSingleTapX = event.x
+                            lastSingleTapY = event.y
+                        }
                     } else if (directButtonDown != 0) {
                         val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
                         lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
@@ -332,10 +557,11 @@ class EmbeddedX11Activity : MainActivity() {
             }
         }
 
-        collapseToggle = makePillButton("Tools") {
+        val toolsLabel = getString(R.string.display_tools)
+        collapseToggle = makePillButton(toolsLabel) {
             toolbarExpanded = !toolbarExpanded
             expandedBar.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
-            collapseToggle.text = if (toolbarExpanded) "×" else "Tools"
+            collapseToggle.text = if (toolbarExpanded) "×" else toolsLabel
         }
 
         expandedBar = LinearLayout(this).apply {
@@ -344,7 +570,9 @@ class EmbeddedX11Activity : MainActivity() {
             visibility = View.GONE
         }
 
-        modeToggleBtn = makePillButton(getString(R.string.display_touch_mode)) {
+        modeToggleBtn = makePillButton(
+            getString(if (trackpadMode) R.string.display_trackpad_mode else R.string.display_touch_mode),
+        ) {
             trackpadMode = !trackpadMode
             modeToggleBtn.text = getString(
                 if (trackpadMode) R.string.display_trackpad_mode else R.string.display_touch_mode,

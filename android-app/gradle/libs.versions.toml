@@ -10,7 +10,6 @@ documentFile = "1.0.1"
 coroutines = "1.9.0"
 junit = "4.13.2"
 usbSerial = "3.12.0"
-shizuku = "13.1.5"
 commonsCompress = "1.27.1"
 xz = "1.10"
 zstdJni = "1.5.7-11"
@@ -32,8 +31,6 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { module = "junit:junit", version.ref = "junit" }
 usb-serial-android = { module = "com.github.mik3y:usb-serial-for-android", version.ref = "usbSerial" }
-shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
-shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 tukaani-xz = { module = "org.tukaani:xz", version.ref = "xz" }
 

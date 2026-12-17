@@ -41,11 +41,18 @@ public class LorieView extends FrameLayout {
     public static final int BUTTON_RIGHT = 3;
     public static final int BUTTON_SCROLL = 4;
 
+    public interface OnFramebufferResizeListener {
+        void onFramebufferResized(int width, int height);
+    }
+
     public MainActivity activity;
 
     private long mNativeContext = 0L;
     private final Point framebufferSize = new Point(1024, 768);
     private boolean fixedResolution = true;
+    private int lastNotifiedFbW = -1;
+    private int lastNotifiedFbH = -1;
+    private OnFramebufferResizeListener framebufferResizeListener;
     private float rendererZoom = 100f;
     private final Rect viewport = new Rect();
     private final Rect inputViewport = new Rect();
@@ -243,6 +250,13 @@ public class LorieView extends FrameLayout {
         return new Point(framebufferSize);
     }
 
+    public void setOnFramebufferResizeListener(OnFramebufferResizeListener listener) {
+        this.framebufferResizeListener = listener;
+        if (listener != null && framebufferSize.x > 0 && framebufferSize.y > 0) {
+            listener.onFramebufferResized(framebufferSize.x, framebufferSize.y);
+        }
+    }
+
     public Rect getInputViewport() {
         return new Rect(inputViewport);
     }
@@ -364,7 +378,21 @@ public class LorieView extends FrameLayout {
         if (measuredW <= 0 || measuredH <= 0) return;
 
         if (!fixedResolution) {
-            framebufferSize.set(measuredW, Math.max(1, measuredH - obscuredBottom));
+            int availH = Math.max(1, measuredH - obscuredBottom);
+            int targetW = measuredW;
+            int targetH = availH;
+            if (measuredW < measuredH) {
+                if (measuredW > 960) {
+                    targetW = 960;
+                    targetH = Math.max(1, Math.round(availH * 960f / measuredW));
+                }
+            } else if (availH > 768) {
+                targetH = 768;
+                targetW = Math.max(1, Math.round(measuredW * 768f / availH));
+            }
+            targetW = Math.max(2, (targetW + 1) & ~1);
+            targetH = Math.max(2, (targetH + 1) & ~1);
+            framebufferSize.set(targetW, targetH);
         }
         int fbW = Math.max(1, framebufferSize.x);
         int fbH = Math.max(1, framebufferSize.y);
@@ -396,6 +424,11 @@ public class LorieView extends FrameLayout {
         int framerate = d != null ? Math.max(30, Math.round(d.getRefreshRate())) : 60;
         String displayName = (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) ? "builtin" : "external";
         sendWindowChange(mNativeContext, fbW, fbH, framerate, displayName);
+        if (framebufferResizeListener != null && (fbW != lastNotifiedFbW || fbH != lastNotifiedFbH)) {
+            lastNotifiedFbW = fbW;
+            lastNotifiedFbH = fbH;
+            framebufferResizeListener.onFramebufferResized(fbW, fbH);
+        }
     }
 
     private void placeCursor() {

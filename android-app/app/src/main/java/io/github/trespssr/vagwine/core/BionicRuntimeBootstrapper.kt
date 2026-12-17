@@ -4,7 +4,6 @@ import android.content.Context
 import android.system.Os
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
-import io.github.trespssr.vagwine.model.CpuTranslator
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,8 +51,8 @@ object BionicRuntimeBootstrapper {
         val serverBin = resolveWineserverBinary(wDir)
         val sevenZipBin = File(wDir, "bin/7zz")
         val peDir = File(wDir, "lib/wine/aarch64-windows")
-        val fex32Dll = File(peDir, CpuTranslator.FEXCORE.hoDll32)
-        val fex64Dll = File(peDir, CpuTranslator.FEXCORE.hoDll64)
+        val fex32Dll = File(peDir, FEX_HO_DLL_32)
+        val fex64Dll = File(peDir, FEX_HO_DLL_64)
         return wineBin.isFile &&
             wineBin.canExecute() &&
             serverBin.isFile &&
@@ -173,6 +172,7 @@ object BionicRuntimeBootstrapper {
 
             onProgress("Initializing Wine 11.18 prefix...")
             initializeWinePrefix(context, settings, onLog)
+            WineRuntimeUtils.cleanupDownloadCache(context, onLog)
             onProgress("Ready")
             onLog("[bionic] Native Bionic ARM64EC Wine 11.18 runtime ready")
             true
@@ -236,7 +236,7 @@ object BionicRuntimeBootstrapper {
         WineRuntimeUtils.ensureDosDevicesLinks(prefixDir)
 
         val wasPrefixReady = WineRuntimeUtils.isWinePrefixReady(prefixDir)
-        val initStamp = "${settings.cpuTranslator.hoDll64}|v2"
+        val initStamp = "$FEX_HO_DLL_64|v2"
         val sentinelFile = File(prefixDir, ".vagwine-bionic-init-v2")
         val updateTimestamp = File(prefixDir, ".update-timestamp")
         if (!wasPrefixReady) {
@@ -281,7 +281,7 @@ object BionicRuntimeBootstrapper {
                 "Version"="win10"
 
                 [HKEY_LOCAL_MACHINE\Software\Microsoft\Wow64\amd64]
-                @="${settings.cpuTranslator.hoDll64}"
+                @="$FEX_HO_DLL_64"
 
                 [HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes]
                 "MS Shell Dlg"="Tahoma"
@@ -313,5 +313,9 @@ object BionicRuntimeBootstrapper {
         if (!WineRuntimeUtils.isWinePrefixReady(prefixDir)) {
             error("Wine prefix initialization incomplete (missing kernel32.dll or system.reg; wineboot rc=$bootRc)")
         }
+        WineRuntimeUtils.deduplicatePrefixDlls(wDir, prefixDir, onLog)
     }
+
+    const val FEX_HO_DLL_32 = "libwow64fex.dll"
+    const val FEX_HO_DLL_64 = "libarm64ecfex.dll"
 }

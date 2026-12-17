@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableType
-import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.ProbeStageResult
 import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.FtdiD2xxBroker
@@ -12,7 +11,6 @@ import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
 import io.github.trespssr.vagwine.usb.HidBrokerProtocol
 import io.github.trespssr.vagwine.usb.HidBrokerUsbTransport
 import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
-import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.X11Host
 import java.io.File
 import java.nio.ByteBuffer
@@ -25,21 +23,13 @@ object SixStageProbeRunner {
         x11Host: X11Host,
         androidUsb: AndroidUsbManagerTransport,
         onLog: (String) -> Unit,
-    ): List<ProbeStageResult> = runBionicProbe(context, settings, x11Host, androidUsb, onLog)
-
-    private suspend fun runBionicProbe(
-        context: Context,
-        settings: AppSettings,
-        x11Host: X11Host,
-        androidUsb: AndroidUsbManagerTransport,
-        onLog: (String) -> Unit,
     ): List<ProbeStageResult> {
         val stages = mutableListOf<ProbeStageResult>()
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings).apply { mkdirs() }
         val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
 
-        // Stage 1: Native Bionic Wine 11.18 + ARM64EC emulator DLLs
+        // Stage 1: Native Bionic Wine 11.18 + FEXCore ARM64EC DLLs
         val wineVerOut = mutableListOf<String>()
         val s1Rc = BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
@@ -53,53 +43,39 @@ object SixStageProbeRunner {
         )
         val hasArm64Abi = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
         val hasWine1118 = s1Rc == 0 && wineVerOut.any { it.contains("11.18") }
-        val peDir = File(wineDir, "lib/wine/aarch64-windows")
-        val hasWowbox = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, CpuTranslator.WOWBOX64.hoDll32)
-        val hasWowFex = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, CpuTranslator.FEXCORE.hoDll32)
-        val hasArm64ecFex = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, CpuTranslator.FEXCORE.hoDll64)
+        val hasWowFex = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, BionicRuntimeBootstrapper.FEX_HO_DLL_32)
+        val hasArm64ecFex = BionicRuntimeBootstrapper.hasEmulatorDll(context, settings, BionicRuntimeBootstrapper.FEX_HO_DLL_64)
         val has7zz = File(wineDir, "bin/7zz").let { it.isFile && it.canExecute() }
         val s1Ok = hasArm64Abi && hasWine1118 && hasWowFex && hasArm64ecFex && has7zz
         val verLine = wineVerOut.firstOrNull { it.contains("11.18") } ?: wineVerOut.firstOrNull().orEmpty()
-        val s1Detail = "abi64=$hasArm64Abi wine=${verLine.ifBlank { "rc=$s1Rc" }} fex32=$hasWowFex fex64=$hasArm64ecFex wowbox64=$hasWowbox 7zz=$has7zz"
-        stages += ProbeStageResult(1, "Bionic Wine 11.18 + DLLs", s1Ok, s1Detail)
+        val s1Detail = "abi64=$hasArm64Abi wine=${verLine.ifBlank { "rc=$s1Rc" }} fex32=$hasWowFex fex64=$hasArm64ecFex 7zz=$has7zz"
+        stages += ProbeStageResult(1, "Bionic Wine 11.18 + FEXCore", s1Ok, s1Detail)
         onLog("[probe] Stage 1 (${if (s1Ok) "PASS" else "FAIL"}): $s1Detail")
 
-        // Stage 2: 64-bit & 32-bit WoW64 execution (wowbox64 + libwow64fex)
+        // Stage 2: 64-bit & 32-bit WoW64 execution (FEXCore)
         BionicArm64ecEngine.killWineserver(context, settings)
-        val box64Settings = settings.copy(cpuTranslator = CpuTranslator.WOWBOX64)
         val wow64Out = mutableListOf<String>()
         BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
-            settings = box64Settings,
+            settings = settings,
             wineArgs = listOf("C:\\windows\\system32\\cmd.exe", "/c", "echo", "WOW64_OK"),
             timeoutMs = 45_000L,
             onLog = { wow64Out += it; onLog(it) },
         )
-        val wow32BoxOut = mutableListOf<String>()
-        BionicArm64ecEngine.runWineCommandWithDebug(
-            context = context,
-            settings = box64Settings,
-            wineArgs = listOf("C:\\windows\\syswow64\\cmd.exe", "/c", "echo", "WOW32_OK"),
-            timeoutMs = 45_000L,
-            onLog = { wow32BoxOut += it; onLog(it) },
-        )
-        BionicArm64ecEngine.killWineserver(context, settings)
-        val fexSettings = settings.copy(cpuTranslator = CpuTranslator.FEXCORE)
         val wow32FexOut = mutableListOf<String>()
         BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
-            settings = fexSettings,
+            settings = settings,
             wineArgs = listOf("C:\\windows\\syswow64\\cmd.exe", "/c", "echo", "FEX32_OK"),
             timeoutMs = 45_000L,
             onLog = { wow32FexOut += it; onLog(it) },
         )
         BionicArm64ecEngine.killWineserver(context, settings)
         val ok64 = wow64Out.any { it.contains("WOW64_OK") }
-        val okBox32 = wow32BoxOut.any { it.contains("WOW32_OK") }
         val okFex32 = wow32FexOut.any { it.contains("FEX32_OK") }
-        val s2Ok = ok64 && okBox32 && okFex32
-        val s2Detail = "64bit=$ok64 wowbox64=$okBox32 wow64fex=$okFex32"
-        stages += ProbeStageResult(2, "ARM64EC WoW64 + Emulators", s2Ok, s2Detail)
+        val s2Ok = ok64 && okFex32
+        val s2Detail = "64bit=$ok64 wow64fex=$okFex32"
+        stages += ProbeStageResult(2, "ARM64EC WoW64 + FEXCore", s2Ok, s2Detail)
         onLog("[probe] Stage 2 (${if (s2Ok) "PASS" else "FAIL"}): $s2Detail")
 
         // Stage 3: Offline Ross-Tech DNS block inside ws2_32
@@ -133,36 +109,31 @@ object SixStageProbeRunner {
         val syntheticRange = PeHeaderParser.parseEntryPage(syntheticPe32Sample())?.box64NoDynarecArg
         val s4Ok = realRange != null || syntheticRange != null
         val s4Detail = if (realRange != null) {
-            "Target entry page -> BOX64_NODYNAREC=$realRange"
+            "Target entry page -> $realRange"
         } else {
             "Parser verified (synthetic PE32 -> $syntheticRange; install app to inspect binary)"
         }
-        stages += ProbeStageResult(4, "PE Entry-Page Parser", s4Ok, s4Detail)
+        stages += ProbeStageResult(4, "PE Binary Check", s4Ok, s4Detail)
         onLog("[probe] Stage 4 (${if (s4Ok) "PASS" else "FAIL"}): $s4Detail")
 
-        // Stage 5: X11 display host availability
+        // Stage 5: Embedded X11 display host availability
         val x11Available = x11Host.isAvailable(context)
-        val isEmbeddedLorie = x11Host is PrebuiltLorieX11Host
-        val xkbOk = if (isEmbeddedLorie) {
-            EmbeddedX11Runtime.resolveOrExtractXkbDir(context) { onLog("[probe] $it") } != null
-        } else {
-            File(wineDir, "share/X11/xkb").isDirectory
-        }
+        val xkbOk = EmbeddedX11Runtime.resolveOrExtractXkbDir(context) { onLog("[probe] $it") } != null
         val x11Sock = x11Host.expectedSocketPath(context, 0)
         var sockReady = File(x11Sock).exists()
-        if (isEmbeddedLorie && x11Available && !sockReady) {
+        if (x11Available && !sockReady) {
             val probeSession = x11Host.startDisplay(context, 0) { onLog("[probe] $it") }
             try {
                 sockReady = probeSession != null && File(x11Sock).exists()
             } finally {
                 if (probeSession != null) {
-                    x11Host.stopDisplay(probeSession)
+                    x11Host.stopDisplay(context, probeSession)
                 }
             }
         }
-        val s5Ok = if (isEmbeddedLorie) x11Available && xkbOk && sockReady else x11Available && xkbOk
+        val s5Ok = x11Available && xkbOk && sockReady
         val s5Detail = "${x11Host.backendName}: available=$x11Available xkb=${if (xkbOk) "OK" else "MISSING"} sockReady=$sockReady sock=$x11Sock"
-        stages += ProbeStageResult(5, "X11 Display Host", s5Ok, s5Detail)
+        stages += ProbeStageResult(5, "Built-in X11 Screen", s5Ok, s5Detail)
         onLog("[probe] Stage 5 (${if (s5Ok) "PASS" else "FAIL"}): $s5Detail")
 
         // Stage 6: Live USB + Native Bionic winebus.so HID Gate

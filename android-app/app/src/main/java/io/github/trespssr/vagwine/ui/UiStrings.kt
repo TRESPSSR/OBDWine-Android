@@ -3,10 +3,9 @@ package io.github.trespssr.vagwine.ui
 import androidx.annotation.StringRes
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.AppLocaleMode
-import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.LaunchMode
-import io.github.trespssr.vagwine.model.X11Preference
+import io.github.trespssr.vagwine.model.WallpaperMode
 
 @StringRes
 fun LaunchMode.titleRes(): Int = when (this) {
@@ -25,15 +24,10 @@ fun LaunchMode.subtitleRes(): Int = when (this) {
 }
 
 @StringRes
-fun CpuTranslator.labelRes(): Int = when (this) {
-    CpuTranslator.WOWBOX64 -> R.string.translator_wowbox64_label
-    CpuTranslator.FEXCORE -> R.string.translator_fexcore_label
-}
-
-@StringRes
-fun CpuTranslator.descriptionRes(): Int = when (this) {
-    CpuTranslator.WOWBOX64 -> R.string.translator_desc_wowbox64
-    CpuTranslator.FEXCORE -> R.string.translator_desc_fexcore
+fun WallpaperMode.labelRes(): Int = when (this) {
+    WallpaperMode.DEFAULT -> R.string.wallpaper_default_label
+    WallpaperMode.CUSTOM -> R.string.wallpaper_custom_label
+    WallpaperMode.BLACK -> R.string.wallpaper_black_label
 }
 
 @StringRes
@@ -62,11 +56,4 @@ fun DiagnosticPreset.descriptionRes(): Int = when (this) {
     DiagnosticPreset.NORMAL -> R.string.diag_normal_desc
     DiagnosticPreset.LOADER_CRASH -> R.string.diag_loader_desc
     DiagnosticPreset.USB_HID_SERIAL -> R.string.diag_usb_desc
-}
-
-@StringRes
-fun X11Preference.labelRes(): Int = when (this) {
-    X11Preference.AUTO -> R.string.x11_auto_label
-    X11Preference.EMBEDDED_LORIE -> R.string.x11_lorie_label
-    X11Preference.TERMUX_X11 -> R.string.x11_termux_label
 }

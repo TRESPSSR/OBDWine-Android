@@ -18,7 +18,6 @@ import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.ui.VagWineApp
 import io.github.trespssr.vagwine.ui.VagWineViewModel
 import io.github.trespssr.vagwine.ui.theme.VagWineTheme
-import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
     private val viewModel: VagWineViewModel by viewModels()
@@ -31,10 +30,6 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             viewModel.refreshEnvironment()
         }
-    }
-
-    private val shizukuListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
-        viewModel.refreshShizukuStatus()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +51,6 @@ class MainActivity : ComponentActivity() {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
-        runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
 
         setContent {
             VagWineTheme {
@@ -65,13 +59,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.refreshEnvironment()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshEnvironment()
     }
 
     override fun onDestroy() {
-        runCatching { Shizuku.removeRequestPermissionResultListener(shizukuListener) }
         runCatching { unregisterReceiver(usbReceiver) }
         super.onDestroy()
     }

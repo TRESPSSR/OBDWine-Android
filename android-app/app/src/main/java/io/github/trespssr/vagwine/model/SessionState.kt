@@ -28,13 +28,6 @@ data class ProbeStageResult(
     val detail: String,
 )
 
-data class ShizukuStatus(
-    val installed: Boolean = false,
-    val binderAlive: Boolean = false,
-    val permissionGranted: Boolean = false,
-    val lastResult: String = "",
-)
-
 data class AppInstallSummary(
     val rootfsPresent: Boolean = false,
     val appDir: String = "",
@@ -60,11 +53,10 @@ data class SessionState(
     val hidBridgeActive: Boolean = false,
     val ftdiBridgeActive: Boolean = false,
     val lorieLibraryAvailable: Boolean = false,
-    val termuxX11Installed: Boolean = false,
     val installSummary: AppInstallSummary = AppInstallSummary(),
     val diagnosticBanners: List<DiagnosticBanner> = emptyList(),
     val probeStages: List<ProbeStageResult> = emptyList(),
-    val shizukuStatus: ShizukuStatus = ShizukuStatus(),
+    val storageBytes: Long = 0L,
 ) {
     val isBusy: Boolean
         get() = status == SessionStatus.STARTING || status == SessionStatus.RUNNING || status == SessionStatus.STOPPING

@@ -14,21 +14,21 @@ import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.QuickFolder
 import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
-import java.io.File
+import io.github.trespssr.vagwine.core.WallpaperManager
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableInfo
-import io.github.trespssr.vagwine.model.CpuTranslator
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
-import io.github.trespssr.vagwine.model.X11Preference
+import io.github.trespssr.vagwine.model.WallpaperMode
 import io.github.trespssr.vagwine.service.VagWineSessionService
-import io.github.trespssr.vagwine.shizuku.ShizukuHelper
 import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
 import io.github.trespssr.vagwine.usb.UsbPermissionHelper
+import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
-import io.github.trespssr.vagwine.x11.TermuxX11Host
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +40,6 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     private val importer = AppFileImporter()
     private val androidUsb = AndroidUsbManagerTransport(appContext)
     private val cableDetector = CableDetector(androidTransport = androidUsb)
-    private val shizukuHelper = ShizukuHelper(appContext)
 
     private val _settings = MutableStateFlow(settingsStore.load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -68,10 +67,6 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _cables.value = cableDetector.detectAll()
         }
-    }
-
-    fun refreshShizukuStatus() {
-        VagWineSessionService.updateShizukuStatus(shizukuHelper.queryStatus())
     }
 
     fun requestUsbPermissions() {
@@ -116,26 +111,34 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun applyShizukuPhantomFix() {
-        viewModelScope.launch {
-            val result = shizukuHelper.disablePhantomProcessKiller()
-            LogRepository.append("shizuku", result.lastResult)
-            VagWineSessionService.updateShizukuStatus(result)
+    fun setLaunchMode(mode: LaunchMode) = updateSettings { it.copy(launchMode = mode) }
+
+    fun setGeometryPreset(geometry: String) {
+        EmbeddedX11Runtime.persistGeometryPreset(appContext, geometry)
+        updateSettings { it.copy(geometryPreset = geometry) }
+    }
+
+    fun setWallpaperMode(mode: WallpaperMode) {
+        EmbeddedX11Runtime.persistWallpaperConfig(appContext, mode)
+        updateSettings { it.copy(wallpaperMode = mode) }
+    }
+
+    fun hasCustomWallpaper(): Boolean = WallpaperManager.hasCustomWallpaper(appContext)
+
+    fun importCustomWallpaper(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = WallpaperManager.importCustomWallpaper(appContext, uri)
+            if (ok) {
+                LogRepository.append("wallpaper", "Imported custom background image")
+                setWallpaperMode(WallpaperMode.CUSTOM)
+            } else {
+                LogRepository.append("wallpaper", "Failed to decode custom background image")
+            }
         }
     }
 
-    fun setLaunchMode(mode: LaunchMode) = updateSettings { it.copy(launchMode = mode) }
-    fun setGeometryPreset(geometry: String) = updateSettings { it.copy(geometryPreset = geometry) }
-    fun setSafeDynarec(enabled: Boolean) = updateSettings {
-        it.copy(safeDynarec = enabled, interpreter = if (enabled) false else it.interpreter)
-    }
-    fun setInterpreter(enabled: Boolean) = updateSettings {
-        it.copy(interpreter = enabled, safeDynarec = if (enabled) false else it.safeDynarec)
-    }
     fun setAllowNet(enabled: Boolean) = updateSettings { it.copy(allowNet = enabled) }
     fun setLocaleMode(mode: AppLocaleMode) = updateSettings { it.copy(localeMode = mode) }
-    fun setX11Preference(pref: X11Preference) = updateSettings { it.copy(x11Preference = pref) }
-    fun setCpuTranslator(translator: CpuTranslator) = updateSettings { it.copy(cpuTranslator = translator) }
     fun setDiagnosticPreset(preset: DiagnosticPreset) = updateSettings { it.copy(diagnosticPreset = preset) }
 
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -151,13 +154,13 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun launchSession() {
         LogRepository.append(
             "ui",
-            "Launch requested (backend=${_settings.value.executionBackend.id}, translator=${_settings.value.cpuTranslator.id}, mode=${_settings.value.launchMode.id}, diag=${_settings.value.diagnosticPreset.id})",
+            "Launch requested (mode=${_settings.value.launchMode.id}, screen=${_settings.value.geometryPreset.ifBlank { "fullscreen" }}, wallpaper=${_settings.value.wallpaperMode.id})",
         )
         VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_LAUNCH)
     }
 
     fun killSession() {
-        LogRepository.append("ui", "Kill / Reset requested")
+        LogRepository.append("ui", "Stop / Reset requested")
         VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_KILL_SESSION)
     }
 
@@ -167,11 +170,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openEmbeddedDisplay() {
-        PrebuiltLorieX11Host().bringToForeground(appContext)
-    }
-
-    fun openTermuxX11Fallback() {
-        TermuxX11Host().bringToForeground(appContext)
+        PrebuiltLorieX11Host.bringToForeground(appContext)
     }
 
     fun clearLogs() = LogRepository.clear()

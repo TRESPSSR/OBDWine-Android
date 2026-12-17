@@ -8,7 +8,6 @@
 
     <!-- Bottom navigation -->
     <string name="nav_home">Главная</string>
-    <string name="nav_display">Экран</string>
     <string name="nav_settings">Настройки</string>
     <string name="nav_logs">Логи</string>
 
@@ -18,25 +17,24 @@
     <string name="action_collapse">Свернуть</string>
     <string name="badge_done">Готово</string>
     <string name="badge_required">Требуется</string>
-    <string name="badge_optional">Опционально</string>
     <string name="badge_locked">Недоступно</string>
-    <string name="badge_connected">Подключён</string>
-    <string name="badge_ready">Готово</string>
 
-    <!-- Status card -->
-    <string name="status_ready">Готово к запуску</string>
-    <string name="status_setup_needed">Требуется настройка</string>
+    <!-- Status card & Daily dashboard -->
+    <string name="status_ready">Готово к работе</string>
+    <string name="status_setup_needed">Первичная настройка</string>
+    <string name="setup_subtitle">Выполните эти два шага один раз. После этого на главной останется только запуск и статусы.</string>
     <string name="status_starting">Запуск...</string>
     <string name="status_running">Работает</string>
     <string name="status_stopping">Остановка...</string>
     <string name="status_attention_needed">Требуется внимание</string>
-    <string name="status_engine_line">Движок: %1$s (%2$s)</string>
-    <string name="status_engine_state_ready">Установлен</string>
-    <string name="status_engine_state_missing">Не установлен</string>
-    <string name="status_display_builtin">Экран: Встроенный</string>
-    <string name="status_display_termux_x11">Экран: Termux:X11</string>
-    <string name="status_display_missing">Экран: Установите Termux:X11</string>
     <string name="status_setting_up">Установка: %1$s</string>
+    <string name="home_status_runtime">Движок</string>
+    <string name="home_status_runtime_ok">OK (Wine 11.18)</string>
+    <string name="home_status_software">Программа</string>
+    <string name="home_status_cable">USB-кабель</string>
+    <string name="home_status_cable_none">Не подключён</string>
+    <string name="home_status_cable_perm">Нужно разрешение</string>
+    <string name="home_active_mode_line">Режим: %1$s</string>
 
     <!-- Step 1: Runtime Engine -->
     <string name="step1_title">1. Движок запуска</string>
@@ -44,7 +42,6 @@
     <string name="step1_ready_hint">Нативный движок Bionic Wine 11.18 установлен и готов к работе.</string>
     <string name="step1_action_install">Установить движок</string>
     <string name="step1_action_installing">Установка...</string>
-    <string name="step1_termux_x11_missing">Termux:X11 не обнаружен. Установите com.termux.x11 для вывода окон Windows-программ.</string>
 
     <!-- Step 2: Diagnostic Software -->
     <string name="step2_title">2. Диагностическая программа</string>
@@ -57,28 +54,20 @@
     <string name="step2_bin_hid_helper">Загрузчик HID</string>
     <string name="step2_arch_32">32-бит</string>
     <string name="step2_arch_64">64-бит</string>
-    <string name="step2_64bit_warning">Обнаружен 64-битный файл. Загрузчики работают только с 32-битной (x86) версией.</string>
     <string name="step2_switch_32bit">Переключить на 32-бит</string>
     <string name="step2_install_exe">Установить (.exe)</string>
     <string name="step2_add_helper">Добавить загрузчик</string>
     <string name="step2_import_folder">Импорт готовой папки</string>
 
-    <!-- Step 3: USB Cable & Launch Mode -->
-    <string name="step3_title">3. USB-кабель и режим</string>
-    <string name="step3_no_cable">USB-кабель не обнаружен. Подключите адаптер OTG или выберите режим вручную ниже.</string>
+    <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Разрешить USB</string>
     <string name="step3_ftdi_plug_order">Порядок подключения: сначала подключите USB к телефону и разрешите доступ, затем подключите к разъёму OBD-II (зажигание ВКЛ).</string>
-    <string name="step3_auto_selected">Выбран режим: %1$s</string>
+    <string name="step3_auto_selected">Авто (%1$s)</string>
     <string name="step3_mode_title">Режим запуска</string>
 
-    <!-- Step 4: Launch -->
-    <string name="step4_title">4. Запуск</string>
+    <!-- Launch controls -->
     <string name="step4_launch">Запустить</string>
-    <string name="step4_running">Выполняется...</string>
     <string name="step4_stop">Остановить сессию</string>
-    <string name="step4_req_runtime">Кнопка недоступна: сначала выполните шаг 1 (установите движок).</string>
-    <string name="step4_req_software">Кнопка недоступна: сначала выполните шаг 2 (установите .exe или папку программы).</string>
-    <string name="step4_req_busy">Сессия уже запущена. Дождитесь завершения или нажмите «Остановить сессию».</string>
 
     <!-- Guided Instructions -->
     <string name="guide_title">Пошаговая инструкция</string>
@@ -86,7 +75,7 @@
     <string name="guide_step2">2. На шаге 2 нажмите «Установить (.exe)» и выберите установщик (32-битные файлы извлекаются автоматически) либо «Импорт готовой папки».</string>
     <string name="guide_step3">3. Если для кабеля нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
     <string name="guide_step4">4. Подключите кабель OTG к телефону, подтвердите доступ к USB, подключитесь к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
-    <string name="guide_step5">5. Русские сборки (RUS): кодировка CP1251 включается автоматически по Code-RUS.dat или Labels/RUS (или принудительно в Настройках).</string>
+    <string name="guide_step5">5. Русские сборки (RUS): кодировка CP1251 включается автоматически по Code-RUS.dat или Labels/RUS.</string>
 
     <!-- Enum labels & descriptions -->
     <string name="mode_auto_title">Авто</string>
@@ -99,12 +88,6 @@
     <string name="mode_hid_desc">Для кабелей STM32 USB-HID (0483:A0CB) с загрузчиком VIIPlusLoader.</string>
 
     <string name="backend_bionic_label">Нативный Bionic ARM64EC</string>
-    <string name="backend_bionic_desc">Прямой Android Bionic Wine 11.18 без Debian rootfs, со встроенным USB HID и выбором транслятора.</string>
-
-    <string name="translator_wowbox64_label">WowBox64</string>
-    <string name="translator_fexcore_label">FEXCore</string>
-    <string name="translator_desc_wowbox64">Запасной вариант Box64 PE для прямого запуска EXE (загрузчики автоматически используют FEXCore).</string>
-    <string name="translator_desc_fexcore">Основной транслятор CPU (libwow64fex.dll + libarm64ecfex.dll) для загрузчиков и прямого запуска.</string>
 
     <string name="locale_auto_label">Авто</string>
     <string name="locale_auto_desc">Определяет русскую сборку автоматически (CP1251); для остальных использует CP1252.</string>
@@ -120,64 +103,44 @@
     <string name="diag_usb_label">USB-трафик</string>
     <string name="diag_usb_desc">Записывает hex-дампы пакетов USB, смену параметров FTDI и события HID.</string>
 
-    <string name="x11_auto_label">Авто</string>
-    <string name="x11_lorie_label">Встроенный экран</string>
-    <string name="x11_termux_label">Termux:X11</string>
+    <string name="wallpaper_default_label">Силуэт авто</string>
+    <string name="wallpaper_custom_label">Своё фото</string>
+    <string name="wallpaper_black_label">Чёрный фон</string>
 
-    <!-- Display Screen -->
+    <!-- Embedded X11 Toolbar -->
+    <string name="display_tools">Меню</string>
     <string name="display_keyboard">Клавиатура</string>
-    <string name="display_tap_click">Касание</string>
     <string name="display_touch_mode">Экран</string>
     <string name="display_trackpad_mode">Тачпад</string>
     <string name="display_right_click">ПКМ</string>
     <string name="display_zoom_reset">Сброс</string>
     <string name="display_stop">Стоп</string>
-    <string name="display_header_running">Программа запущена</string>
-    <string name="display_header_idle">Экран</string>
-    <string name="display_state_running">Сессия активна</string>
-    <string name="display_state_idle">Экран готов</string>
-    <string name="display_builtin_active">Встроенный экран X11 активен. Нажмите ниже, чтобы открыть окно на весь экран.</string>
-    <string name="display_builtin_idle">Запустите программу на вкладке «Главная», чтобы открыть встроенный экран X11.</string>
     <string name="display_open_builtin">Открыть экран</string>
-    <string name="display_open_termux_fallback">Открыть в Termux:X11</string>
-    <string name="display_hint_no_termux">Установите Termux:X11 для отображения окон Windows-программы.</string>
-    <string name="display_hint_active">Окно открыто в Termux:X11. Нажмите ниже, чтобы переключиться на него.</string>
-    <string name="display_hint_idle">Запустите программу на вкладке «Главная», затем откройте окно здесь.</string>
-    <string name="display_open_termux">Открыть экран</string>
 
     <!-- Settings Screen -->
-    <string name="settings_general_title">Основные</string>
+    <string name="settings_general_title">Экран и сеть</string>
     <string name="settings_screen_size">Размер окна</string>
     <string name="settings_fullscreen">Полный экран</string>
-    <string name="settings_app_language">Язык и кодировка</string>
+    <string name="settings_fullscreen_hint">Полный экран не даёт окнам и уведомлениям прятаться за главным окном. Фиксированные размеры запускаются на виртуальном рабочем столе.</string>
+    <string name="settings_wallpaper_title">Фоновые обои</string>
+    <string name="settings_wallpaper_custom_saved">Выбрано своё изображение.</string>
+    <string name="settings_wallpaper_custom_none">Изображение ещё не выбрано.</string>
+    <string name="settings_wallpaper_choose">Выбрать фото</string>
     <string name="settings_allow_net_title">Разрешить проверку обновлений</string>
     <string name="settings_allow_net_desc">По умолчанию заблокировано для защиты кабелей. Включайте только для оригинальных адаптеров.</string>
 
-    <string name="settings_runtime_title">Движок совместимости</string>
-    <string name="settings_runtime_ready">Выбранный движок (%1$s) установлен и готов к работе.</string>
-    <string name="settings_runtime_missing">Выбранный движок (%1$s) ещё не установлен.</string>
+    <string name="settings_software_engine_title">Программа и движок</string>
+    <string name="settings_storage_used">Занято памяти: %1$d МБ</string>
+    <string name="settings_runtime_ready">Движок (%1$s) установлен и готов к работе.</string>
+    <string name="settings_runtime_missing">Движок (%1$s) ещё не установлен.</string>
     <string name="settings_runtime_repair">Переустановить</string>
     <string name="settings_runtime_install">Установить</string>
     <string name="settings_runtime_import">Импорт архива</string>
 
     <string name="settings_advanced_title">Расширенные настройки</string>
-    <string name="settings_advanced_desc">Транслятор CPU, уровень логов, режим экрана и Shizuku</string>
-    <string name="settings_engine_mode">Архитектура движка</string>
-    <string name="settings_cpu_translator">Транслятор CPU (Bionic)</string>
-    <string name="settings_safe_dynarec_title">Режим совместимости</string>
-    <string name="settings_safe_dynarec_desc">Усиленный порядок памяти Box64 при зависаниях загрузчика.</string>
-    <string name="settings_interpreter_title">Режим интерпретатора</string>
-    <string name="settings_interpreter_desc">Отключает JIT (очень медленно; только для отладки сбоев).</string>
+    <string name="settings_advanced_desc">Кодировка программы, уровень логов и фоновая работа</string>
+    <string name="settings_app_language">Кодировка Windows-программы</string>
     <string name="settings_log_level">Уровень логов</string>
-    <string name="settings_screen_mode">Режим экрана</string>
-    <string name="settings_screen_lorie_ok">Встроенная библиотека X11 доступна.</string>
-    <string name="settings_screen_termux_only">Используется внешнее приложение Termux:X11.</string>
-    <string name="settings_shizuku_title">Защита от выгрузки (Shizuku)</string>
-    <string name="settings_shizuku_not_installed">Опционально: установите Shizuku, если Android закрывает процессы в фоне.</string>
-    <string name="settings_shizuku_not_running">Shizuku установлен, но не запущен. Активируйте через отладку по Wi-Fi.</string>
-    <string name="settings_shizuku_needs_perm">Shizuku активен. Нажмите ниже для выдачи прав и снятия лимита процессов.</string>
-    <string name="settings_shizuku_ready">Разрешение Shizuku получено.</string>
-    <string name="settings_shizuku_apply">Применить фикс фона</string>
     <string name="settings_battery_title">Работа в фоне без ограничений</string>
     <string name="settings_battery_ok">Оптимизация батареи для VagWine отключена (рекомендуется для автомагнитол Android).</string>
     <string name="settings_battery_needed">Отключите контроль активности, чтобы автомагнитолы (FYT/Teyes/TS10) не закрывали USB-сессию.</string>
