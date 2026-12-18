@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.WallpaperMode
+import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)

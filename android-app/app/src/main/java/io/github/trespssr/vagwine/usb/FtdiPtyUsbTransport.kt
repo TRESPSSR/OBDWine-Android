@@ -26,14 +26,6 @@ class FtdiPtyUsbTransport {
     private var com1Symlink: File? = null
     private var threads: List<Thread> = emptyList()
 
-class FtdiPtyUsbTransport {
-    private val running = AtomicBoolean(false)
-    private var connection: UsbDeviceConnection? = null
-    private var port: UsbSerialPort? = null
-    private var ptyHandle: PtyHandle? = null
-    private var com1Symlink: File? = null
-    private var threads: List<Thread> = emptyList()
-
     val slavePath: String?
         get() = ptyHandle?.slavePath
 
