@@ -41,6 +41,8 @@ android {
             storePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
             keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "vagwine"
             keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 
@@ -64,6 +66,11 @@ android {
 
     androidResources {
         noCompress += "xz"
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildTypes {
