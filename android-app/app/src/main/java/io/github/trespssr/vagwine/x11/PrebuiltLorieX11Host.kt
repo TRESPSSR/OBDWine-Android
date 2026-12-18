@@ -45,7 +45,6 @@ object PrebuiltLorieX11Host : X11Host {
         val tmpDir = tmpDirFor(appContext).apply { mkdirs() }
         val sockDir = socketDirFor(appContext).apply { mkdirs() }
         val sockFile = File(sockDir, "X$displayNumber")
-        val lockFile = File(tmpDir, ".X$displayNumber-lock")
 
         ensureBoundToX11Service(appContext)
 
@@ -58,8 +57,6 @@ object PrebuiltLorieX11Host : X11Host {
                 startedByUs = true,
             )
         }
-        runCatching { sockFile.delete() }
-        runCatching { lockFile.delete() }
         runCatching { Os.chmod(tmpDir.absolutePath, 0b111_111_111) }
         runCatching { Os.chmod(sockDir.absolutePath, 0b111_111_111) }
 
@@ -79,8 +76,8 @@ object PrebuiltLorieX11Host : X11Host {
         }
 
         onLog("Starting embedded libXlorie (:x11) on :$displayNumber (${sockFile.absolutePath})...")
-        repeat(35) {
-            if (sockFile.exists()) {
+        repeat(50) {
+            if (sockFile.exists() && isUnixSocketAlive(sockFile)) {
                 onLog("Embedded :x11 socket ready at ${sockFile.absolutePath}")
                 return X11Session(
                     backendName = backendName,

@@ -6,6 +6,7 @@ import com.termux.x11.CmdEntryPoint
 import io.github.trespssr.vagwine.model.WallpaperMode
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Coordinates the embedded `libXlorie.so` X11 server inside the `:x11` process and holds
@@ -30,6 +31,8 @@ object EmbeddedX11Runtime {
 
     @Volatile
     var serverStarted: Boolean = false
+
+    val serverStartClaimed: AtomicBoolean = AtomicBoolean(false)
 
     fun persistUsbBanner(context: Context, label: String, connected: Boolean) {
         runCatching {

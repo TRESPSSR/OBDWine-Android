@@ -366,7 +366,8 @@ object WineRuntimeUtils {
                     val mode = entry.mode and 0b111_111_111
                     val executable = (mode and 0b001_000_000) != 0 ||
                         relPath.startsWith("bin/") ||
-                        relPath.endsWith(".so")
+                        relPath.endsWith(".so") ||
+                        relPath.contains(".so.")
                     setFileMode(outFile, executable)
                 }
             }

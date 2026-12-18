@@ -20,7 +20,8 @@ import java.io.File
 class EmbeddedX11Service : Service() {
     private val localBinder = Binder()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var pendingExitRunnable: Runnable? = null
+    @Volatile
+    private var stopping = false
 
     override fun onBind(intent: Intent?): IBinder = localBinder
 
@@ -28,8 +29,9 @@ class EmbeddedX11Service : Service() {
         when (intent?.action) {
             ACTION_STOP -> stopEmbeddedServer()
             ACTION_START -> {
-                pendingExitRunnable?.let { mainHandler.removeCallbacks(it) }
-                pendingExitRunnable = null
+                if (stopping) {
+                    return START_NOT_STICKY
+                }
                 val displayNum = intent.getIntExtra(EXTRA_DISPLAY_NUM, 0)
                 val tmpDirPath = intent.getStringExtra(EXTRA_TMP_DIR)
                     ?: File(cacheDir, "tmp").absolutePath
@@ -45,8 +47,13 @@ class EmbeddedX11Service : Service() {
         tmpDirPath: String,
         customLibPath: String?,
     ) {
+        if (stopping) return
         val sockFile = File(tmpDirPath, ".X11-unix/X$displayNumber")
-        if (EmbeddedX11Runtime.serverStarted && EmbeddedX11Runtime.cmdEntryPoint != null && sockFile.exists()) {
+        if (EmbeddedX11Runtime.serverStarted && EmbeddedX11Runtime.cmdEntryPoint != null) {
+            sendBroadcast(Intent(EmbeddedX11Runtime.ACTION_X11_READY).setPackage(packageName))
+            return
+        }
+        if (!EmbeddedX11Runtime.serverStartClaimed.compareAndSet(false, true)) {
             return
         }
 
@@ -62,6 +69,7 @@ class EmbeddedX11Service : Service() {
         }
         if (xkbDir == null) {
             Log.e(TAG, "XKB data missing; Xlorie server cannot initialize keyboard layout")
+            EmbeddedX11Runtime.serverStartClaimed.set(false)
             return
         }
 
@@ -74,11 +82,12 @@ class EmbeddedX11Service : Service() {
             CmdEntryPoint.ensureLoaded()
         }.onFailure { err ->
             Log.e(TAG, "Failed to prepare Xlorie environment: ${err.message}", err)
+            EmbeddedX11Runtime.serverStartClaimed.set(false)
             return
         }
 
         mainHandler.post {
-            if (EmbeddedX11Runtime.serverStarted && sockFile.exists()) {
+            if (stopping || EmbeddedX11Runtime.serverStarted || EmbeddedX11Runtime.cmdEntryPoint != null) {
                 return@post
             }
             runCatching {
@@ -94,14 +103,17 @@ class EmbeddedX11Service : Service() {
                     )
                 } else {
                     Log.e(TAG, "CmdEntryPoint.start returned false")
+                    EmbeddedX11Runtime.serverStartClaimed.set(false)
                 }
             }.onFailure { err ->
                 Log.e(TAG, "CmdEntryPoint.start threw: ${err.message}", err)
+                EmbeddedX11Runtime.serverStartClaimed.set(false)
             }
         }
     }
 
     private fun stopEmbeddedServer() {
+        stopping = true
         val displayNum = EmbeddedX11Runtime.activeDisplayNumber
         EmbeddedX11Runtime.serverStarted = false
         EmbeddedX11Runtime.cmdEntryPoint = null
@@ -109,13 +121,7 @@ class EmbeddedX11Service : Service() {
         runCatching { File(tmpDir, ".X11-unix/X$displayNum").delete() }
         runCatching { File(tmpDir, ".X$displayNum-lock").delete() }
         stopSelf()
-        pendingExitRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingExitRunnable = Runnable {
-            pendingExitRunnable = null
-            System.exit(0)
-        }.also { runnable ->
-            mainHandler.postDelayed(runnable, 120L)
-        }
+        mainHandler.postDelayed({ System.exit(0) }, 50L)
     }
 
     companion object {
