@@ -110,7 +110,11 @@ object SixStageProbeRunner {
         val realBinary = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exe")
             ?: WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exeL")
             ?: appDirFile.listFiles()?.firstOrNull {
-                it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !WineRuntimeUtils.isInstallerExeName(it.name)
+                val lower = it.name.lowercase(Locale.US)
+                it.isFile && lower.endsWith(".exe") &&
+                    !lower.contains("installer") &&
+                    !lower.contains("setup") &&
+                    !lower.contains("uninst")
             }
         val realPe = realBinary?.let { PeHeaderParser.parseEntryPage(it) }
         val syntheticPe = PeHeaderParser.parseEntryPage(syntheticPe32Sample())

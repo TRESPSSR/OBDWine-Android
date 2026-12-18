@@ -180,7 +180,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         wineArgs = wineArgs,
         workingDir = workingDir,
         displayNumber = displayNumber,
-        x11SocketDir = x1SocketDir,
+        x11SocketDir = x11SocketDir,
         hidSocketPath = hidSocketPath,
         ftdiBrokerPort = ftdiBrokerPort,
         ftdiSessionTokenHex = ftdiSessionTokenHex,
