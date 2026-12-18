@@ -34,6 +34,14 @@ class HidBrokerProtocolTest {
         assertEquals(HidBrokerProtocol.OP_GET_NAME, op)
         assertEquals(128, arg)
 
+        assertEquals(7, HidBrokerProtocol.OP_GET_MANUFACTURER)
+        assertEquals(8, HidBrokerProtocol.OP_GET_SERIAL)
+        assertEquals(9, HidBrokerProtocol.OP_GET_VERSION)
+        val verBytes = HidBrokerProtocol.encodeVersion(0x0214)
+        assertEquals(2, verBytes.size)
+        assertEquals(0x14.toByte(), verBytes[0])
+        assertEquals(0x02.toByte(), verBytes[1])
+
         val frame = HidBrokerProtocol.encodeDataFrame(byteArrayOf(0xAA.toByte(), 0x55, 0x01))
         assertEquals(5, frame.size)
         assertEquals(3, HidBrokerProtocol.decodeDataFrameLength(frame))

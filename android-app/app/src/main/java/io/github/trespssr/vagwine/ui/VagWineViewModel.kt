@@ -1,6 +1,7 @@
 package io.github.trespssr.vagwine.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class VagWineViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
@@ -159,12 +161,35 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun launchSession() {
+    fun launchSession(launcherContext: Context = appContext) {
+        val currentSettings = _settings.value
         LogRepository.append(
             "ui",
-            "Launch requested (mode=${_settings.value.launchMode.id}, screen=${_settings.value.geometryPreset.ifBlank { "fullscreen" }}, wallpaper=${_settings.value.wallpaperMode.id})",
+            "Launch requested (mode=${currentSettings.launchMode.id}, screen=${currentSettings.geometryPreset.ifBlank { "fullscreen" }}, wallpaper=${currentSettings.wallpaperMode.id})",
         )
-        VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_LAUNCH)
+        viewModelScope.launch(Dispatchers.IO) {
+            val devs = androidUsb.findMatchingUsbDevices()
+            for (dev in devs) {
+                if (!androidUsb.hasPermission(dev)) {
+                    val ok = UsbPermissionHelper.ensurePermission(launcherContext, dev)
+                    LogRepository.append(
+                        "usb",
+                        "USB permission %04x:%04x -> %s".format(
+                            dev.vendorId,
+                            dev.productId,
+                            if (ok) "GRANTED" else "DENIED",
+                        ),
+                    )
+                }
+            }
+            _cables.value = cableDetector.detectAll()
+            EmbeddedX11Runtime.persistGeometryPreset(appContext, currentSettings.geometryPreset)
+            EmbeddedX11Runtime.persistWallpaperConfig(appContext, currentSettings.wallpaperMode)
+            VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_LAUNCH)
+            withContext(Dispatchers.Main) {
+                PrebuiltLorieX11Host.bringToForeground(launcherContext)
+            }
+        }
     }
 
     fun killSession() {

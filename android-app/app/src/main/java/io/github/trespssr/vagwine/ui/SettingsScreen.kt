@@ -36,6 +36,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.trespssr.vagwine.R
+import io.github.trespssr.vagwine.core.OemDeviceHints
+import io.github.trespssr.vagwine.core.OemFamily
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.DiagnosticPreset
@@ -402,6 +404,25 @@ fun SettingsScreen(
                             onClick = onRequestIgnoreBatteryOptimizations,
                         ) {
                             Text(stringResource(R.string.settings_battery_action), maxLines = 1, softWrap = false)
+                        }
+                        val oemFamily = OemDeviceHints.detect()
+                        if (oemFamily == OemFamily.ONEPLUS_OPLUS) {
+                            Text(
+                                text = stringResource(R.string.oem_oneplus_otg_tip),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = { OemDeviceHints.openOtgOrUsbSettings(context) },
+                            ) {
+                                Text(stringResource(R.string.settings_oem_otg_action), maxLines = 1, softWrap = false)
+                            }
+                        } else if (oemFamily == OemFamily.XIAOMI || oemFamily == OemFamily.HUAWEI) {
+                            Text(
+                                text = stringResource(R.string.settings_oem_xiaomi_huawei_tip),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

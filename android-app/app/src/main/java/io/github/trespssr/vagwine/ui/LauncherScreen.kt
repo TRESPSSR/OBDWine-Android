@@ -49,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.CableDetector
+import io.github.trespssr.vagwine.core.OemDeviceHints
+import io.github.trespssr.vagwine.core.OemFamily
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.CableInfo
@@ -292,6 +294,13 @@ private fun DailyDashboardView(
                     text = stringResource(R.string.step3_ftdi_plug_order),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (firstCable != null && OemDeviceHints.detect() == OemFamily.ONEPLUS_OPLUS) {
+                Text(
+                    text = stringResource(R.string.oem_oneplus_otg_tip),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

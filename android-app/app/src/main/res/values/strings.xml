@@ -177,4 +177,7 @@
     <string name="files_truncated_notice">Showing first 256 KB only. Use Save or Share for the full file.</string>
     <string name="files_delete_title">Delete File?</string>
     <string name="files_delete_confirm">Delete %1$s from the Wine prefix?</string>
+    <string name="oem_oneplus_otg_tip">OnePlus / OPPO OTG: active USB keepalive is enabled. Turn on OTG Connection and disable battery optimization to prevent 10-minute auto-shutoff.</string>
+    <string name="settings_oem_otg_action">Open OTG / System Settings</string>
+    <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: allow Autostart, set Battery to Unrestricted, and allow Pop-up Windows if prompted.</string>
 </resources>

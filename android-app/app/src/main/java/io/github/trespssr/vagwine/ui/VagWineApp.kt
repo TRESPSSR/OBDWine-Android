@@ -134,8 +134,8 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onPickInstallerExe = { installerPicker.launch(arrayOf("*/*")) },
                     onPickLoaderExe = { loaderPicker.launch(arrayOf("*/*")) },
                     onConvertTo32Bit = onSwitch32Bit,
-                    onLaunch = viewModel::launchSession,
-                    onOpenDisplay = viewModel::openEmbeddedDisplay,
+                    onLaunch = { viewModel.launchSession(context) },
+                    onOpenDisplay = { PrebuiltLorieX11Host.bringToForeground(context) },
                     onKill = viewModel::killSession,
                 )
                 1 -> SettingsScreen(

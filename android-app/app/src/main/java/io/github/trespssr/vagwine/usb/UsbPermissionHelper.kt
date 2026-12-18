@@ -10,6 +10,11 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 object UsbPermissionHelper {
@@ -47,12 +52,22 @@ object UsbPermissionHelper {
             context,
             receiver,
             IntentFilter(ACTION_USB_PERMISSION),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
+        val pollJob = CoroutineScope(Dispatchers.IO).launch {
+            while (isActive && !deferred.isCompleted) {
+                if (manager.hasPermission(device)) {
+                    deferred.complete(true)
+                    break
+                }
+                delay(300L)
+            }
+        }
         return try {
             manager.requestPermission(device, pendingIntent)
-            withTimeoutOrNull(30_000L) { deferred.await() } ?: manager.hasPermission(device)
+            withTimeoutOrNull(20_000L) { deferred.await() } ?: manager.hasPermission(device)
         } finally {
+            pollJob.cancel()
             runCatching { context.unregisterReceiver(receiver) }
         }
     }

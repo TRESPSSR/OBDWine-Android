@@ -14,6 +14,7 @@ import java.io.FileOutputStream
 object EmbeddedX11Runtime {
     const val ACTION_USB_STATUS_CHANGED = "io.github.trespssr.vagwine.x11.USB_STATUS_CHANGED"
     const val ACTION_SESSION_STOPPED = "io.github.trespssr.vagwine.x11.SESSION_STOPPED"
+    const val ACTION_X11_READY = "io.github.trespssr.vagwine.x11.READY"
     const val EXTRA_USB_LABEL = "usb_label"
     const val EXTRA_USB_CONNECTED = "usb_connected"
 

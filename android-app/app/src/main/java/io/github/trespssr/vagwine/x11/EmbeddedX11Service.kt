@@ -89,6 +89,9 @@ class EmbeddedX11Service : Service() {
                     EmbeddedX11Runtime.activeDisplayNumber = displayNumber
                     EmbeddedX11Runtime.serverStarted = true
                     Log.i(TAG, "Embedded Xlorie started on :$displayNumber (${sockFile.absolutePath})")
+                    sendBroadcast(
+                        Intent(EmbeddedX11Runtime.ACTION_X11_READY).setPackage(packageName),
+                    )
                 } else {
                     Log.e(TAG, "CmdEntryPoint.start returned false")
                 }

@@ -44,6 +44,47 @@ object WineRuntimeUtils {
         findCaseInsensitive(dir, "VCDS.exe")?.isFile == true ||
             findCaseInsensitive(dir, "VCDS.exeL")?.isFile == true
 
+    fun isHelperExeName(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.US)
+        if (!lower.endsWith(".exe")) return false
+        if (lower == "vcds.exe" || lower == "vcds.exel" || lower == "vcds-32.exe") return false
+        if (lower.contains("installer") || lower.contains("setup") || lower.contains("uninst")) return false
+        return lower.startsWith("vcdsloader") || lower.startsWith("viiplusloader") || lower.contains("loader")
+    }
+
+    fun findSerialHelperExe(appDir: File): File? {
+        if (!appDir.isDirectory) return null
+        findCaseInsensitive(appDir, "VCDSLoader.exe")?.takeIf { it.isFile }?.let { return it }
+        val exeFiles = appDir.listFiles()?.filter { it.isFile && isHelperExeName(it.name) }.orEmpty()
+        return exeFiles
+            .filter { it.name.lowercase(Locale.US).startsWith("vcdsloader") }
+            .maxByOrNull { it.lastModified() }
+            ?: exeFiles
+                .filter { !it.name.lowercase(Locale.US).startsWith("viiplusloader") }
+                .maxByOrNull { it.lastModified() }
+    }
+
+    fun findHidHelperExe(prefixDir: File, appDir: File): File? {
+        val searchDirs = listOf(
+            File(prefixDir, "drive_c/Program Files (x86)/VIIPlusLoader"),
+            File(prefixDir, "drive_c/Program Files/VIIPlusLoader"),
+            File(prefixDir, "drive_c/VIIPlusLoader"),
+            appDir,
+        )
+        for (dir in searchDirs) {
+            findCaseInsensitive(dir, "VIIPlusLoader.exe")?.takeIf { it.isFile }?.let { return it }
+        }
+        val variants = searchDirs.flatMap { dir ->
+            if (!dir.isDirectory) emptyList()
+            else dir.listFiles()?.filter {
+                it.isFile &&
+                    isHelperExeName(it.name) &&
+                    it.name.lowercase(Locale.US).startsWith("viiplusloader")
+            }.orEmpty()
+        }
+        return variants.maxByOrNull { it.lastModified() }
+    }
+
     fun resolveNoDynarecForDir(vcdsDir: File): String? {
         val vcdsBin = findCaseInsensitive(vcdsDir, "VCDS.exe")
             ?: findCaseInsensitive(vcdsDir, "VCDS.exeL")

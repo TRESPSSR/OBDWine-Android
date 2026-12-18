@@ -146,8 +146,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         env["XDG_CACHE_HOME"] = fexCache.absolutePath
         env["FEX_MULTIBLOCK"] = "1"
         env["FEX_TSOENABLED"] = "1"
-        env["FEX_HALFBARRIERTSOENABLED"] = "1"
-        env["FEX_ENABLECODECACHINGWIP"] = "1"
+        env["FEX_HALFBARRIERTSOENABLED"] = "0"
         if (settings.diagnosticPreset == DiagnosticPreset.LOADER_CRASH) {
             env["FEX_OUTPUTLOG"] = "stderr"
         }
@@ -280,17 +279,11 @@ object BionicArm64ecEngine : RuntimeEngine {
             } else {
                 val chosen = when (effectiveMode) {
                     LaunchMode.HID_HELPER -> {
-                        listOf(
-                            File(prefixDir, "drive_c/Program Files (x86)/VIIPlusLoader"),
-                            File(prefixDir, "drive_c/Program Files/VIIPlusLoader"),
-                            File(prefixDir, "drive_c/VIIPlusLoader"),
-                            appDir,
-                        ).firstNotNullOfOrNull {
-                            WineRuntimeUtils.findCaseInsensitive(it, "VIIPlusLoader.exe")
-                        } ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDSLoader.exe")
+                        WineRuntimeUtils.findHidHelperExe(prefixDir, appDir)
+                            ?: WineRuntimeUtils.findSerialHelperExe(appDir)
                     }
                     LaunchMode.SERIAL_HELPER -> {
-                        WineRuntimeUtils.findCaseInsensitive(appDir, "VCDSLoader.exe")
+                        WineRuntimeUtils.findSerialHelperExe(appDir)
                     }
                     else -> null
                 } ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exe")
@@ -318,7 +311,10 @@ object BionicArm64ecEngine : RuntimeEngine {
             }
 
             val lower = targetExe.name.lowercase(Locale.US)
-            val isLoader = lower == "vcdsloader.exe" || lower == "viiplusloader.exe"
+            val isLoader = WineRuntimeUtils.isHelperExeName(targetExe.name)
+            if (isLoader) {
+                onLog("[bionic] Resolved helper executable: ${targetExe.absolutePath}")
+            }
             if (effectiveMode == LaunchMode.DIRECT_EXE &&
                 ftdiBrokerPort != null &&
                 ftdiBrokerPort > 0 &&

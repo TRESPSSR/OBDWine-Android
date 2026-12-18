@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/dlls/winebus.sys/bus_android_usb.c
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,539 @@
 +/*
 + * WineBus backend for Android UsbManager Unix socket HID broker
 + *
@@ -76,12 +76,15 @@ index 0000000..1111111
 +#define ANDROID_HID_ROLE_CONTROL 'C'
 +#define ANDROID_HID_ROLE_ACK     'K'
 +
-+#define ANDROID_HID_OP_GET_INFO    1
-+#define ANDROID_HID_OP_GET_RDESC   2
-+#define ANDROID_HID_OP_GET_NAME    3
-+#define ANDROID_HID_OP_WRITE_OUT   4
-+#define ANDROID_HID_OP_SET_FEATURE 5
-+#define ANDROID_HID_OP_GET_FEATURE 6
++#define ANDROID_HID_OP_GET_INFO         1
++#define ANDROID_HID_OP_GET_RDESC        2
++#define ANDROID_HID_OP_GET_NAME         3
++#define ANDROID_HID_OP_WRITE_OUT        4
++#define ANDROID_HID_OP_SET_FEATURE      5
++#define ANDROID_HID_OP_GET_FEATURE      6
++#define ANDROID_HID_OP_GET_MANUFACTURER 7
++#define ANDROID_HID_OP_GET_SERIAL       8
++#define ANDROID_HID_OP_GET_VERSION      9
 +
 +struct android_hid_device
 +{
@@ -316,30 +319,19 @@ index 0000000..1111111
 +{
 +    struct android_hid_device *impl = impl_from_unix_device(iface);
 +    unsigned int length = packet->reportBufferLen;
-+    BYTE buf[4096];
-+    const BYTE *send_buf = packet->reportBuffer;
-+    unsigned int send_len = length;
 +    int32_t status = -1;
 +    int ok;
 +
-+    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length >= sizeof(buf))
++    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length > 4096)
 +    {
 +        io->Information = 0;
 +        io->Status = STATUS_UNSUCCESSFUL;
 +        return;
 +    }
 +
-+    if (packet->reportId == 0 && (length == 0 || packet->reportBuffer[0] != 0))
-+    {
-+        buf[0] = 0;
-+        if (length > 0) memcpy(buf + 1, packet->reportBuffer, length);
-+        send_buf = buf;
-+        send_len = length + 1;
-+    }
-+
 +    pthread_mutex_lock(&impl->lock);
-+    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_SET_FEATURE, (uint32_t)send_len,
-+                         send_buf, send_len, &status, NULL, 0, NULL);
++    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_SET_FEATURE, (uint32_t)length,
++                         packet->reportBuffer, length, &status, NULL, 0, NULL);
 +    pthread_mutex_unlock(&impl->lock);
 +
 +    if (ok == 0 && status >= 0)
@@ -374,7 +366,10 @@ index 0000000..1111111
 +    struct android_hid_device *impl;
 +    struct device_desc desc;
 +    BYTE raw_info[8];
++    BYTE ver_le[2];
 +    char name_utf8[256];
++    char mfg_utf8[256];
++    char ser_utf8[256];
 +    BYTE rdesc_tmp[4096];
 +    int32_t status = 0;
 +    uint32_t rlen = 0;
@@ -423,10 +418,31 @@ index 0000000..1111111
 +    }
 +
 +    memset(name_utf8, 0, sizeof(name_utf8));
-+    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_NAME, 0, NULL, 0, &status, (BYTE *)name_utf8, sizeof(name_utf8) - 1, &rlen) == 0 && rlen > 0)
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_NAME, 0, NULL, 0, &status, (BYTE *)name_utf8, sizeof(name_utf8) - 1, &rlen) == 0 && status >= 0 && rlen > 0)
 +    {
 +        name_utf8[min(rlen, (uint32_t)(sizeof(name_utf8) - 1))] = 0;
 +        ntdll_umbstowcs(name_utf8, strlen(name_utf8) + 1, desc.product, ARRAY_SIZE(desc.product));
++    }
++
++    memset(mfg_utf8, 0, sizeof(mfg_utf8));
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_MANUFACTURER, 0, NULL, 0, &status, (BYTE *)mfg_utf8, sizeof(mfg_utf8) - 1, &rlen) == 0 && status >= 0 && rlen > 0)
++    {
++        mfg_utf8[min(rlen, (uint32_t)(sizeof(mfg_utf8) - 1))] = 0;
++        ntdll_umbstowcs(mfg_utf8, strlen(mfg_utf8) + 1, desc.manufacturer, ARRAY_SIZE(desc.manufacturer));
++    }
++
++    memset(ser_utf8, 0, sizeof(ser_utf8));
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_SERIAL, 0, NULL, 0, &status, (BYTE *)ser_utf8, sizeof(ser_utf8) - 1, &rlen) == 0 && status >= 0 && rlen > 0)
++    {
++        ser_utf8[min(rlen, (uint32_t)(sizeof(ser_utf8) - 1))] = 0;
++        ntdll_umbstowcs(ser_utf8, strlen(ser_utf8) + 1, desc.serialnumber, ARRAY_SIZE(desc.serialnumber));
++    }
++
++    memset(ver_le, 0, sizeof(ver_le));
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_VERSION, 0, NULL, 0, &status, ver_le, sizeof(ver_le), &rlen) == 0 && status >= 0 && rlen >= 2)
++    {
++        uint16_t bcd = (uint16_t)ver_le[0] | ((uint16_t)ver_le[1] << 8);
++        if (bcd != 0) desc.version = bcd;
 +    }
 +
 +    rlen = 0;
@@ -464,7 +480,7 @@ index 0000000..1111111
 +    pthread_mutex_init(&impl->lock, NULL);
 +    active_android_device = impl;
 +
-+    TRACE("Registered Android USB HID device vid=%04x pid=%04x rdesc=%uB\n", desc.vid, desc.pid, impl->rdesc_len);
++    TRACE("Registered Android USB HID device vid=%04x pid=%04x ver=%04x rdesc=%uB\n", desc.vid, desc.pid, desc.version, impl->rdesc_len);
 +    bus_event_queue_device_created(&android_event_queue, &impl->unix_device, &desc);
 +    return STATUS_SUCCESS;
 +}

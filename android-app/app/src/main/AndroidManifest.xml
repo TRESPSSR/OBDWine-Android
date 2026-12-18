@@ -52,6 +52,7 @@
             android:name=".x11.EmbeddedX11Activity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:exported="false"
+            android:launchMode="singleTop"
             android:process=":x11"
             android:screenOrientation="unspecified" />
 

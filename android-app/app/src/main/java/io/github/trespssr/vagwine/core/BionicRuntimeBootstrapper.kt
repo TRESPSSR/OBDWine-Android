@@ -76,12 +76,6 @@ object BionicRuntimeBootstrapper {
         }
         val prefixDir = winePrefixDir(context, settings)
         val appDirFile = resolveVcdsDir(context, settings)
-        val hidHelperDirs = listOf(
-            File(prefixDir, "drive_c/Program Files (x86)/VIIPlusLoader"),
-            File(prefixDir, "drive_c/Program Files/VIIPlusLoader"),
-            File(prefixDir, "drive_c/VIIPlusLoader"),
-            appDirFile,
-        )
         val primaryExeFile = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exe")
         val backupExeFile = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exeL")
         val parsedExe = (primaryExeFile ?: backupExeFile)?.let { PeHeaderParser.parseEntryPage(it) }
@@ -95,10 +89,8 @@ object BionicRuntimeBootstrapper {
             appDir = appDirFile.absolutePath,
             hasPrimaryExe = primaryExeFile != null,
             hasBackupExe = backupExeFile != null,
-            hasSerialHelper = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDSLoader.exe") != null,
-            hasHidHelper = hidHelperDirs.any {
-                WineRuntimeUtils.findCaseInsensitive(it, "VIIPlusLoader.exe") != null
-            },
+            hasSerialHelper = WineRuntimeUtils.findSerialHelperExe(appDirFile) != null,
+            hasHidHelper = WineRuntimeUtils.findHidHelperExe(prefixDir, appDirFile) != null,
             primaryExeIs64Bit = parsedExe?.is64Bit ?: false,
             bundledInstallerPath = installerFile?.absolutePath ?: "",
         )

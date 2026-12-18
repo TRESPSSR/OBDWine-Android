@@ -6,11 +6,13 @@
     <usb-device vendor-id="1027" product-id="64035" /> <!-- 0x0403:0xFA23 -->
     <usb-device vendor-id="1027" product-id="64037" /> <!-- 0x0403:0xFA25 -->
     <usb-device vendor-id="1027" product-id="64048" /> <!-- 0x0403:0xFA30 -->
+    <usb-device vendor-id="1027" product-id="64046" /> <!-- 0x0403:0xFA2E -->
     <usb-device vendor-id="1027" product-id="24577" /> <!-- 0x0403:0x6001 -->
 
     <!-- STM32 USB-HID adapters (vendor-id="1155" == 0x0483) -->
     <usb-device vendor-id="1155" product-id="41163" /> <!-- 0x0483:0xA0CB -->
     <usb-device vendor-id="1155" product-id="40975" /> <!-- 0x0483:0xA00F -->
+    <usb-device vendor-id="1155" product-id="22352" /> <!-- 0x0483:0x5750 -->
 
     <!-- Generic USB HID class 0x03 fallback -->
     <usb-device class="3" />

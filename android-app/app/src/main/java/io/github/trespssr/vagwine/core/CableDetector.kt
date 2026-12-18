@@ -23,6 +23,16 @@ object CableCatalog {
             mode = LaunchMode.HID_HELPER,
             defaultName = "STM32 USB-HID Bootloader",
         ),
+        (0x0483 to 0x5750) to CableSpec(
+            type = CableType.STM32_HID,
+            mode = LaunchMode.HID_HELPER,
+            defaultName = "STM32 Custom USB-HID Interface",
+        ),
+        (0x0403 to 0xFA2E) to CableSpec(
+            type = CableType.STM32_HID,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Ross-Tech HEX-NET / HEX-V2 (HID)",
+        ),
         (0x0403 to 0xFA24) to CableSpec(
             type = CableType.FTDI_SERIAL,
             mode = LaunchMode.SERIAL_HELPER,

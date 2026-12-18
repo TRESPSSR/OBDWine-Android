@@ -30,10 +30,8 @@ object NsisPackageExtractor {
         "\$TEMP",
     )
 
-    fun isHelperExecutableName(fileName: String): Boolean {
-        val lower = fileName.lowercase(Locale.US)
-        return lower == "vcdsloader.exe" || lower == "viiplusloader.exe"
-    }
+    fun isHelperExecutableName(fileName: String): Boolean =
+        WineRuntimeUtils.isHelperExeName(fileName)
 
     fun hasWin32TargetInSevenZipListing(listingStdout: String): Boolean =
         listingStdout.lineSequence().any { line ->

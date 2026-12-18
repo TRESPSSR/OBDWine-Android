@@ -70,7 +70,8 @@ class EmbeddedX11Activity : MainActivity() {
     private val bgExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "vagwine-x11-bg").apply { isDaemon = true }
     }
-    private var retryConnectPosted = false
+    private var connectRetryCount = 0
+    private var connectRetryRunnable: Runnable? = null
     private var backdropBitmap: Bitmap? = null
     private var pendingHoldDragRunnable: Runnable? = null
 
@@ -96,6 +97,9 @@ class EmbeddedX11Activity : MainActivity() {
                 }
                 EmbeddedX11Runtime.ACTION_SESSION_STOPPED -> {
                     finish()
+                }
+                EmbeddedX11Runtime.ACTION_X11_READY -> {
+                    ensureConnectedToServer()
                 }
             }
         }
@@ -153,6 +157,7 @@ class EmbeddedX11Activity : MainActivity() {
         val filter = IntentFilter().apply {
             addAction(EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED)
             addAction(EmbeddedX11Runtime.ACTION_SESSION_STOPPED)
+            addAction(EmbeddedX11Runtime.ACTION_X11_READY)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(sessionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -163,6 +168,7 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     override fun onStop() {
+        cancelConnectRetry()
         runCatching { unregisterReceiver(sessionReceiver) }
         super.onStop()
     }
@@ -183,6 +189,7 @@ class EmbeddedX11Activity : MainActivity() {
         refreshBackingWallpaperView()
         val (usbLabel, usbConnected) = EmbeddedX11Runtime.readPersistedUsbBanner(this)
         updateUsbPill(usbLabel, usbConnected)
+        connectRetryCount = 0
         ensureConnectedToServer()
         lorieView.sendSurface()
         lorieView.requestFocus()
@@ -215,6 +222,7 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     override fun onDestroy() {
+        cancelConnectRetry()
         pendingHoldDragRunnable?.let { uiHandler.removeCallbacks(it) }
         pendingHoldDragRunnable = null
         bgExecutor.shutdownNow()
@@ -300,20 +308,48 @@ class EmbeddedX11Activity : MainActivity() {
         }
     }
 
+    private fun cancelConnectRetry() {
+        connectRetryRunnable?.let { uiHandler.removeCallbacks(it) }
+        connectRetryRunnable = null
+        connectRetryCount = 0
+    }
+
     private fun ensureConnectedToServer() {
-        if (lorieView.isConnected) return
+        if (isFinishing || isDestroyed) return
+        if (lorieView.isConnected) {
+            cancelConnectRetry()
+            return
+        }
         val cmd = EmbeddedX11Runtime.cmdEntryPoint
         if (cmd == null) {
-            val sock = File(PrebuiltLorieX11Host.socketDirFor(this), "X0")
-            if (sock.exists() && !retryConnectPosted) {
-                retryConnectPosted = true
-                uiHandler.postDelayed({
-                    retryConnectPosted = false
+            if (connectRetryCount == 0) {
+                runCatching {
+                    val tmpDir = PrebuiltLorieX11Host.tmpDirFor(this).apply { mkdirs() }
+                    val customLib = File(filesDir, "x11/libXlorie.so").takeIf { it.isFile && it.canRead() }
+                    startService(
+                        Intent(this, EmbeddedX11Service::class.java).apply {
+                            action = EmbeddedX11Service.ACTION_START
+                            putExtra(EmbeddedX11Service.EXTRA_DISPLAY_NUM, 0)
+                            putExtra(EmbeddedX11Service.EXTRA_TMP_DIR, tmpDir.absolutePath)
+                            if (customLib != null) {
+                                putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
+                            }
+                        },
+                    )
+                }
+            }
+            if (connectRetryCount < 40 && connectRetryRunnable == null) {
+                connectRetryCount++
+                val runnable = Runnable {
+                    connectRetryRunnable = null
                     ensureConnectedToServer()
-                }, 250L)
+                }
+                connectRetryRunnable = runnable
+                uiHandler.postDelayed(runnable, 250L)
             }
             return
         }
+        cancelConnectRetry()
         runCatching {
             val pfd = cmd.getXConnection()
             if (pfd != null) {

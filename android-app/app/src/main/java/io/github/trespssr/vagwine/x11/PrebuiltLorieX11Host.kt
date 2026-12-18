@@ -1,5 +1,6 @@
 package io.github.trespssr.vagwine.x11
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -71,7 +72,11 @@ object PrebuiltLorieX11Host : X11Host {
                 putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
             }
         }
-        appContext.startService(svcIntent)
+        runCatching {
+            appContext.startService(svcIntent)
+        }.onFailure { err ->
+            onLog("startService(EmbeddedX11Service) deferred: ${err.message}")
+        }
 
         onLog("Starting embedded libXlorie (:x11) on :$displayNumber (${sockFile.absolutePath})...")
         repeat(35) {
@@ -94,9 +99,12 @@ object PrebuiltLorieX11Host : X11Host {
 
     override fun bringToForeground(context: Context) {
         val intent = Intent(context, EmbeddedX11Activity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
     }
 
     override suspend fun stopDisplay(context: Context, session: X11Session) {

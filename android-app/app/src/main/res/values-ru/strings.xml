@@ -177,4 +177,7 @@
     <string name="files_truncated_notice">Показаны первые 256 КБ. Нажмите «Сохранить» или «Поделиться» для полного файла.</string>
     <string name="files_delete_title">Удалить файл?</string>
     <string name="files_delete_confirm">Удалить %1$s из префикса Wine?</string>
+    <string name="oem_oneplus_otg_tip">OnePlus / OPPO OTG: включено удержание USB-соединения. Включите OTG-подключение в настройках и отключите оптимизацию батареи от автовыключения через 10 мин.</string>
+    <string name="settings_oem_otg_action">Открыть настройки OTG / системы</string>
+    <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: разрешите автозапуск, выберите режим батареи «Без ограничений» и разрешите всплывающие окна.</string>
 </resources>

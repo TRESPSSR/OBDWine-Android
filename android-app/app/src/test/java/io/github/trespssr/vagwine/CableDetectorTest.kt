@@ -61,6 +61,16 @@ class CableDetectorTest {
         assertTrue(CableCatalog.isDirectFtdiD2xx(0x0403, 0xFA25))
         assertTrue(CableCatalog.isDirectFtdiD2xx(0x0403, 0xFA30))
         assertFalse(CableCatalog.isDirectFtdiD2xx(0x0403, 0x6001))
+
+        val fa2e = CableCatalog.lookup(0x0403, 0xFA2E)
+        assertNotNull(fa2e)
+        assertEquals(CableType.STM32_HID, fa2e!!.type)
+        assertEquals(LaunchMode.DIRECT_EXE, fa2e.mode)
+
+        val stm5750 = CableCatalog.lookup(0x0483, 0x5750)
+        assertNotNull(stm5750)
+        assertEquals(CableType.STM32_HID, stm5750!!.type)
+        assertEquals(LaunchMode.HID_HELPER, stm5750.mode)
     }
 
     @Test

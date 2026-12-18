@@ -22,20 +22,25 @@ class AndroidUsbManagerTransport(
 
     override suspend fun detectCables(): List<CableInfo> {
         val manager = usbManager ?: return emptyList()
-        return manager.deviceList.values.mapNotNull { device ->
+        return findMatchingUsbDevices().map { device ->
             val spec = CableCatalog.lookup(device.vendorId, device.productId)
-            val isGenericHid = spec == null && hasHidInterface(device)
-            if (spec == null && !isGenericHid) return@mapNotNull null
+            val hidMode = isHidDevice(device, spec)
+            val cableType = if (hidMode) CableType.STM32_HID else (spec?.type ?: CableType.FTDI_SERIAL)
+            val recommendedMode = when {
+                spec != null && hidMode && spec.type != CableType.STM32_HID -> LaunchMode.HID_HELPER
+                spec != null -> spec.mode
+                else -> LaunchMode.HID_HELPER
+            }
 
             CableInfo(
                 vendorId = device.vendorId,
                 productId = device.productId,
-                productName = device.productName?.takeIf { it.isNotBlank() }
+                productName = runCatching { device.productName }.getOrNull()?.takeIf { it.isNotBlank() }
                     ?: spec?.defaultName
                     ?: "USB HID Interface",
-                cableType = spec?.type ?: CableType.STM32_HID,
+                cableType = cableType,
                 transportSource = TransportSource.USB_MANAGER,
-                recommendedMode = spec?.mode ?: LaunchMode.HID_HELPER,
+                recommendedMode = recommendedMode,
                 deviceNode = if (manager.hasPermission(device)) {
                     "${device.deviceName} (permitted)"
                 } else {
@@ -47,9 +52,14 @@ class AndroidUsbManagerTransport(
 
     fun findMatchingUsbDevices(): List<UsbDevice> {
         val manager = usbManager ?: return emptyList()
-        return manager.deviceList.values.filter { device ->
-            CableCatalog.lookup(device.vendorId, device.productId) != null || hasHidInterface(device)
-        }
+        return manager.deviceList.values
+            .filter { device ->
+                CableCatalog.lookup(device.vendorId, device.productId) != null || hasCustomHidInterface(device)
+            }
+            .sortedWith(
+                compareByDescending<UsbDevice> { CableCatalog.lookup(it.vendorId, it.productId) != null }
+                    .thenBy { it.deviceId },
+            )
     }
 
     fun findDeviceForCable(cable: CableInfo): UsbDevice? {
@@ -73,6 +83,40 @@ class AndroidUsbManagerTransport(
                 if (device.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_HID) return true
             }
             return false
+        }
+
+        fun hasCustomHidInterface(device: UsbDevice): Boolean {
+            for (i in 0 until device.interfaceCount) {
+                val intf = device.getInterface(i)
+                if (intf.interfaceClass == UsbConstants.USB_CLASS_HID && intf.interfaceProtocol == 0) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun hasVendorBulkInterface(device: UsbDevice): Boolean {
+            for (i in 0 until device.interfaceCount) {
+                val intf = device.getInterface(i)
+                if (intf.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC) {
+                    var hasIn = false
+                    var hasOut = false
+                    for (j in 0 until intf.endpointCount) {
+                        val ep = intf.getEndpoint(j)
+                        if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                            if (ep.direction == UsbConstants.USB_DIR_IN) hasIn = true
+                            if (ep.direction == UsbConstants.USB_DIR_OUT) hasOut = true
+                        }
+                    }
+                    if (hasIn && hasOut) return true
+                }
+            }
+            return false
+        }
+
+        fun isHidDevice(device: UsbDevice, spec: io.github.trespssr.vagwine.core.CableSpec? = CableCatalog.lookup(device.vendorId, device.productId)): Boolean {
+            if (hasHidInterface(device) && !hasVendorBulkInterface(device)) return true
+            return spec?.type == CableType.STM32_HID
         }
     }
 }

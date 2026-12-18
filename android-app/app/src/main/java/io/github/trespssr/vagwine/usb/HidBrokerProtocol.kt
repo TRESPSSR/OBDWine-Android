@@ -17,6 +17,9 @@ object HidBrokerProtocol {
     const val OP_WRITE_OUT: Int = 4
     const val OP_SET_FEATURE: Int = 5
     const val OP_GET_FEATURE: Int = 6
+    const val OP_GET_MANUFACTURER: Int = 7
+    const val OP_GET_SERIAL: Int = 8
+    const val OP_GET_VERSION: Int = 9
 
     const val BUS_USB: Int = 3
 
@@ -51,6 +54,11 @@ object HidBrokerProtocol {
             .putInt(bustype)
             .putShort(vendorId.toShort())
             .putShort(productId.toShort())
+            .array()
+
+    fun encodeVersion(bcdDevice: Int): ByteArray =
+        ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort((bcdDevice and 0xFFFF).toShort())
             .array()
 
     fun encodeRpcResponse(status: Int, payload: ByteArray = ByteArray(0)): ByteArray =
