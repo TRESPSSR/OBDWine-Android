@@ -1,9 +1,15 @@
 package io.github.trespssr.vagwine.core
 
+import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CableType
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.usb.UsbTransport
+
+data class MissingHelperSuggestion(
+    val requiredMode: LaunchMode,
+    val detectedCable: CableInfo? = null,
+)
 
 data class CableSpec(
     val type: CableType,
@@ -133,6 +139,27 @@ class CableDetector(
             val preferred = detectedCables.firstOrNull { it.cableType == CableType.STM32_HID }
                 ?: detectedCables.firstOrNull { it.cableType == CableType.FTDI_SERIAL }
             return preferred?.recommendedMode ?: LaunchMode.DIRECT_EXE
+        }
+
+        fun detectMissingHelper(
+            selectedMode: LaunchMode,
+            detectedCables: List<CableInfo>,
+            install: AppInstallSummary,
+        ): MissingHelperSuggestion? {
+            val effectiveMode = resolveEffectiveMode(selectedMode, detectedCables)
+            return when {
+                effectiveMode == LaunchMode.SERIAL_HELPER && !install.hasSerialHelper -> {
+                    val cable = detectedCables.firstOrNull { it.recommendedMode == LaunchMode.SERIAL_HELPER }
+                        ?: detectedCables.firstOrNull { it.cableType == CableType.FTDI_SERIAL }
+                    MissingHelperSuggestion(LaunchMode.SERIAL_HELPER, cable)
+                }
+                effectiveMode == LaunchMode.HID_HELPER && !install.hasHidHelper -> {
+                    val cable = detectedCables.firstOrNull { it.recommendedMode == LaunchMode.HID_HELPER }
+                        ?: detectedCables.firstOrNull { it.cableType == CableType.STM32_HID }
+                    MissingHelperSuggestion(LaunchMode.HID_HELPER, cable)
+                }
+                else -> null
+            }
         }
     }
 }

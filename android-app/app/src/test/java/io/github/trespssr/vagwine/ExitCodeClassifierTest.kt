@@ -63,4 +63,41 @@ class ExitCodeClassifierTest {
         val logBanner = byLogLine.single { it.code == "WINE_PREFIX_53" }
         assertEquals(BannerSeverity.ERROR, logBanner.severity)
     }
+
+    @Test
+    fun ignoresStaleErrorsOnCleanExit() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 0,
+            recentLogLines = listOf(
+                "[bootstrap] 0054:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.",
+                "Make sure that your X server is running and that \$DISPLAY is set correctly.",
+                "Cannot open display :0",
+                "wine: could not load kernel32.dll, status c0000135",
+                "Process received SIGKILL",
+            ),
+            appliedNoDynarec = null,
+        )
+        assertTrue(banners.none { it.severity != BannerSeverity.INFO })
+        assertTrue(banners.none { it.code == "X11_DISPLAY" || it.code == "WINE_PREFIX_53" || it.code == "SIGKILL_137" })
+    }
+
+    @Test
+    fun ignoresBootstrapHeadlessDisplayErrorButFlagsRealSessionX11Failure() {
+        val fromBootstrapOnly = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf(
+                "[bootstrap] 0054:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.",
+                "[prefix-init] Make sure that your X server is running and that \$DISPLAY is set correctly.",
+            ),
+        )
+        assertTrue(fromBootstrapOnly.none { it.code == "X11_DISPLAY" })
+
+        val fromRealSession = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf(
+                "0024:err:winediag:nodrv_CreateWindow Application tried to create a window, but no driver could be loaded.",
+            ),
+        )
+        assertEquals(BannerSeverity.ERROR, fromRealSession.single { it.code == "X11_DISPLAY" }.severity)
+    }
 }

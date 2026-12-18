@@ -12,7 +12,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object BionicArm64ecEngine : RuntimeEngine {
-    override val engineName: String = "Native Bionic ARM64EC"
+    override val engineName: String = "Wine 11.18"
 
     override fun isReady(context: Context, settings: AppSettings): Boolean =
         BionicRuntimeBootstrapper.isRuntimeReady(context, settings)

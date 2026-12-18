@@ -2,6 +2,7 @@ package io.github.trespssr.vagwine
 
 import io.github.trespssr.vagwine.core.CableCatalog
 import io.github.trespssr.vagwine.core.CableDetector
+import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CableType
 import io.github.trespssr.vagwine.model.LaunchMode
@@ -107,6 +108,71 @@ class CableDetectorTest {
             assertEquals(LaunchMode.SERIAL_HELPER, spec.mode)
             assertFalse(CableCatalog.isDirectFtdiD2xx(vid, pid))
         }
+    }
+
+    @Test
+    fun suggestsMissingHelperBasedOnDetectedCableOrSelectedMode() {
+        val ftdiCable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xFA24,
+            productName = "FTDI Serial Interface (FA24)",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.SERIAL_HELPER,
+        )
+        val stmCable = CableInfo(
+            vendorId = 0x0483,
+            productId = 0xA0CB,
+            productName = "STM32 USB-HID Interface",
+            cableType = CableType.STM32_HID,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.HID_HELPER,
+        )
+        val genuineHexV2 = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xFA2E,
+            productName = "Ross-Tech HEX-NET / HEX-V2 (HID)",
+            cableType = CableType.STM32_HID,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+
+        val bareInstall = AppInstallSummary(hasPrimaryExe = true)
+        val withSerialHelper = bareInstall.copy(hasSerialHelper = true)
+        val withHidHelper = bareInstall.copy(hasHidHelper = true)
+
+        val missingFtdi = CableDetector.detectMissingHelper(LaunchMode.AUTO, listOf(ftdiCable), bareInstall)
+        assertNotNull(missingFtdi)
+        assertEquals(LaunchMode.SERIAL_HELPER, missingFtdi!!.requiredMode)
+        assertEquals(ftdiCable, missingFtdi.detectedCable)
+
+        assertEquals(
+            null,
+            CableDetector.detectMissingHelper(LaunchMode.AUTO, listOf(ftdiCable), withSerialHelper),
+        )
+
+        val missingHid = CableDetector.detectMissingHelper(LaunchMode.AUTO, listOf(stmCable), withSerialHelper)
+        assertNotNull(missingHid)
+        assertEquals(LaunchMode.HID_HELPER, missingHid!!.requiredMode)
+        assertEquals(stmCable, missingHid.detectedCable)
+
+        assertEquals(
+            null,
+            CableDetector.detectMissingHelper(LaunchMode.AUTO, listOf(stmCable), withHidHelper),
+        )
+        assertEquals(
+            null,
+            CableDetector.detectMissingHelper(LaunchMode.AUTO, listOf(genuineHexV2), bareInstall),
+        )
+        assertEquals(
+            null,
+            CableDetector.detectMissingHelper(LaunchMode.DIRECT_EXE, listOf(ftdiCable), bareInstall),
+        )
+
+        val manualSerialMissing = CableDetector.detectMissingHelper(LaunchMode.SERIAL_HELPER, emptyList(), bareInstall)
+        assertNotNull(manualSerialMissing)
+        assertEquals(LaunchMode.SERIAL_HELPER, manualSerialMissing!!.requiredMode)
+        assertEquals(null, manualSerialMissing.detectedCable)
     }
 
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {

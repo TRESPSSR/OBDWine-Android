@@ -179,6 +179,16 @@ class VagWineSessionService : Service() {
         var hidActive = false
         var appliedNoDynarec: String? = null
         var rc = 1
+        val sessionLogs = ArrayDeque<String>(400)
+        fun recordSessionLog(line: String) {
+            synchronized(sessionLogs) {
+                if (sessionLogs.size >= 400) {
+                    sessionLogs.removeFirst()
+                }
+                sessionLogs.addLast(line)
+            }
+        }
+        fun snapshotSessionLogs(): List<String> = synchronized(sessionLogs) { sessionLogs.toList() }
 
         try {
             val engine = RuntimeEngineRegistry.forSettings(settings)
@@ -304,6 +314,7 @@ class VagWineSessionService : Service() {
 
             updateNotification("Starting ${x11Host.backendName}...")
             x11Session = x11Host.startDisplay(this, 0) { msg ->
+                recordSessionLog("[x11] $msg")
                 LogRepository.append("x11", msg)
             }
             if (x11Session == null) {
@@ -339,7 +350,10 @@ class VagWineSessionService : Service() {
                 ftdiBrokerPort = ftdiBrokerPort,
                 installerExeHostPath = installerHostPath,
                 onProcessStarted = { activeProcess = it },
-                onLog = { line -> LogRepository.appendRaw(line) },
+                onLog = { line ->
+                    recordSessionLog(line)
+                    LogRepository.appendRaw(line)
+                },
             )
             activeProcess = null
             rc = outcome.exitCode
@@ -347,10 +361,12 @@ class VagWineSessionService : Service() {
                 rc = 0
             }
             appliedNoDynarec = outcome.appliedNoDynarec
+            val exitLine = "[session] ${engine.engineName} session exited with code $rc"
+            recordSessionLog(exitLine)
             LogRepository.append("session", "${engine.engineName} session exited with code $rc")
 
             if (sessionGen.get() == gen) {
-                val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
+                val banners = ExitCodeClassifier.classify(rc, snapshotSessionLogs(), appliedNoDynarec)
                 _sessionState.update {
                     it.copy(
                         status = if (rc == 0) SessionStatus.IDLE else SessionStatus.ERROR,
@@ -365,9 +381,10 @@ class VagWineSessionService : Service() {
         } catch (_: CancellationException) {
             LogRepository.append("service", "Session cancelled")
         } catch (t: Throwable) {
+            recordSessionLog("[service] Error: ${t.message}")
             LogRepository.append("service", "Error: ${t.message}")
             if (sessionGen.get() == gen) {
-                val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
+                val banners = ExitCodeClassifier.classify(rc, snapshotSessionLogs(), appliedNoDynarec)
                 _sessionState.update {
                     it.copy(
                         status = SessionStatus.ERROR,
@@ -412,44 +429,58 @@ class VagWineSessionService : Service() {
         activeJob = serviceScope.launch {
             withTimeoutOrNull(1_500L) { pendingKill?.join() }
             if (sessionGen.get() != gen) return@launch
-            try {
-                _sessionState.update {
-                    it.copy(
-                        status = SessionStatus.STARTING,
-                        probeStages = emptyList(),
-                        statusMessage = "Running system check...",
-                    )
-                }
-                val x11Host = X11HostResolver.resolve()
-                val stages = SixStageProbeRunner.runNonRootProbe(
-                    context = this@VagWineSessionService,
-                    settings = settings,
-                    x11Host = x11Host,
-                    androidUsb = androidUsbTransport,
-                    onLog = { line -> LogRepository.appendRaw(line) },
-                )
-                val allPassed = stages.isNotEmpty() && stages.all { it.passed }
-                val banners = ExitCodeClassifier.classify(if (allPassed) 0 else 1, LogRepository.recentLines(), null)
-                if (sessionGen.get() == gen) {
-                    _sessionState.update {
-                        it.copy(
-                            status = if (allPassed) SessionStatus.IDLE else SessionStatus.ERROR,
-                            probeStages = stages,
-                            diagnosticBanners = banners,
-                            statusMessage = if (allPassed) {
-                                "System check passed"
-                            } else {
-                                "System check found ${stages.count { !it.passed }} issue(s)"
-                            },
-                        )
+                val probeLogs = ArrayDeque<String>(400)
+                fun recordProbeLog(line: String) {
+                    synchronized(probeLogs) {
+                        if (probeLogs.size >= 400) {
+                            probeLogs.removeFirst()
+                        }
+                        probeLogs.addLast(line)
                     }
                 }
-            } catch (_: CancellationException) {
-                LogRepository.append("probe", "Probe cancelled")
-            } catch (t: Throwable) {
-                LogRepository.append("probe", "Probe error: ${t.message}")
-                if (sessionGen.get() == gen) {
-                    val banners = ExitCodeClassifier.classify(1, LogRepository.recentLines(), null)
+                fun snapshotProbeLogs(): List<String> = synchronized(probeLogs) { probeLogs.toList() }
+                try {
+                    _sessionState.update {
+                        it.copy(
+                            status = SessionStatus.STARTING,
+                            probeStages = emptyList(),
+                            statusMessage = "Running system check...",
+                        )
+                    }
+                    val x11Host = X11HostResolver.resolve()
+                    val stages = SixStageProbeRunner.runNonRootProbe(
+                        context = this@VagWineSessionService,
+                        settings = settings,
+                        x11Host = x11Host,
+                        androidUsb = androidUsbTransport,
+                        onLog = { line ->
+                            recordProbeLog(line)
+                            LogRepository.appendRaw(line)
+                        },
+                    )
+                    val allPassed = stages.isNotEmpty() && stages.all { it.passed }
+                    val banners = ExitCodeClassifier.classify(if (allPassed) 0 else 1, snapshotProbeLogs(), null)
+                    if (sessionGen.get() == gen) {
+                        _sessionState.update {
+                            it.copy(
+                                status = if (allPassed) SessionStatus.IDLE else SessionStatus.ERROR,
+                                probeStages = stages,
+                                diagnosticBanners = banners,
+                                statusMessage = if (allPassed) {
+                                    "System check passed"
+                                } else {
+                                    "System check found ${stages.count { !it.passed }} issue(s)"
+                                },
+                            )
+                        }
+                    }
+                } catch (_: CancellationException) {
+                    LogRepository.append("probe", "Probe cancelled")
+                } catch (t: Throwable) {
+                    recordProbeLog("[probe] Probe error: ${t.message}")
+                    LogRepository.append("probe", "Probe error: ${t.message}")
+                    if (sessionGen.get() == gen) {
+                        val banners = ExitCodeClassifier.classify(1, snapshotProbeLogs(), null)
                     _sessionState.update {
                         it.copy(
                             status = SessionStatus.ERROR,

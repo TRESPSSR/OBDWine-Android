@@ -34,7 +34,7 @@ object ExitCodeClassifier {
             )
         }
 
-        if (exitCode == 137 || joined.contains("SIGKILL") || joined.contains("\nKilled")) {
+        if (exitCode == 137 || (exitCode != 0 && (joined.contains("SIGKILL") || joined.contains("\nKilled")))) {
             val looksLikePhantomOrOom = joined.contains("phantom", ignoreCase = true) ||
                 joined.contains("Out of memory", ignoreCase = true) ||
                 (!joined.contains("wineserver") && exitCode == 137)
@@ -55,8 +55,10 @@ object ExitCodeClassifier {
         }
 
         if (exitCode == 53 ||
-            joined.contains("could not load kernel32.dll", ignoreCase = true) ||
-            joined.contains("status c0000135", ignoreCase = true)
+            (exitCode != 0 && (
+                joined.contains("could not load kernel32.dll", ignoreCase = true) ||
+                    joined.contains("status c0000135", ignoreCase = true)
+                ))
         ) {
             banners += DiagnosticBanner(
                 code = "WINE_PREFIX_53",
@@ -66,10 +68,15 @@ object ExitCodeClassifier {
             )
         }
 
-        if (joined.contains("XOpenDisplay", ignoreCase = true) ||
-            joined.contains("Cannot open display", ignoreCase = true) ||
-            joined.contains("Make sure that your X server is running", ignoreCase = true) ||
-            joined.contains("no driver could be loaded", ignoreCase = true)
+        val x11Joined = recentLogLines
+            .filterNot { it.contains("[bootstrap]") || it.contains("[prefix-init]") }
+            .joinToString("\n")
+        if (exitCode != 0 && (
+                x11Joined.contains("XOpenDisplay", ignoreCase = true) ||
+                    x11Joined.contains("Cannot open display", ignoreCase = true) ||
+                    x11Joined.contains("Make sure that your X server is running", ignoreCase = true) ||
+                    x11Joined.contains("no driver could be loaded", ignoreCase = true)
+                )
         ) {
             banners += DiagnosticBanner(
                 code = "X11_DISPLAY",

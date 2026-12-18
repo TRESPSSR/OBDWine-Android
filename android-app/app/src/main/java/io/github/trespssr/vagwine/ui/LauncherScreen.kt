@@ -149,12 +149,14 @@ fun LauncherScreen(
                 cables = cables,
                 session = session,
                 effectiveMode = effectiveMode,
+                canEditFiles = canEditFiles,
                 needsUsbPerm = needsUsbPerm,
                 hasFtdi = hasFtdi,
                 needs32BitWarning = needs32BitWarning,
                 canLaunch = canLaunch,
                 onRefresh = onRefresh,
                 onGrantUsbPermission = onGrantUsbPermission,
+                onPickLoaderExe = onPickLoaderExe,
                 onConvertTo32Bit = onConvertTo32Bit,
                 onSelectMode = onSelectMode,
                 onLaunch = onLaunch,
@@ -172,12 +174,14 @@ private fun DailyDashboardView(
     cables: List<CableInfo>,
     session: SessionState,
     effectiveMode: LaunchMode,
+    canEditFiles: Boolean,
     needsUsbPerm: Boolean,
     hasFtdi: Boolean,
     needs32BitWarning: Boolean,
     canLaunch: Boolean,
     onRefresh: () -> Unit,
     onGrantUsbPermission: () -> Unit,
+    onPickLoaderExe: () -> Unit,
     onConvertTo32Bit: () -> Unit,
     onSelectMode: (LaunchMode) -> Unit,
     onLaunch: () -> Unit,
@@ -185,6 +189,7 @@ private fun DailyDashboardView(
     onKill: () -> Unit,
 ) {
     val install = session.installSummary
+    val missingHelper = CableDetector.detectMissingHelper(settings.launchMode, cables, install)
     val statusHeader = when (session.status) {
         SessionStatus.IDLE -> stringResource(R.string.status_ready)
         SessionStatus.STARTING -> stringResource(R.string.status_starting)
@@ -261,6 +266,25 @@ private fun DailyDashboardView(
                 }
             }
 
+            if (missingHelper == null &&
+                !install.hasSerialHelper &&
+                !install.hasHidHelper &&
+                settings.launchMode == LaunchMode.AUTO
+            ) {
+                Text(
+                    text = stringResource(R.string.helper_optional_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = onPickLoaderExe,
+                    enabled = canEditFiles,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
+                }
+            }
+
             val firstCable = cables.firstOrNull()
             val cableTone = when {
                 firstCable == null -> HealthTone.NEUTRAL
@@ -302,6 +326,61 @@ private fun DailyDashboardView(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+
+    if (missingHelper != null) {
+        val cable = missingHelper.detectedCable
+        val helperMessage = when {
+            cable != null && missingHelper.requiredMode == LaunchMode.SERIAL_HELPER -> {
+                stringResource(R.string.helper_needed_cable_serial, cable.productName, cable.vidPidHex)
+            }
+            cable != null -> {
+                stringResource(R.string.helper_needed_cable_hid, cable.productName, cable.vidPidHex)
+            }
+            missingHelper.requiredMode == LaunchMode.SERIAL_HELPER -> {
+                stringResource(R.string.helper_needed_mode_serial)
+            }
+            else -> {
+                stringResource(R.string.helper_needed_mode_hid)
+            }
+        }
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.helper_needed_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = helperMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onPickLoaderExe,
+                        enabled = canEditFiles,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
+                    }
+                    if (settings.launchMode == LaunchMode.AUTO) {
+                        OutlinedButton(
+                            onClick = { onSelectMode(LaunchMode.DIRECT_EXE) },
+                            enabled = !session.isBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.helper_use_direct), maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
             }
         }
     }

@@ -38,8 +38,8 @@
 
     <!-- Step 1: Runtime Engine -->
     <string name="step1_title">1. Runtime Engine</string>
-    <string name="step1_desc_bionic">Installs native Android Bionic Wine 11.18 with built-in USB HID, FEXCore, 7zz, and Cyrillic support.</string>
-    <string name="step1_ready_hint">Native Bionic Wine 11.18 engine is installed and ready.</string>
+    <string name="step1_desc_bionic">Sets up the Wine 11.18 runtime. Required once.</string>
+    <string name="step1_ready_hint">Wine 11.18 is installed.</string>
     <string name="step1_action_install">Install Runtime Engine</string>
     <string name="step1_action_installing">Installing...</string>
 
@@ -64,6 +64,13 @@
     <string name="step3_ftdi_plug_order">Plug order: connect USB to the phone first, allow Android USB access, then plug into the car OBD-II port (ignition ON).</string>
     <string name="step3_auto_selected">Auto (%1$s)</string>
     <string name="step3_mode_title">Launch Mode</string>
+    <string name="helper_needed_title">Helper Required</string>
+    <string name="helper_needed_cable_serial">Detected %1$s (%2$s). This cable usually requires VCDSLoader.exe.</string>
+    <string name="helper_needed_cable_hid">Detected %1$s (%2$s). This cable usually requires VIIPlusLoader.exe.</string>
+    <string name="helper_needed_mode_serial">FTDI Loader mode is selected, but VCDSLoader.exe is not installed.</string>
+    <string name="helper_needed_mode_hid">STM32 HID Loader mode is selected, but VIIPlusLoader.exe is not installed.</string>
+    <string name="helper_use_direct">Use Direct EXE</string>
+    <string name="helper_optional_hint">Need a cable loader? Add it now or plug in your cable to detect it.</string>
 
     <!-- Launch controls -->
     <string name="step4_launch">Launch</string>
@@ -71,11 +78,11 @@
 
     <!-- Guided Instructions -->
     <string name="guide_title">Step-by-Step Guide</string>
-    <string name="guide_step1">1. Tap Install Runtime Engine in Step 1 (built-in X11 screen is included; Wine downloads once).</string>
-    <string name="guide_step2">2. In Step 2, tap Install App (.exe) and pick your Windows installer (32-bit binaries extract cleanly without running setup), or use Import Existing Folder.</string>
-    <string name="guide_step3">3. If your aftermarket adapter uses a loader (VCDSLoader / VIIPlusLoader), tap Add Helper (.exe) to place it beside the main executable.</string>
-    <string name="guide_step4">4. Plug USB-OTG into the phone first and accept the USB permission dialog, then connect to the OBD-II socket with ignition ON and tap Launch.</string>
-    <string name="guide_step5">5. Russian / Cyrillic builds (RUS): encoding (CP1251) is detected automatically from Code-RUS.dat or Labels/RUS.</string>
+    <string name="guide_step1">1. Tap Install Runtime Engine in Step 1.</string>
+    <string name="guide_step2">2. In Step 2, pick your installer .exe or import an existing folder.</string>
+    <string name="guide_step3">3. If your cable requires a loader (VCDSLoader / VIIPlusLoader), add it with Add Helper (.exe).</string>
+    <string name="guide_step4">4. Plug the USB cable into your phone first and allow access, then connect to the car (ignition ON) and tap Launch.</string>
+    <string name="guide_step5">5. Russian (RUS) builds are detected automatically. You can override text encoding in Settings -&gt; Advanced.</string>
 
     <!-- Enum labels & descriptions -->
     <string name="mode_auto_title">Auto</string>
@@ -87,7 +94,7 @@
     <string name="mode_hid_title">STM32 HID Loader</string>
     <string name="mode_hid_desc">For STM32 USB-HID cables (0483:A0CB) using VIIPlusLoader.</string>
 
-    <string name="backend_bionic_label">Native Bionic ARM64EC</string>
+    <string name="backend_bionic_label">Wine 11.18</string>
 
     <string name="locale_auto_label">Auto</string>
     <string name="locale_auto_desc">Detects Russian / Cyrillic builds automatically (CP1251); otherwise uses Western (CP1252).</string>
@@ -123,7 +130,7 @@
     <string name="settings_general_title">Display &amp; Connection</string>
     <string name="settings_screen_size">Screen Size</string>
     <string name="settings_fullscreen">Full Screen</string>
-    <string name="settings_fullscreen_hint">Full Screen avoids popup notifications hiding behind the main window. Fixed sizes run inside a virtual desktop.</string>
+    <string name="settings_fullscreen_hint">Full Screen fills the phone display. Fixed sizes use a fixed resolution window.</string>
     <string name="settings_wallpaper_title">Background Wallpaper</string>
     <string name="settings_wallpaper_custom_saved">Custom image is ready.</string>
     <string name="settings_wallpaper_custom_none">No image chosen yet.</string>
@@ -133,8 +140,8 @@
 
     <string name="settings_software_engine_title">Software &amp; Engine</string>
     <string name="settings_storage_used">Storage used: %1$d MB</string>
-    <string name="settings_runtime_ready">Runtime (%1$s) is installed and ready.</string>
-    <string name="settings_runtime_missing">Runtime (%1$s) is not installed yet.</string>
+    <string name="settings_runtime_ready">Runtime (%1$s) is installed.</string>
+    <string name="settings_runtime_missing">Runtime (%1$s) is not installed.</string>
     <string name="settings_runtime_repair">Repair Engine</string>
     <string name="settings_runtime_install">Install Engine</string>
     <string name="settings_runtime_import">Import Archive</string>
@@ -178,7 +185,7 @@
     <string name="files_truncated_notice">Showing first 256 KB only. Use Save or Share for the full file.</string>
     <string name="files_delete_title">Delete File?</string>
     <string name="files_delete_confirm">Delete %1$s from the Wine prefix?</string>
-    <string name="oem_oneplus_otg_tip">OnePlus / OPPO OTG: active USB keepalive is enabled. Turn on OTG Connection and disable battery optimization to prevent 10-minute auto-shutoff.</string>
+    <string name="oem_oneplus_otg_tip">OnePlus / OPPO: enable OTG Connection in system settings and disable battery optimization to avoid 10-minute USB shutoff.</string>
     <string name="settings_oem_otg_action">Open OTG / System Settings</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: allow Autostart, set Battery to Unrestricted, and allow Pop-up Windows if prompted.</string>
     <string name="error_no_file_picker">No file picker app available on this device.</string>

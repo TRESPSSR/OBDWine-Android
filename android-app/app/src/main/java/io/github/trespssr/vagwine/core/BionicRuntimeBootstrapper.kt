@@ -134,7 +134,7 @@ object BionicRuntimeBootstrapper {
             }.getOrDefault(false)
 
             if (bundledAvailable) {
-                onProgress("Unpacking bundled Wine 11.18 Bionic runtime...")
+                onProgress("Unpacking Wine 11.18...")
                 onLog("[bionic] Copying bundled offline runtime asset runtime/$RUNTIME_TAR_NAME")
                 tmpPart.delete()
                 context.assets.open("runtime/$RUNTIME_TAR_NAME").use { input ->
@@ -146,7 +146,7 @@ object BionicRuntimeBootstrapper {
                     tmpPart.delete()
                 }
             } else {
-                onProgress("Downloading Wine 11.18 Bionic checksum...")
+                onProgress("Checking runtime checksum...")
                 val shaText = WineRuntimeUtils.downloadText(RUNTIME_SHA_URL)
                 val expectedSha = parseSha256FromText(shaText, RUNTIME_TAR_NAME)
                     ?: error("Could not parse SHA-256 from $RUNTIME_SHA_URL")
@@ -154,7 +154,7 @@ object BionicRuntimeBootstrapper {
                 val cachedMatches = tarFile.isFile &&
                     WineRuntimeUtils.sha256File(tarFile).equals(expectedSha, ignoreCase = true)
                 if (!cachedMatches) {
-                    onProgress("Downloading Wine 11.18 Bionic ARM64EC...")
+                    onProgress("Downloading Wine 11.18...")
                     onLog("[bionic] Downloading $RUNTIME_TAR_URL")
                     tmpPart.delete()
                     WineRuntimeUtils.downloadFile(RUNTIME_TAR_URL, tmpPart)
@@ -172,7 +172,7 @@ object BionicRuntimeBootstrapper {
                 onLog("[bionic] Verified SHA-256: $expectedSha")
             }
 
-            onProgress("Extracting Wine 11.18 Bionic runtime...")
+            onProgress("Extracting Wine 11.18...")
             WineRuntimeUtils.extractTarArchive(
                 archiveFile = tarFile,
                 destDir = wDir,
@@ -185,7 +185,7 @@ object BionicRuntimeBootstrapper {
                 error("Extracted Bionic bundle is missing bin/wine, bin/7zz, or FEXCore DLLs")
             }
 
-            onProgress("Initializing Wine 11.18 prefix...")
+            onProgress("Preparing Wine prefix...")
             initializeWinePrefix(context, settings, onLog)
             WineRuntimeUtils.cleanupDownloadCache(context, onLog)
             onProgress("Ready")
@@ -266,6 +266,7 @@ object BionicRuntimeBootstrapper {
             (wineInf.isFile && (!updateTimestamp.isFile || wineInf.lastModified() > updateTimestamp.lastModified()))
         var bootRc = 0
         if (needsPrefixUpdate) {
+            val initLog: (String) -> Unit = { line -> onLog("[prefix-init] $line") }
             val bootFlag = if (wasPrefixReady) "-u" else "-i"
             onLog("[bionic] Running wineboot $bootFlag...")
             bootRc = BionicArm64ecEngine.runWineCommand(
@@ -274,7 +275,7 @@ object BionicRuntimeBootstrapper {
                 wineArgs = listOf("wineboot", bootFlag),
                 extraOverrides = "mscoree,mshtml=,winemenubuilder.exe=d",
                 timeoutMs = 120_000L,
-                onLog = onLog,
+                onLog = initLog,
             )
             onLog("[bionic] wineboot $bootFlag exited with code $bootRc")
             if (bootRc == 124) {
@@ -310,7 +311,7 @@ object BionicRuntimeBootstrapper {
                 settings = settings,
                 wineArgs = listOf("regedit", "/S", regFile.absolutePath),
                 timeoutMs = 30_000L,
-                onLog = onLog,
+                onLog = { line -> onLog("[prefix-init] $line") },
             )
             regFile.delete()
             if (regRc == 0) {

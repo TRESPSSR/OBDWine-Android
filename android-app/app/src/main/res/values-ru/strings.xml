@@ -38,8 +38,8 @@
 
     <!-- Step 1: Runtime Engine -->
     <string name="step1_title">1. Движок запуска</string>
-    <string name="step1_desc_bionic">Устанавливает нативный Android Bionic Wine 11.18 со встроенной поддержкой USB HID, FEXCore, 7zz и кириллицы.</string>
-    <string name="step1_ready_hint">Нативный движок Bionic Wine 11.18 установлен и готов к работе.</string>
+    <string name="step1_desc_bionic">Устанавливает среду Wine 11.18. Требуется выполнить один раз.</string>
+    <string name="step1_ready_hint">Среда Wine 11.18 установлена.</string>
     <string name="step1_action_install">Установить движок</string>
     <string name="step1_action_installing">Установка...</string>
 
@@ -64,6 +64,13 @@
     <string name="step3_ftdi_plug_order">Порядок подключения: сначала подключите USB к телефону и разрешите доступ, затем подключите к разъёму OBD-II (зажигание ВКЛ).</string>
     <string name="step3_auto_selected">Авто (%1$s)</string>
     <string name="step3_mode_title">Режим запуска</string>
+    <string name="helper_needed_title">Нужен загрузчик</string>
+    <string name="helper_needed_cable_serial">Обнаружен кабель %1$s (%2$s). Обычно для него нужен VCDSLoader.exe.</string>
+    <string name="helper_needed_cable_hid">Обнаружен кабель %1$s (%2$s). Обычно для него нужен VIIPlusLoader.exe.</string>
+    <string name="helper_needed_mode_serial">Выбран режим FTDI Загрузчик, но VCDSLoader.exe ещё не добавлен.</string>
+    <string name="helper_needed_mode_hid">Выбран режим STM32 HID Загрузчик, но VIIPlusLoader.exe ещё не добавлен.</string>
+    <string name="helper_use_direct">Прямой запуск</string>
+    <string name="helper_optional_hint">Нужен загрузчик для кабеля? Добавьте его сейчас или подключите кабель для определения.</string>
 
     <!-- Launch controls -->
     <string name="step4_launch">Запустить</string>
@@ -71,11 +78,11 @@
 
     <!-- Guided Instructions -->
     <string name="guide_title">Пошаговая инструкция</string>
-    <string name="guide_step1">1. Нажмите «Установить движок» на шаге 1 (встроенный экран X11 уже включён в приложение; Wine загружается один раз).</string>
-    <string name="guide_step2">2. На шаге 2 нажмите «Установить (.exe)» и выберите установщик (32-битные файлы извлекаются автоматически) либо «Импорт готовой папки».</string>
-    <string name="guide_step3">3. Если для кабеля нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
-    <string name="guide_step4">4. Подключите кабель OTG к телефону, подтвердите доступ к USB, подключитесь к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
-    <string name="guide_step5">5. Русские сборки (RUS): кодировка CP1251 включается автоматически по Code-RUS.dat или Labels/RUS.</string>
+    <string name="guide_step1">1. Нажмите «Установить движок» на шаге 1.</string>
+    <string name="guide_step2">2. На шаге 2 выберите установщик .exe или импортируйте готовую папку.</string>
+    <string name="guide_step3">3. Если вашему кабелю нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
+    <string name="guide_step4">4. Сначала подключите кабель к телефону и разрешите доступ, затем подключите к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
+    <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить в Настройки -&gt; Расширенные.</string>
 
     <!-- Enum labels & descriptions -->
     <string name="mode_auto_title">Авто</string>
@@ -87,7 +94,7 @@
     <string name="mode_hid_title">STM32 HID Загрузчик</string>
     <string name="mode_hid_desc">Для кабелей STM32 USB-HID (0483:A0CB) с загрузчиком VIIPlusLoader.</string>
 
-    <string name="backend_bionic_label">Нативный Bionic ARM64EC</string>
+    <string name="backend_bionic_label">Wine 11.18</string>
 
     <string name="locale_auto_label">Авто</string>
     <string name="locale_auto_desc">Определяет русскую сборку автоматически (CP1251); для остальных использует CP1252.</string>
@@ -123,7 +130,7 @@
     <string name="settings_general_title">Экран и сеть</string>
     <string name="settings_screen_size">Размер окна</string>
     <string name="settings_fullscreen">Полный экран</string>
-    <string name="settings_fullscreen_hint">Полный экран не даёт окнам и уведомлениям прятаться за главным окном. Фиксированные размеры запускаются на виртуальном рабочем столе.</string>
+    <string name="settings_fullscreen_hint">«Полный экран» использует разрешение экрана телефона. Фиксированные размеры задают фиксированное окно.</string>
     <string name="settings_wallpaper_title">Фоновые обои</string>
     <string name="settings_wallpaper_custom_saved">Выбрано своё изображение.</string>
     <string name="settings_wallpaper_custom_none">Изображение ещё не выбрано.</string>
@@ -133,8 +140,8 @@
 
     <string name="settings_software_engine_title">Программа и движок</string>
     <string name="settings_storage_used">Занято памяти: %1$d МБ</string>
-    <string name="settings_runtime_ready">Движок (%1$s) установлен и готов к работе.</string>
-    <string name="settings_runtime_missing">Движок (%1$s) ещё не установлен.</string>
+    <string name="settings_runtime_ready">Движок (%1$s) установлен.</string>
+    <string name="settings_runtime_missing">Движок (%1$s) не установлен.</string>
     <string name="settings_runtime_repair">Переустановить</string>
     <string name="settings_runtime_install">Установить</string>
     <string name="settings_runtime_import">Импорт архива</string>
@@ -178,7 +185,7 @@
     <string name="files_truncated_notice">Показаны первые 256 КБ. Нажмите «Сохранить» или «Поделиться» для полного файла.</string>
     <string name="files_delete_title">Удалить файл?</string>
     <string name="files_delete_confirm">Удалить %1$s из префикса Wine?</string>
-    <string name="oem_oneplus_otg_tip">OnePlus / OPPO OTG: включено удержание USB-соединения. Включите OTG-подключение в настройках и отключите оптимизацию батареи от автовыключения через 10 мин.</string>
+    <string name="oem_oneplus_otg_tip">OnePlus / OPPO: включите OTG-подключение в системных настройках и отключите оптимизацию батареи, чтобы USB не отключался через 10 мин.</string>
     <string name="settings_oem_otg_action">Открыть настройки OTG / системы</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: разрешите автозапуск, выберите режим батареи «Без ограничений» и разрешите всплывающие окна.</string>
     <string name="error_no_file_picker">На этом устройстве нет системного файлового менеджера для выбора файлов.</string>
