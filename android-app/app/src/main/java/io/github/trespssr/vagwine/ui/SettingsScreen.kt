@@ -74,6 +74,7 @@ fun SettingsScreen(
     onPickAppFolder: () -> Unit,
     onConvertTo32Bit: () -> Unit,
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
+    onToggleBuiltInFilePicker: (Boolean) -> Unit,
     onToggleAllowNet: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimizations: () -> Unit,
     onImportRootfsTarball: () -> Unit,
@@ -419,6 +420,30 @@ fun SettingsScreen(
                             text = stringResource(settings.diagnosticPreset.descriptionRes()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_builtin_picker_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_builtin_picker_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.useBuiltInFilePicker,
+                            onCheckedChange = onToggleBuiltInFilePicker,
                         )
                     }
 

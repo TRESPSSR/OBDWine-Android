@@ -35,6 +35,7 @@ class SettingsStore(context: Context) {
             localeMode = AppLocaleMode.fromId(
                 prefs.getString(KEY_LOCALE_MODE, AppLocaleMode.AUTO.id),
             ),
+            useBuiltInFilePicker = prefs.getBoolean(KEY_USE_BUILTIN_PICKER, false),
         )
     }
 
@@ -47,6 +48,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_ALLOW_NET, settings.allowNet)
             .putString(KEY_DIAG_PRESET, settings.diagnosticPreset.id)
             .putString(KEY_LOCALE_MODE, settings.localeMode.id)
+            .putBoolean(KEY_USE_BUILTIN_PICKER, settings.useBuiltInFilePicker)
             .apply()
     }
 
@@ -74,5 +76,6 @@ class SettingsStore(context: Context) {
         const val KEY_LOCALE_MODE = "locale_mode"
         const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         const val KEY_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
+        const val KEY_USE_BUILTIN_PICKER = "use_builtin_file_picker"
     }
 }

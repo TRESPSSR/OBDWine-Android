@@ -204,4 +204,20 @@
     <string name="settings_update_checking">Checking...</string>
     <string name="settings_update_up_to_date">You are on the latest version.</string>
     <string name="settings_update_failed">Update check failed: %1$s</string>
+
+    <!-- Built-in File & Folder Browser -->
+    <string name="settings_builtin_picker_title">Use built-in file browser</string>
+    <string name="settings_builtin_picker_desc">Use on Android head units where the system file picker is missing or closes right away.</string>
+    <string name="picker_title_installer">Choose Installer (.exe)</string>
+    <string name="picker_title_helper">Choose Helper (.exe / archive)</string>
+    <string name="picker_title_folder">Choose App Folder</string>
+    <string name="picker_title_archive">Choose Runtime Archive</string>
+    <string name="picker_title_wallpaper">Choose Background Image</string>
+    <string name="picker_storage_perm_hint">Allow storage access to browse Downloads, Internal storage, and USB drives.</string>
+    <string name="picker_grant_storage">Allow Access</string>
+    <string name="picker_all_files">All files</string>
+    <string name="picker_empty_dir">No matching items in this folder.</string>
+    <string name="picker_found_app_exe">App .exe found in this folder</string>
+    <string name="picker_folder_hint">Open the folder containing VCDS.exe, then tap Use This Folder.</string>
+    <string name="picker_use_folder">Use This Folder</string>
 </resources>

@@ -3,8 +3,8 @@ package io.github.trespssr.vagwine.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
-import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +40,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.trespssr.vagwine.R
+import io.github.trespssr.vagwine.core.LocalStoragePickerHelper
+import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.model.WallpaperMode
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import java.io.File
@@ -55,8 +58,12 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     val hasCustomWallpaper by viewModel.hasCustomWallpaper.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsState()
-    val noPickerMessage = stringResource(R.string.error_no_file_picker)
     val noBrowserMessage = stringResource(R.string.error_no_browser)
+
+    var activeLocalPicker by remember { mutableStateOf<LocalPickerKind?>(null) }
+    var safLaunchedAtMs by remember { mutableLongStateOf(0L) }
+    var pendingSafKind by remember { mutableStateOf<LocalPickerKind?>(null) }
+    var pendingCreateExportLog by remember { mutableStateOf(false) }
 
     fun openUrl(url: String) {
         if (!url.startsWith("https://")) return
@@ -72,50 +79,83 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         }
     }
 
-    fun <T> safeLaunch(picker: ManagedActivityResultLauncher<T, *>, input: T) {
-        try {
-            picker.launch(input)
-        } catch (_: ActivityNotFoundException) {
-            viewModel.reportPickerUnavailable(noPickerMessage)
-        } catch (_: Throwable) {
-            viewModel.reportPickerUnavailable(noPickerMessage)
+    fun handleSafOpenCancel(kind: LocalPickerKind) {
+        val wasQuickCancel = pendingSafKind == kind &&
+            (SystemClock.elapsedRealtime() - safLaunchedAtMs) < 450L
+        pendingSafKind = null
+        if (wasQuickCancel) {
+            LogRepository.append("ui", "System picker closed immediately; opening built-in file browser")
+            activeLocalPicker = kind
         }
     }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.importAppFolder(uri)
+        if (uri != null) {
+            pendingSafKind = null
+            viewModel.importAppFolder(uri)
+        } else {
+            handleSafOpenCancel(LocalPickerKind.APP_FOLDER)
+        }
     }
 
     val installerPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.launchInstallerExe(uri)
+        if (uri != null) {
+            pendingSafKind = null
+            viewModel.launchInstallerExe(uri)
+        } else {
+            handleSafOpenCancel(LocalPickerKind.INSTALLER_EXE)
+        }
     }
 
     val loaderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.importLoaderFile(uri)
+        if (uri != null) {
+            pendingSafKind = null
+            viewModel.importLoaderFile(uri)
+        } else {
+            handleSafOpenCancel(LocalPickerKind.LOADER_EXE)
+        }
     }
 
     val tarballPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.importRootfsTarball(uri)
+        if (uri != null) {
+            pendingSafKind = null
+            viewModel.importRootfsTarball(uri)
+        } else {
+            handleSafOpenCancel(LocalPickerKind.RUNTIME_ARCHIVE)
+        }
     }
 
     val wallpaperPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.importCustomWallpaper(uri)
+        if (uri != null) {
+            pendingSafKind = null
+            viewModel.importCustomWallpaper(uri)
+        } else {
+            handleSafOpenCancel(LocalPickerKind.WALLPAPER_IMAGE)
+        }
     }
 
     val logExportPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.exportLogs(uri)
+        val wasQuickCancel = pendingCreateExportLog &&
+            (SystemClock.elapsedRealtime() - safLaunchedAtMs) < 450L
+        pendingCreateExportLog = false
+        if (uri != null) {
+            viewModel.exportLogs(uri)
+        } else if (wasQuickCancel) {
+            LogRepository.append("ui", "System save picker unavailable; saving log directly")
+            viewModel.exportLogsDirect()
+        }
     }
 
     var pendingSaveFilePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -124,8 +164,84 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     ) { uri: Uri? ->
         val srcPath = pendingSaveFilePath
         pendingSaveFilePath = null
+        val wasQuickCancel = (SystemClock.elapsedRealtime() - safLaunchedAtMs) < 450L
         if (uri != null && !srcPath.isNullOrBlank()) {
             viewModel.exportFileToUri(File(srcPath), uri)
+        } else if (wasQuickCancel && !srcPath.isNullOrBlank()) {
+            LogRepository.append("ui", "System save picker unavailable; saving file directly")
+            viewModel.exportFileDirect(File(srcPath))
+        }
+    }
+
+    fun launchPicker(kind: LocalPickerKind) {
+        val safAction = if (kind == LocalPickerKind.APP_FOLDER) {
+            Intent.ACTION_OPEN_DOCUMENT_TREE
+        } else {
+            Intent.ACTION_OPEN_DOCUMENT
+        }
+        val mime = if (kind == LocalPickerKind.WALLPAPER_IMAGE) "image/*" else "*/*"
+        val safAvailable = LocalStoragePickerHelper.isSafActionAvailable(context, safAction, mime)
+        if (settings.useBuiltInFilePicker || !safAvailable) {
+            if (!safAvailable && !settings.useBuiltInFilePicker) {
+                LogRepository.append("ui", "System file picker not found; opening built-in file browser")
+            }
+            activeLocalPicker = kind
+            return
+        }
+        pendingSafKind = kind
+        safLaunchedAtMs = SystemClock.elapsedRealtime()
+        try {
+            when (kind) {
+                LocalPickerKind.APP_FOLDER -> folderPicker.launch(null)
+                LocalPickerKind.INSTALLER_EXE -> installerPicker.launch(arrayOf("*/*"))
+                LocalPickerKind.LOADER_EXE -> loaderPicker.launch(arrayOf("*/*"))
+                LocalPickerKind.RUNTIME_ARCHIVE -> tarballPicker.launch(arrayOf("*/*"))
+                LocalPickerKind.WALLPAPER_IMAGE -> wallpaperPicker.launch(arrayOf("image/*"))
+            }
+        } catch (_: Throwable) {
+            pendingSafKind = null
+            LogRepository.append("ui", "System file picker failed to open; opening built-in file browser")
+            activeLocalPicker = kind
+        }
+    }
+
+    fun launchSaveLog() {
+        val safAvailable = LocalStoragePickerHelper.isSafActionAvailable(
+            context,
+            Intent.ACTION_CREATE_DOCUMENT,
+            "text/plain",
+        )
+        if (settings.useBuiltInFilePicker || !safAvailable) {
+            viewModel.exportLogsDirect()
+            return
+        }
+        pendingCreateExportLog = true
+        safLaunchedAtMs = SystemClock.elapsedRealtime()
+        try {
+            logExportPicker.launch("vagwine-session-latest.log")
+        } catch (_: Throwable) {
+            pendingCreateExportLog = false
+            viewModel.exportLogsDirect()
+        }
+    }
+
+    fun launchSaveBrowserFile(file: File) {
+        val safAvailable = LocalStoragePickerHelper.isSafActionAvailable(
+            context,
+            Intent.ACTION_CREATE_DOCUMENT,
+            "*/*",
+        )
+        if (settings.useBuiltInFilePicker || !safAvailable) {
+            viewModel.exportFileDirect(file)
+            return
+        }
+        pendingSaveFilePath = file.absolutePath
+        safLaunchedAtMs = SystemClock.elapsedRealtime()
+        try {
+            browserSavePicker.launch(file.name)
+        } catch (_: Throwable) {
+            pendingSaveFilePath = null
+            viewModel.exportFileDirect(file)
         }
     }
 
@@ -203,9 +319,9 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onGrantUsbPermission = viewModel::requestUsbPermissions,
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                     onSelectMode = viewModel::setLaunchMode,
-                    onPickAppFolder = { safeLaunch(folderPicker, null) },
-                    onPickInstallerExe = { safeLaunch(installerPicker, arrayOf("*/*")) },
-                    onPickLoaderExe = { safeLaunch(loaderPicker, arrayOf("*/*")) },
+                    onPickAppFolder = { launchPicker(LocalPickerKind.APP_FOLDER) },
+                    onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
+                    onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
                     onConvertTo32Bit = onSwitch32Bit,
                     onLaunch = { viewModel.launchSession(context) },
                     onOpenDisplay = { PrebuiltLorieX11Host.bringToForeground(context) },
@@ -223,17 +339,18 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onSelectGeometry = viewModel::setGeometryPreset,
                     onSelectWallpaperMode = { mode ->
                         if (mode == WallpaperMode.CUSTOM && !hasCustomWallpaper) {
-                            safeLaunch(wallpaperPicker, arrayOf("image/*"))
+                            launchPicker(LocalPickerKind.WALLPAPER_IMAGE)
                         } else {
                             viewModel.setWallpaperMode(mode)
                         }
                     },
-                    onPickCustomWallpaper = { safeLaunch(wallpaperPicker, arrayOf("image/*")) },
-                    onPickInstallerExe = { safeLaunch(installerPicker, arrayOf("*/*")) },
-                    onPickLoaderExe = { safeLaunch(loaderPicker, arrayOf("*/*")) },
-                    onPickAppFolder = { safeLaunch(folderPicker, null) },
+                    onPickCustomWallpaper = { launchPicker(LocalPickerKind.WALLPAPER_IMAGE) },
+                    onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
+                    onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
+                    onPickAppFolder = { launchPicker(LocalPickerKind.APP_FOLDER) },
                     onConvertTo32Bit = onSwitch32Bit,
                     onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
+                    onToggleBuiltInFilePicker = viewModel::setUseBuiltInFilePicker,
                     onToggleAllowNet = viewModel::setAllowNet,
                     onRequestIgnoreBatteryOptimizations = {
                         val pkgUri = Uri.parse("package:${context.packageName}")
@@ -248,7 +365,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                             }
                         }
                     },
-                    onImportRootfsTarball = { safeLaunch(tarballPicker, arrayOf("*/*")) },
+                    onImportRootfsTarball = { launchPicker(LocalPickerKind.RUNTIME_ARCHIVE) },
                 )
                 else -> DiagnosticsScreen(
                     logLines = logLines,
@@ -257,16 +374,35 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     resolveQuickFolder = viewModel::resolveQuickFolder,
                     onRunProbe = viewModel::runProbe,
                     onShareLog = viewModel::shareSessionLog,
-                    onExportLog = { safeLaunch(logExportPicker, "vagwine-session-latest.log") },
+                    onExportLog = { launchSaveLog() },
                     onClearLog = viewModel::clearLogs,
                     onShareFile = viewModel::shareFile,
-                    onSaveFile = { file ->
-                        pendingSaveFilePath = file.absolutePath
-                        safeLaunch(browserSavePicker, file.name)
-                    },
+                    onSaveFile = { file -> launchSaveBrowserFile(file) },
                     onDeleteFile = viewModel::deleteReportFile,
                 )
             }
         }
+    }
+
+    activeLocalPicker?.let { kind ->
+        LocalFilePickerDialog(
+            kind = kind,
+            onFileSelected = { file ->
+                activeLocalPicker = null
+                val uri = Uri.fromFile(file)
+                when (kind) {
+                    LocalPickerKind.INSTALLER_EXE -> viewModel.launchInstallerExe(uri)
+                    LocalPickerKind.LOADER_EXE -> viewModel.importLoaderFile(uri)
+                    LocalPickerKind.RUNTIME_ARCHIVE -> viewModel.importRootfsTarball(uri)
+                    LocalPickerKind.WALLPAPER_IMAGE -> viewModel.importCustomWallpaper(uri)
+                    LocalPickerKind.APP_FOLDER -> Unit
+                }
+            },
+            onFolderSelected = { dir ->
+                activeLocalPicker = null
+                viewModel.importAppFolderFromDir(dir)
+            },
+            onDismiss = { activeLocalPicker = null },
+        )
     }
 }

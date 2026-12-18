@@ -7,6 +7,8 @@ import android.system.Os
 import androidx.documentfile.provider.DocumentFile
 import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,6 +41,82 @@ class AppFileImporter {
             onLog("Import failed: ${t.message}")
             false
         }
+    }
+
+    suspend fun importAppFolderFromDir(
+        context: Context,
+        sourceDir: File,
+        settings: AppSettings,
+        onLog: (String) -> Unit,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!sourceDir.exists() || !sourceDir.isDirectory || !sourceDir.canRead()) {
+            onLog("Cannot read folder: ${sourceDir.absolutePath}")
+            return@withContext false
+        }
+        val engine = RuntimeEngineRegistry.forSettings(settings)
+        val destDir = File(engine.winePrefixDir(context, settings), "drive_c/Ross-Tech/VCDS")
+        destDir.mkdirs()
+
+        val srcCanon = runCatching { sourceDir.canonicalPath }.getOrDefault(sourceDir.absolutePath)
+        val dstCanon = runCatching { destDir.canonicalPath }.getOrDefault(destDir.absolutePath)
+        if (srcCanon == dstCanon ||
+            dstCanon.startsWith("$srcCanon/") ||
+            srcCanon.startsWith("$dstCanon/")
+        ) {
+            onLog("Source folder overlaps destination app directory")
+            return@withContext false
+        }
+
+        try {
+            val fileCount = copyLocalTree(sourceDir, destDir)
+            if (fileCount == 0) {
+                onLog("Selected folder is empty")
+                false
+            } else {
+                onLog("Imported $fileCount file(s) from ${sourceDir.name} into ${destDir.absolutePath}")
+                true
+            }
+        } catch (t: Throwable) {
+            onLog("Import failed: ${t.message}")
+            false
+        }
+    }
+
+    private fun copyLocalTree(srcDir: File, dstDir: File): Int {
+        dstDir.mkdirs()
+        var count = 0
+        val children = srcDir.listFiles() ?: return 0
+        for (child in children) {
+            val rawName = child.name
+            if (rawName == "." || rawName == ".." || rawName.contains('/') || rawName.contains('\\')) {
+                continue
+            }
+            if (runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)) {
+                continue
+            }
+            if (child.isDirectory) {
+                count += copyLocalTree(child, File(dstDir, rawName))
+            } else if (child.isFile) {
+                val outFile = File(dstDir, rawName)
+                val tmpFile = File(dstDir, ".$rawName.vagtmp")
+                try {
+                    child.inputStream().use { input ->
+                        tmpFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (!tmpFile.renameTo(outFile)) {
+                        tmpFile.copyTo(outFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    if (rawName.lowercase(Locale.US).endsWith(".exe")) {
+                        runCatching { Os.chmod(outFile.absolutePath, 0b111_101_101) }
+                    }
+                    count++
+                } finally {
+                    if (tmpFile.exists()) tmpFile.delete()
+                }
+            }
+        }
+        return count
     }
 
     private fun copyDocTreeNonRoot(context: Context, doc: DocumentFile, dstDir: File): Int {
@@ -88,7 +166,7 @@ class AppFileImporter {
         }
         val dstFile = File(stageDir, safeName)
         return@withContext try {
-            val stream = context.contentResolver.openInputStream(fileUri)
+            val stream = openUriInputStream(context, fileUri)
             if (stream == null) {
                 onLog("Failed to read selected file: $displayName")
                 null
@@ -127,7 +205,7 @@ class AppFileImporter {
             val targetDir = engine.appDir(context, settings).apply { mkdirs() }
             val dstFile = File(targetDir, safeName)
             val staging = File(targetDir, ".$safeName.vagtmp").also { tmpFile = it }
-            context.contentResolver.openInputStream(fileUri)?.use { input ->
+            openUriInputStream(context, fileUri)?.use { input ->
                 staging.outputStream().use { output -> input.copyTo(output) }
             } ?: run {
                 onLog("Failed to read selected file: $displayName")
@@ -166,7 +244,7 @@ class AppFileImporter {
         stageFile.delete()
         try {
             onLog("Copying archive $displayName to cache...")
-            context.contentResolver.openInputStream(fileUri)?.use { input ->
+            openUriInputStream(context, fileUri)?.use { input ->
                 stageFile.outputStream().use { output -> input.copyTo(output) }
             } ?: run {
                 onLog("Unable to read selected tarball")
@@ -184,7 +262,19 @@ class AppFileImporter {
         }
     }
 
+    private fun openUriInputStream(context: Context, uri: Uri): InputStream? {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            val f = File(path)
+            return if (f.isFile && f.canRead()) f.inputStream() else null
+        }
+        return context.contentResolver.openInputStream(uri)
+    }
+
     private fun queryDisplayName(context: Context, uri: Uri): String? {
+        if (uri.scheme == "file") {
+            return uri.path?.let { File(it).name }
+        }
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) {
                 val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)

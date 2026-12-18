@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Environment
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -175,6 +177,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setAllowNet(enabled: Boolean) = updateSettings { it.copy(allowNet = enabled) }
     fun setLocaleMode(mode: AppLocaleMode) = updateSettings { it.copy(localeMode = mode) }
     fun setDiagnosticPreset(preset: DiagnosticPreset) = updateSettings { it.copy(diagnosticPreset = preset) }
+    fun setUseBuiltInFilePicker(enabled: Boolean) = updateSettings { it.copy(useBuiltInFilePicker = enabled) }
 
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = _settings.updateAndGet(transform)
@@ -268,6 +271,30 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun importAppFolderFromDir(sourceDir: File) {
+        if (!importInProgress.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                runCatching {
+                    importer.importAppFolderFromDir(
+                        context = appContext,
+                        sourceDir = sourceDir,
+                        settings = s,
+                        onLog = { LogRepository.append("import", it) },
+                    )
+                }.onSuccess { ok ->
+                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
+                }.onFailure { err ->
+                    LogRepository.append("import", "Folder import error: ${err.message}")
+                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
+                }
+            } finally {
+                importInProgress.set(false)
+            }
+        }
+    }
+
     fun launchInstallerExe(fileUri: Uri) {
         if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -294,6 +321,30 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun importAppFolderFromDir(sourceDir: File) {
+        if (!importInProgress.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                runCatching {
+                    importer.importAppFolderFromDir(
+                        context = appContext,
+                        sourceDir = sourceDir,
+                        settings = s,
+                        onLog = { LogRepository.append("import", it) },
+                    )
+                }.onSuccess { ok ->
+                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
+                }.onFailure { err ->
+                    LogRepository.append("import", "Folder import error: ${err.message}")
+                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
+                }
+            } finally {
+                importInProgress.set(false)
+            }
+        }
+    }
+
     fun importLoaderFile(fileUri: Uri) {
         if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -312,6 +363,30 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 }.onFailure { err ->
                     LogRepository.append("import", "Helper import error: ${err.message}")
                     VagWineSessionService.updateStatusError("Helper import failed — check Logs")
+                }
+            } finally {
+                importInProgress.set(false)
+            }
+        }
+    }
+
+    fun importAppFolderFromDir(sourceDir: File) {
+        if (!importInProgress.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                runCatching {
+                    importer.importAppFolderFromDir(
+                        context = appContext,
+                        sourceDir = sourceDir,
+                        settings = s,
+                        onLog = { LogRepository.append("import", it) },
+                    )
+                }.onSuccess { ok ->
+                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
+                }.onFailure { err ->
+                    LogRepository.append("import", "Folder import error: ${err.message}")
+                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
                 }
             } finally {
                 importInProgress.set(false)
@@ -352,6 +427,30 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun importAppFolderFromDir(sourceDir: File) {
+        if (!importInProgress.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                runCatching {
+                    importer.importAppFolderFromDir(
+                        context = appContext,
+                        sourceDir = sourceDir,
+                        settings = s,
+                        onLog = { LogRepository.append("import", it) },
+                    )
+                }.onSuccess { ok ->
+                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
+                }.onFailure { err ->
+                    LogRepository.append("import", "Folder import error: ${err.message}")
+                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
+                }
+            } finally {
+                importInProgress.set(false)
+            }
+        }
+    }
+
     private fun openTruncatingOutputStream(targetUri: Uri): OutputStream? =
         runCatching { appContext.contentResolver.openOutputStream(targetUri, "wt") }.getOrNull()
             ?: appContext.contentResolver.openOutputStream(targetUri)
@@ -366,6 +465,59 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 LogRepository.append("ui", "Exported diagnostic log")
             }.onFailure { err ->
                 LogRepository.append("ui", "Export failed: ${err.message}")
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveDirectExportDir(): File? {
+        val downloads = runCatching {
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        }.getOrNull()
+        if (downloads != null && (downloads.isDirectory || downloads.mkdirs()) && downloads.canWrite()) {
+            return downloads
+        }
+        val appExports = appContext.getExternalFilesDir("exports") ?: File(appContext.filesDir, "exports")
+        if (appExports.isDirectory || appExports.mkdirs()) return appExports
+        return null
+    }
+
+    fun exportLogsDirect() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dstDir = resolveDirectExportDir() ?: error("No writable export folder")
+                val outFile = File(dstDir, "vagwine-session-latest.log")
+                outFile.writeBytes(LogRepository.snapshotText().toByteArray(Charsets.UTF_8))
+                MediaScannerConnection.scanFile(appContext, arrayOf(outFile.absolutePath), arrayOf("text/plain"), null)
+                outFile
+            }.onSuccess { outFile ->
+                LogRepository.append("ui", "Saved to ${outFile.absolutePath}")
+            }.onFailure { err ->
+                LogRepository.append("ui", "Export failed: ${err.message}")
+                VagWineSessionService.updateStatusError("Export failed — check storage permission")
+            }
+        }
+    }
+
+    fun exportFileDirect(sourceFile: File) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
+                if (!sourceFile.isFile || !AppFilesBrowser.isInsideSandbox(sourceFile, sandbox)) {
+                    error("File outside app sandbox")
+                }
+                val dstDir = resolveDirectExportDir() ?: error("No writable export folder")
+                val outFile = File(dstDir, sourceFile.name)
+                sourceFile.inputStream().use { inp ->
+                    outFile.outputStream().use { out -> inp.copyTo(out) }
+                }
+                MediaScannerConnection.scanFile(appContext, arrayOf(outFile.absolutePath), null, null)
+                outFile
+            }.onSuccess { outFile ->
+                LogRepository.append("ui", "Saved to ${outFile.absolutePath}")
+            }.onFailure { err ->
+                LogRepository.append("ui", "Save failed (${sourceFile.name}): ${err.message}")
+                VagWineSessionService.updateStatusError("Save failed — check storage permission")
             }
         }
     }

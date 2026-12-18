@@ -39,8 +39,13 @@ object WallpaperManager {
     }
 
     fun importCustomWallpaper(context: Context, uri: Uri): Boolean = runCatching {
+        val localFile = if (uri.scheme == "file") uri.path?.let(::File) else null
         val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            val source = if (localFile != null) {
+                ImageDecoder.createSource(localFile)
+            } else {
+                ImageDecoder.createSource(context.contentResolver, uri)
+            }
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val maxDim = max(info.size.width, info.size.height)
@@ -53,8 +58,15 @@ object WallpaperManager {
                 }
             }
         } else {
+            val openStream = {
+                if (localFile != null) {
+                    localFile.takeIf(File::isFile)?.inputStream()
+                } else {
+                    context.contentResolver.openInputStream(uri)
+                }
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use {
+            openStream()?.use {
                 BitmapFactory.decodeStream(it, null, bounds)
             }
             val maxDim = max(bounds.outWidth, bounds.outHeight)
@@ -63,7 +75,7 @@ object WallpaperManager {
                 sample *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-            context.contentResolver.openInputStream(uri)?.use {
+            openStream()?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             }
         } ?: return@runCatching false
