@@ -63,6 +63,46 @@ object CableCatalog {
             mode = LaunchMode.SERIAL_HELPER,
             defaultName = "FTDI FT232R Serial",
         ),
+        (0x0403 to 0x6010) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "FTDI FT2232 Dual Serial",
+        ),
+        (0x0403 to 0x6014) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "FTDI FT232H Serial",
+        ),
+        (0x0403 to 0x6015) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "FTDI FT231X Serial",
+        ),
+        (0x1A86 to 0x7523) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "WCH CH340 KKL Serial",
+        ),
+        (0x1A86 to 0x5523) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "WCH CH341 Serial",
+        ),
+        (0x1A86 to 0x55D4) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "WCH CH9102 Serial",
+        ),
+        (0x10C4 to 0xEA60) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "Silicon Labs CP210x Serial",
+        ),
+        (0x10C4 to 0xEA70) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.SERIAL_HELPER,
+            defaultName = "Silicon Labs CP2105 Serial",
+        ),
     )
 
     fun lookup(vendorId: Int, productId: Int): CableSpec? = knownSpecs[vendorId to productId]

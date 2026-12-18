@@ -5,12 +5,19 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Bundle
 import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
 import android.system.Os
 import dalvik.system.BaseDexClassLoader
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Embedded `libXlorie.so` X11 server hosted inside VagWine's `:x11` process.
@@ -18,11 +25,22 @@ import kotlinx.coroutines.delay
 object PrebuiltLorieX11Host : X11Host {
     override val backendName: String = "Built-in Screen (:x11)"
 
+    private val bindLock = Any()
+
     @Volatile
     private var serviceConnection: ServiceConnection? = null
 
     @Volatile
     private var boundContext: Context? = null
+
+    @Volatile
+    private var remoteMessenger: Messenger? = null
+
+    @Volatile
+    private var pendingStartBundle: Bundle? = null
+
+    @Volatile
+    private var disconnectLatch: CountDownLatch? = null
 
     override fun isAvailable(context: Context): Boolean = isLoriePackaged(context)
 
@@ -61,18 +79,42 @@ object PrebuiltLorieX11Host : X11Host {
         runCatching { Os.chmod(sockDir.absolutePath, 0b111_111_111) }
 
         val customLib = File(appContext.filesDir, "x11/libXlorie.so").takeIf { it.isFile && it.canRead() }
+        val startBundle = Bundle().apply {
+            putInt(EmbeddedX11Service.EXTRA_DISPLAY_NUM, displayNumber)
+            putString(EmbeddedX11Service.EXTRA_TMP_DIR, tmpDir.absolutePath)
+            if (customLib != null) {
+                putString(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
+            }
+        }
+        val messenger = synchronized(bindLock) {
+            val cur = remoteMessenger
+            if (cur == null) {
+                pendingStartBundle = startBundle
+            }
+            cur
+        }
+        if (messenger != null) {
+            runCatching {
+                messenger.send(
+                    Message.obtain(null, EmbeddedX11Service.MSG_START).apply {
+                        data = startBundle
+                    },
+                )
+            }.onFailure {
+                synchronized(bindLock) {
+                    pendingStartBundle = startBundle
+                }
+            }
+        }
+
         val svcIntent = Intent(appContext, EmbeddedX11Service::class.java).apply {
             action = EmbeddedX11Service.ACTION_START
-            putExtra(EmbeddedX11Service.EXTRA_DISPLAY_NUM, displayNumber)
-            putExtra(EmbeddedX11Service.EXTRA_TMP_DIR, tmpDir.absolutePath)
-            if (customLib != null) {
-                putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
-            }
+            putExtras(startBundle)
         }
         runCatching {
             appContext.startService(svcIntent)
         }.onFailure { err ->
-            onLog("startService(EmbeddedX11Service) deferred: ${err.message}")
+            onLog("startService(EmbeddedX11Service) deferred to Messenger: ${err.message}")
         }
 
         onLog("Starting embedded libXlorie (:x11) on :$displayNumber (${sockFile.absolutePath})...")
@@ -106,14 +148,30 @@ object PrebuiltLorieX11Host : X11Host {
 
     override suspend fun stopDisplay(context: Context, session: X11Session) {
         val appContext = boundContext ?: context.applicationContext
-        unbindQuietly()
-        runCatching {
-            appContext.startService(
-                Intent(appContext, EmbeddedX11Service::class.java).apply {
-                    action = EmbeddedX11Service.ACTION_STOP
-                },
-            )
+        val latch = disconnectLatch
+        val messenger = remoteMessenger
+        var sentStop = false
+        if (messenger != null) {
+            sentStop = runCatching {
+                messenger.send(Message.obtain(null, EmbeddedX11Service.MSG_STOP))
+                true
+            }.getOrDefault(false)
         }
+        if (!sentStop) {
+            runCatching {
+                appContext.startService(
+                    Intent(appContext, EmbeddedX11Service::class.java).apply {
+                        action = EmbeddedX11Service.ACTION_STOP
+                    },
+                )
+            }
+        }
+        if (latch != null) {
+            withContext(Dispatchers.IO) {
+                runCatching { latch.await(400L, TimeUnit.MILLISECONDS) }
+            }
+        }
+        unbindQuietly()
         val tmpDir = session.socketDir.substringBeforeLast("/.X11-unix")
         val sockFile = File("${session.socketDir}/X${session.displayNumber}")
         val lockFile = File("$tmpDir/.X${session.displayNumber}-lock")
@@ -126,20 +184,49 @@ object PrebuiltLorieX11Host : X11Host {
     }
 
     private fun ensureBoundToX11Service(appContext: Context) {
-        if (serviceConnection != null && boundContext != null) return
+        synchronized(bindLock) {
+            if (serviceConnection != null && boundContext != null) return
+        }
         val conn = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                val messenger = service?.let { Messenger(it) }
+                val pending = synchronized(bindLock) {
+                    remoteMessenger = messenger
+                    disconnectLatch = CountDownLatch(1)
+                    val p = pendingStartBundle
+                    pendingStartBundle = null
+                    p
+                }
+                if (messenger != null && pending != null) {
+                    runCatching {
+                        messenger.send(
+                            Message.obtain(null, EmbeddedX11Service.MSG_START).apply {
+                                data = pending
+                            },
+                        )
+                    }
+                }
+            }
+
             override fun onServiceDisconnected(name: ComponentName?) {
-                serviceConnection = null
-                boundContext = null
+                synchronized(bindLock) {
+                    remoteMessenger = null
+                    pendingStartBundle = null
+                    disconnectLatch?.countDown()
+                    disconnectLatch = null
+                    serviceConnection = null
+                    boundContext = null
+                }
             }
         }
-        unbindQuietly()
-        runCatching {
-            val bindIntent = Intent(appContext, EmbeddedX11Service::class.java)
-            appContext.bindService(bindIntent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
-            serviceConnection = conn
-            boundContext = appContext
+        synchronized(bindLock) {
+            if (serviceConnection != null && boundContext != null) return
+            runCatching {
+                val bindIntent = Intent(appContext, EmbeddedX11Service::class.java)
+                appContext.bindService(bindIntent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
+                serviceConnection = conn
+                boundContext = appContext
+            }
         }
     }
 
@@ -156,10 +243,17 @@ object PrebuiltLorieX11Host : X11Host {
     }.getOrDefault(false)
 
     private fun unbindQuietly() {
-        val ctx = boundContext
-        val conn = serviceConnection
-        boundContext = null
-        serviceConnection = null
+        val (ctx, conn) = synchronized(bindLock) {
+            val c = boundContext
+            val s = serviceConnection
+            boundContext = null
+            serviceConnection = null
+            remoteMessenger = null
+            pendingStartBundle = null
+            disconnectLatch?.countDown()
+            disconnectLatch = null
+            c to s
+        }
         if (ctx != null && conn != null) {
             runCatching { ctx.unbindService(conn) }
         }

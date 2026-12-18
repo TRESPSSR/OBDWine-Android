@@ -372,9 +372,19 @@ public class LorieView extends FrameLayout {
     public void toggleKeyboardVisible() {
         if (imm == null) return;
         requestFocus();
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.view.WindowInsets insets = getRootWindowInsets();
+            boolean imeVisible = insets != null && insets.isVisible(android.view.WindowInsets.Type.ime());
+            if (imeVisible) {
+                imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            } else {
+                imm.showSoftInput(this, 0);
+            }
+            return;
+        }
         @SuppressWarnings("deprecation")
         boolean ignored = false;
-        imm.showSoftInput(this, InputMethodManager.SHOW_FORCED);
+        imm.toggleSoftInput(0, 0);
     }
 
     private void updateViewport() {

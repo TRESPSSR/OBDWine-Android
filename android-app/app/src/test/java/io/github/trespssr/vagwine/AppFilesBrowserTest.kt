@@ -65,6 +65,12 @@ class AppFilesBrowserTest {
             val (partial, isTrunc) = AppFilesBrowser.readTextSmart(utf8File, maxBytes = 10)
             assertTrue(isTrunc)
             assertEquals("0123456789", partial)
+
+            val cyrFile = File(root, "russian-utf8.log")
+            cyrFile.writeText("Привет", Charsets.UTF_8) // 12 bytes in UTF-8 (2 bytes per Cyrillic letter)
+            val (splitCyr, cyrTrunc) = AppFilesBrowser.readTextSmart(cyrFile, maxBytes = 5)
+            assertTrue(cyrTrunc)
+            assertEquals("Пр", splitCyr)
         } finally {
             root.deleteRecursively()
         }

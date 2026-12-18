@@ -1,8 +1,10 @@
 package io.github.trespssr.vagwine.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +46,18 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     val cables by viewModel.cables.collectAsState()
     val session by viewModel.sessionState.collectAsState()
     val logLines by viewModel.logLines.collectAsState()
+    val hasCustomWallpaper by viewModel.hasCustomWallpaper.collectAsState()
+    val noPickerMessage = stringResource(R.string.error_no_file_picker)
+
+    fun <T> safeLaunch(picker: ManagedActivityResultLauncher<T, *>, input: T) {
+        try {
+            picker.launch(input)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.reportPickerUnavailable(noPickerMessage)
+        } catch (_: Throwable) {
+            viewModel.reportPickerUnavailable(noPickerMessage)
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -80,13 +95,15 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         if (uri != null) viewModel.exportLogs(uri)
     }
 
-    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    var pendingSaveFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     val browserSavePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*"),
     ) { uri: Uri? ->
-        val src = pendingSaveFile
-        pendingSaveFile = null
-        if (uri != null && src != null) viewModel.exportFileToUri(src, uri)
+        val srcPath = pendingSaveFilePath
+        pendingSaveFilePath = null
+        if (uri != null && !srcPath.isNullOrBlank()) {
+            viewModel.exportFileToUri(File(srcPath), uri)
+        }
     }
 
     val onSwitch32Bit: () -> Unit = {
@@ -131,9 +148,9 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onGrantUsbPermission = viewModel::requestUsbPermissions,
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                     onSelectMode = viewModel::setLaunchMode,
-                    onPickAppFolder = { folderPicker.launch(null) },
-                    onPickInstallerExe = { installerPicker.launch(arrayOf("*/*")) },
-                    onPickLoaderExe = { loaderPicker.launch(arrayOf("*/*")) },
+                    onPickAppFolder = { safeLaunch(folderPicker, null) },
+                    onPickInstallerExe = { safeLaunch(installerPicker, arrayOf("*/*")) },
+                    onPickLoaderExe = { safeLaunch(loaderPicker, arrayOf("*/*")) },
                     onConvertTo32Bit = onSwitch32Bit,
                     onLaunch = { viewModel.launchSession(context) },
                     onOpenDisplay = { PrebuiltLorieX11Host.bringToForeground(context) },
@@ -142,21 +159,21 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 1 -> SettingsScreen(
                     settings = settings,
                     session = session,
-                    hasCustomWallpaper = viewModel.hasCustomWallpaper(),
+                    hasCustomWallpaper = hasCustomWallpaper,
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                     onSelectLocaleMode = viewModel::setLocaleMode,
                     onSelectGeometry = viewModel::setGeometryPreset,
                     onSelectWallpaperMode = { mode ->
-                        if (mode == WallpaperMode.CUSTOM && !viewModel.hasCustomWallpaper()) {
-                            wallpaperPicker.launch(arrayOf("image/*"))
+                        if (mode == WallpaperMode.CUSTOM && !hasCustomWallpaper) {
+                            safeLaunch(wallpaperPicker, arrayOf("image/*"))
                         } else {
                             viewModel.setWallpaperMode(mode)
                         }
                     },
-                    onPickCustomWallpaper = { wallpaperPicker.launch(arrayOf("image/*")) },
-                    onPickInstallerExe = { installerPicker.launch(arrayOf("*/*")) },
-                    onPickLoaderExe = { loaderPicker.launch(arrayOf("*/*")) },
-                    onPickAppFolder = { folderPicker.launch(null) },
+                    onPickCustomWallpaper = { safeLaunch(wallpaperPicker, arrayOf("image/*")) },
+                    onPickInstallerExe = { safeLaunch(installerPicker, arrayOf("*/*")) },
+                    onPickLoaderExe = { safeLaunch(loaderPicker, arrayOf("*/*")) },
+                    onPickAppFolder = { safeLaunch(folderPicker, null) },
                     onConvertTo32Bit = onSwitch32Bit,
                     onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
                     onToggleAllowNet = viewModel::setAllowNet,
@@ -173,7 +190,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                             }
                         }
                     },
-                    onImportRootfsTarball = { tarballPicker.launch(arrayOf("*/*")) },
+                    onImportRootfsTarball = { safeLaunch(tarballPicker, arrayOf("*/*")) },
                 )
                 else -> DiagnosticsScreen(
                     logLines = logLines,
@@ -182,12 +199,12 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     resolveQuickFolder = viewModel::resolveQuickFolder,
                     onRunProbe = viewModel::runProbe,
                     onShareLog = viewModel::shareSessionLog,
-                    onExportLog = { logExportPicker.launch("vagwine-session-latest.log") },
+                    onExportLog = { safeLaunch(logExportPicker, "vagwine-session-latest.log") },
                     onClearLog = viewModel::clearLogs,
                     onShareFile = viewModel::shareFile,
                     onSaveFile = { file ->
-                        pendingSaveFile = file
-                        browserSavePicker.launch(file.name)
+                        pendingSaveFilePath = file.absolutePath
+                        safeLaunch(browserSavePicker, file.name)
                     },
                     onDeleteFile = viewModel::deleteReportFile,
                 )

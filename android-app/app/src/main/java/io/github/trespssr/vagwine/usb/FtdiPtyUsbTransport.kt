@@ -16,14 +16,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class FtdiPtyUsbTransport {
+    private val lifecycleLock = Any()
     private val running = AtomicBoolean(false)
     private val workerGen = AtomicInteger(0)
     @Volatile
     private var lastUsbActivityMs: Long = SystemClock.elapsedRealtime()
+    @Volatile
     private var connection: UsbDeviceConnection? = null
+    @Volatile
     private var port: UsbSerialPort? = null
+    @Volatile
     private var ptyHandle: PtyHandle? = null
+    @Volatile
     private var com1Symlink: File? = null
+    @Volatile
+    private var isFtdiChipset: Boolean = true
+    @Volatile
     private var threads: List<Thread> = emptyList()
 
     val slavePath: String?
@@ -35,7 +43,7 @@ class FtdiPtyUsbTransport {
         winePrefixHostPath: String,
         diagnosticPreset: DiagnosticPreset,
         onLog: (String) -> Unit,
-    ): Boolean {
+    ): Boolean = synchronized(lifecycleLock) {
         if (running.get()) return true
         val manager = context.getSystemService(UsbManager::class.java) ?: run {
             onLog("UsbManager unavailable")
@@ -47,9 +55,14 @@ class FtdiPtyUsbTransport {
         }
 
         val prober = UsbSerialProber(buildCustomProbeTable())
-        val driver = prober.probeDevice(device) ?: FtdiSerialDriver(device)
+        val driver = prober.probeDevice(device)
+            ?: if (device.vendorId == 0x0403) FtdiSerialDriver(device) else null
+        if (driver == null) {
+            onLog("Unsupported USB serial chipset %04x:%04x".format(device.vendorId, device.productId))
+            return false
+        }
         val serialPort = driver.ports.firstOrNull() ?: run {
-            onLog("No FTDI serial port exposed on ${device.deviceName}")
+            onLog("No USB serial port exposed on ${device.deviceName}")
             return false
         }
 
@@ -69,7 +82,10 @@ class FtdiPtyUsbTransport {
             serialPort.setParameters(9600, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
             serialPort.dtr = true
             serialPort.rts = true
-            runCatching { conn.controlTransfer(0x40, 0x09, 2, 1, null, 0, 500) }
+            isFtdiChipset = driver is FtdiSerialDriver
+            if (isFtdiChipset) {
+                runCatching { conn.controlTransfer(0x40, 0x09, 2, 1, null, 0, 500) }
+            }
 
             val dosdevices = File(winePrefixHostPath, "dosdevices").apply { mkdirs() }
             val com1 = File(dosdevices, "com1")
@@ -103,41 +119,56 @@ class FtdiPtyUsbTransport {
         }
     }
 
-    @Synchronized
-    fun onDeviceDetached(onLog: (String) -> Unit) {
+    private fun joinWorkersQuietly(list: List<Thread>) {
+        for (t in list) {
+            if (t !== Thread.currentThread()) {
+                runCatching { t.interrupt() }
+            }
+        }
+        for (t in list) {
+            if (t !== Thread.currentThread() && t.isAlive) {
+                runCatching { t.join(400L) }
+            }
+        }
+    }
+
+    fun onDeviceDetached(onLog: (String) -> Unit) = synchronized(lifecycleLock) {
         if (!running.get() || (port == null && connection == null)) return
         workerGen.incrementAndGet()
-        threads.forEach { it.interrupt() }
+        val prevThreads = threads
         threads = emptyList()
+        joinWorkersQuietly(prevThreads)
         runCatching { port?.close() }
         runCatching { connection?.close() }
         port = null
         connection = null
-        onLog("FTDI serial cable detached; keeping COM1 PTY bridge alive for replug")
+        onLog("USB serial cable detached; keeping COM1 PTY bridge alive for replug")
     }
 
-    @Synchronized
     fun reattachDevice(
         context: Context,
         device: UsbDevice,
         diagnosticPreset: DiagnosticPreset,
         onLog: (String) -> Unit,
-    ): Boolean {
+    ): Boolean = synchronized(lifecycleLock) {
         if (!running.get()) return false
         val pty = ptyHandle ?: return false
         val manager = context.getSystemService(UsbManager::class.java) ?: return false
         if (!manager.hasPermission(device)) return false
 
         val prober = UsbSerialProber(buildCustomProbeTable())
-        val driver = prober.probeDevice(device) ?: FtdiSerialDriver(device)
-        val serialPort = driver.ports.firstOrNull() ?: return false
+        val driver = prober.probeDevice(device)
+            ?: if (device.vendorId == 0x0403) FtdiSerialDriver(device) else null
+        val serialPort = driver?.ports?.firstOrNull() ?: return false
         val conn = manager.openDevice(device) ?: return false
 
         return try {
             serialPort.open(conn)
             val cur = NativePty.readTermiosState(pty.slaveFd)
             val baud = cur?.baudRate ?: 9600
-            val dataBits = cur?.dataBits ?: 8
+            val rawBits = cur?.dataBits ?: 8
+            val isFtdi = driver is FtdiSerialDriver
+            val dataBits = if (isFtdi) rawBits.coerceIn(7, 8) else rawBits.coerceIn(5, 8)
             val stopBits = if (cur?.stopBits == 2) UsbSerialPort.STOPBITS_2 else UsbSerialPort.STOPBITS_1
             val parity = when (cur?.parity) {
                 1 -> UsbSerialPort.PARITY_ODD
@@ -147,10 +178,15 @@ class FtdiPtyUsbTransport {
             serialPort.setParameters(baud, dataBits, stopBits, parity)
             serialPort.dtr = cur?.dtr ?: true
             serialPort.rts = cur?.rts ?: true
-            runCatching { conn.controlTransfer(0x40, 0x09, 2, 1, null, 0, 500) }
+            isFtdiChipset = isFtdi
+            if (isFtdiChipset) {
+                runCatching { conn.controlTransfer(0x40, 0x09, 2, 1, null, 0, 500) }
+            }
 
             workerGen.incrementAndGet()
-            threads.forEach { it.interrupt() }
+            val prevThreads = threads
+            threads = emptyList()
+            joinWorkersQuietly(prevThreads)
             runCatching { port?.close() }
             runCatching { connection?.close() }
 
@@ -158,12 +194,12 @@ class FtdiPtyUsbTransport {
             port = serialPort
             lastUsbActivityMs = SystemClock.elapsedRealtime()
             startWorkers(conn, serialPort, pty, diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL, onLog)
-            onLog("FTDI PTY bridge reattached: %04x:%04x -> com1".format(device.vendorId, device.productId))
+            onLog("USB serial PTY bridge reattached: %04x:%04x -> com1".format(device.vendorId, device.productId))
             true
         } catch (t: Throwable) {
             runCatching { serialPort.close() }
             runCatching { conn.close() }
-            onLog("FTDI PTY reattach failed: ${t.message}")
+            onLog("USB serial PTY reattach failed: ${t.message}")
             false
         }
     }
@@ -179,10 +215,12 @@ class FtdiPtyUsbTransport {
         val usbToPty = Thread({
             val buf = ByteArray(1024)
             var fastErrCount = 0
+            var ioErrCount = 0
             while (running.get() && workerGen.get() == gen) {
                 val t0 = SystemClock.elapsedRealtime()
                 try {
                     val n = serialPort.read(buf, 150)
+                    ioErrCount = 0
                     if (n > 0) {
                         fastErrCount = 0
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
@@ -199,7 +237,18 @@ class FtdiPtyUsbTransport {
                 } catch (_: InterruptedException) {
                     break
                 } catch (e: Exception) {
-                    if (running.get() && workerGen.get() == gen) onLog("FTDI read error: ${e.message}")
+                    ioErrCount++
+                    if (running.get() && workerGen.get() == gen) {
+                        if (ioErrCount <= 2) {
+                            try {
+                                Thread.sleep(20L)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                            continue
+                        }
+                        onLog("USB serial read error: ${e.message}")
+                    }
                     break
                 }
             }
@@ -207,6 +256,7 @@ class FtdiPtyUsbTransport {
 
         val ptyToUsb = Thread({
             val buf = ByteArray(1024)
+            var ioErrCount = 0
             while (running.get() && workerGen.get() == gen) {
                 try {
                     val n = NativePty.pollRead(pty.masterFd, buf, 100)
@@ -214,6 +264,7 @@ class FtdiPtyUsbTransport {
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
                         val packet = buf.copyOf(n)
                         serialPort.write(packet, 500)
+                        ioErrCount = 0
                         if (usbDebug) {
                             onLog(HidBrokerProtocol.formatHexDump("FTDI OUT", packet))
                         }
@@ -224,7 +275,18 @@ class FtdiPtyUsbTransport {
                 } catch (_: InterruptedException) {
                     break
                 } catch (e: Exception) {
-                    if (running.get() && workerGen.get() == gen) onLog("FTDI write error: ${e.message}")
+                    ioErrCount++
+                    if (running.get() && workerGen.get() == gen) {
+                        if (ioErrCount <= 2) {
+                            try {
+                                Thread.sleep(20L)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                            continue
+                        }
+                        onLog("USB serial write error: ${e.message}")
+                    }
                     break
                 }
             }
@@ -232,10 +294,12 @@ class FtdiPtyUsbTransport {
 
         val termiosWatcher = Thread({
             var prev: TermiosSnapshot? = null
+            val isFtdi = isFtdiChipset
             while (running.get() && workerGen.get() == gen) {
                 try {
                     val cur = NativePty.readTermiosState(pty.slaveFd)
                     if (cur != null && cur != prev) {
+                        val safeBits = if (isFtdi) cur.dataBits.coerceIn(7, 8) else cur.dataBits.coerceIn(5, 8)
                         val mappedStop = if (cur.stopBits == 2) UsbSerialPort.STOPBITS_2 else UsbSerialPort.STOPBITS_1
                         val mappedParity = when (cur.parity) {
                             1 -> UsbSerialPort.PARITY_ODD
@@ -244,15 +308,15 @@ class FtdiPtyUsbTransport {
                         }
                         if (prev == null ||
                             cur.baudRate != prev.baudRate ||
-                            cur.dataBits != prev.dataBits ||
+                            safeBits != prev.dataBits ||
                             cur.stopBits != prev.stopBits ||
                             cur.parity != prev.parity
                         ) {
-                            serialPort.setParameters(cur.baudRate, cur.dataBits, mappedStop, mappedParity)
+                            serialPort.setParameters(cur.baudRate, safeBits, mappedStop, mappedParity)
                             lastUsbActivityMs = SystemClock.elapsedRealtime()
                             if (usbDebug || prev != null) {
                                 onLog(
-                                    "FTDI line params: baud=${cur.baudRate} ${cur.dataBits}N/${cur.stopBits} parity=${cur.parity}",
+                                    "FTDI line params: baud=${cur.baudRate} ${safeBits}N/${cur.stopBits} parity=${cur.parity}",
                                 )
                             }
                         }
@@ -266,13 +330,18 @@ class FtdiPtyUsbTransport {
                             lastUsbActivityMs = SystemClock.elapsedRealtime()
                             if (usbDebug) onLog("FTDI RTS=${cur.rts}")
                         }
-                        prev = cur
+                        prev = cur.copy(dataBits = safeBits)
                     }
                     Thread.sleep(20)
                 } catch (_: InterruptedException) {
                     break
                 } catch (e: Exception) {
                     if (running.get() && workerGen.get() == gen && usbDebug) onLog("FTDI termios watch: ${e.message}")
+                    try {
+                        Thread.sleep(20)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                 }
             }
         }, "vagwine-ftdi-termios-$gen").apply { isDaemon = true; start() }
@@ -287,7 +356,7 @@ class FtdiPtyUsbTransport {
                 }
                 if (!running.get() || workerGen.get() != gen) break
                 val idleMs = SystemClock.elapsedRealtime() - lastUsbActivityMs
-                if (idleMs >= 25_000L) {
+                if (idleMs >= 25_000L && isFtdiChipset) {
                     val rc = runCatching {
                         conn.controlTransfer(0xC0, 0x05, 0, 1, statusBuf, 2, 1000)
                     }.getOrDefault(-1)
@@ -301,11 +370,12 @@ class FtdiPtyUsbTransport {
         threads = listOf(usbToPty, ptyToUsb, termiosWatcher, keepaliveThread)
     }
 
-    fun stop() {
+    fun stop() = synchronized(lifecycleLock) {
         running.set(false)
         workerGen.incrementAndGet()
-        threads.forEach { it.interrupt() }
+        val prevThreads = threads
         threads = emptyList()
+        joinWorkersQuietly(prevThreads)
         runCatching { port?.close() }
         runCatching { connection?.close() }
         ptyHandle?.let { runCatching { NativePty.closePty(it) } }
@@ -324,12 +394,15 @@ class FtdiPtyUsbTransport {
             0x0403 to 0xFA25,
             0x0403 to 0xFA30,
             0x0403 to 0x6001,
+            0x0403 to 0x6010,
+            0x0403 to 0x6014,
+            0x0403 to 0x6015,
         )
 
         fun matchesCustomFtdiPid(vendorId: Int, productId: Int): Boolean =
             FTDI_PIDS.any { it.first == vendorId && it.second == productId }
 
-        fun buildCustomProbeTable(): ProbeTable = ProbeTable().apply {
+        fun buildCustomProbeTable(): ProbeTable = UsbSerialProber.getDefaultProbeTable().apply {
             for ((vid, pid) in FTDI_PIDS) {
                 addProduct(vid, pid, FtdiSerialDriver::class.java)
             }

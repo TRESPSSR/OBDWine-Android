@@ -115,6 +115,27 @@ object WineRuntimeUtils {
         onLog("[usb] Active FTDI D2XX shim -> ${targetFile.name}")
     }
 
+    fun restoreOrphanedFtdiBackups(
+        targetDir: File,
+        onLog: (String) -> Unit,
+    ) {
+        if (!targetDir.isDirectory) return
+        val backups = targetDir.listFiles()?.filter {
+            it.isFile && it.name.endsWith(".vagwine-orig", ignoreCase = true)
+        }.orEmpty()
+        for (backup in backups) {
+            val origName = backup.name.dropLast(".vagwine-orig".length)
+            if (origName.isBlank()) continue
+            val target = findCaseInsensitive(targetDir, origName) ?: File(targetDir, origName)
+            runCatching {
+                backup.copyTo(target, overwrite = true)
+                setFileMode(target, executable = true)
+                backup.delete()
+                onLog("[usb] Restored original $origName after interrupted session")
+            }
+        }
+    }
+
     private fun setFileMode(file: File, executable: Boolean) {
         val posixMode = if (executable) 0b111_101_101 else 0b110_100_100
         runCatching {
@@ -282,8 +303,37 @@ object WineRuntimeUtils {
         onProgress: ((String) -> Unit)? = null,
     ) {
         destDir.mkdirs()
-        BufferedInputStream(FileInputStream(archiveFile)).use { rawBis ->
+        BufferedInputStream(FileInputStream(archiveFile), 64 * 1024).use { rawBis ->
+            val header = ByteArray(6)
+            rawBis.mark(header.size)
+            var got = 0
+            while (got < header.size) {
+                val n = rawBis.read(header, got, header.size - got)
+                if (n <= 0) break
+                got += n
+            }
+            rawBis.reset()
+
+            val isGzipMagic = got >= 2 &&
+                (header[0].toInt() and 0xFF) == 0x1F &&
+                (header[1].toInt() and 0xFF) == 0x8B
+            val isXzMagic = got >= 6 &&
+                (header[0].toInt() and 0xFF) == 0xFD &&
+                header[1] == '7'.code.toByte() &&
+                header[2] == 'z'.code.toByte() &&
+                header[3] == 'X'.code.toByte() &&
+                header[4] == 'Z'.code.toByte() &&
+                header[5] == 0.toByte()
+            val isZstdMagic = got >= 4 &&
+                (header[0].toInt() and 0xFF) == 0x28 &&
+                (header[1].toInt() and 0xFF) == 0xB5 &&
+                (header[2].toInt() and 0xFF) == 0x2F &&
+                (header[3].toInt() and 0xFF) == 0xFD
+
             val decompressed: InputStream = when {
+                isXzMagic -> XZCompressorInputStream(rawBis)
+                isZstdMagic -> ZstdCompressorInputStream(rawBis)
+                isGzipMagic -> GzipCompressorInputStream(rawBis)
                 archiveFile.name.endsWith(".tar.xz", ignoreCase = true) ||
                     archiveFile.name.endsWith(".txz", ignoreCase = true) -> XZCompressorInputStream(rawBis)
                 archiveFile.name.endsWith(".tar.zst", ignoreCase = true) -> ZstdCompressorInputStream(rawBis)
@@ -336,7 +386,10 @@ object WineRuntimeUtils {
                 }
                 entry.isSymbolicLink -> {
                     outFile.parentFile?.mkdirs()
-                    if (outFile.exists() || Files.isSymbolicLink(outFile.toPath())) {
+                    val outPath = outFile.toPath()
+                    if (Files.isSymbolicLink(outPath)) {
+                        runCatching { Files.deleteIfExists(outPath) }
+                    } else if (outFile.exists()) {
                         outFile.deleteRecursively()
                     }
                     createSymlink(outFile, entry.linkName)
@@ -409,24 +462,26 @@ object WineRuntimeUtils {
             readTimeout = 120_000
             setRequestProperty("User-Agent", "VagWine-Android/1.0")
         }
-        conn.connect()
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            conn.disconnect()
-            error("HTTP $code downloading $urlStr")
-        }
-        dst.parentFile?.mkdirs()
-        conn.inputStream.use { input ->
-            FileOutputStream(dst).use { output ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    output.write(buf, 0, n)
+        try {
+            conn.connect()
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                error("HTTP $code downloading $urlStr")
+            }
+            dst.parentFile?.mkdirs()
+            conn.inputStream.use { input ->
+                FileOutputStream(dst).use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                    }
                 }
             }
+        } finally {
+            conn.disconnect()
         }
-        conn.disconnect()
     }
 
     fun downloadText(urlStr: String): String {
@@ -436,13 +491,16 @@ object WineRuntimeUtils {
             readTimeout = 30_000
             setRequestProperty("User-Agent", "VagWine-Android/1.0")
         }
-        conn.connect()
-        val code = conn.responseCode
-        if (code !in 200..299) {
+        return try {
+            conn.connect()
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                error("HTTP $code reading $urlStr")
+            }
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
             conn.disconnect()
-            error("HTTP $code reading $urlStr")
         }
-        return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
     }
 
     fun sha256File(file: File): String {

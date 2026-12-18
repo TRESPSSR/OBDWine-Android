@@ -45,9 +45,13 @@ import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.X11HostResolver
 import io.github.trespssr.vagwine.x11.X11Session
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,20 +60,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class VagWineSessionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val androidUsbTransport by lazy { AndroidUsbManagerTransport(this) }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile
     private var activeJob: Job? = null
+    @Volatile
+    private var killJob: Job? = null
+    @Volatile
     private var activeProcess: Process? = null
+    @Volatile
     private var activeX11Session: X11Session? = null
+    @Volatile
     private var ftdiTransport: FtdiPtyUsbTransport? = null
+    @Volatile
     private var ftdiD2xxBroker: FtdiD2xxBroker? = null
+    @Volatile
     private var hidTransport: HidBrokerUsbTransport? = null
     @Volatile
     private var usbHotplugReceiver: BroadcastReceiver? = null
+    private val sessionGen = AtomicLong(0L)
+    private val userRequestedStop = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -85,6 +100,14 @@ class VagWineSessionService : Service() {
             ACTION_RUN_PROBE -> handleRunProbe()
             ACTION_LAUNCH_INSTALLER -> handleLaunch(installerHostPath = intent.getStringExtra(EXTRA_INSTALLER_PATH))
             ACTION_LAUNCH -> handleLaunch(installerHostPath = null)
+            else -> {
+                if (activeJob?.isActive != true && killJob?.isActive != true) {
+                    startForegroundSession("VagWine service idle")
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -122,19 +145,28 @@ class VagWineSessionService : Service() {
     }
 
     private fun handleLaunch(installerHostPath: String?) {
+        startForegroundSession("Starting session...")
         if (activeJob?.isActive == true) {
             LogRepository.append("service", "Session already active")
             return
         }
-        startForegroundSession("Starting session...")
+        userRequestedStop.set(false)
+        val gen = sessionGen.incrementAndGet()
+        val pendingKill = killJob
         val settings = SettingsStore(this).load()
 
         activeJob = serviceScope.launch {
-            runNonRootLaunch(settings, installerHostPath)
+            withTimeoutOrNull(1_500L) { pendingKill?.join() }
+            if (sessionGen.get() != gen) return@launch
+            runNonRootLaunch(gen, settings, installerHostPath)
         }
     }
 
-    private suspend fun runNonRootLaunch(settings: AppSettings, installerHostPath: String?) {
+    private suspend fun runNonRootLaunch(
+        gen: Long,
+        settings: AppSettings,
+        installerHostPath: String?,
+    ) {
         val x11Host = X11HostResolver.resolve()
         var x11Session: X11Session? = null
         var ftdiActive = false
@@ -324,58 +356,77 @@ class VagWineSessionService : Service() {
             )
             activeProcess = null
             rc = outcome.exitCode
+            if (rc == 137 && userRequestedStop.get()) {
+                rc = 0
+            }
             appliedNoDynarec = outcome.appliedNoDynarec
             LogRepository.append("session", "${engine.engineName} session exited with code $rc")
 
-            val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
-            _sessionState.update {
-                it.copy(
-                    status = if (rc == 0) SessionStatus.IDLE else SessionStatus.ERROR,
-                    activeMode = null,
-                    ftdiBridgeActive = false,
-                    hidBridgeActive = false,
-                    diagnosticBanners = banners,
-                    statusMessage = if (rc == 0) "Ready" else "Session exited with code $rc",
-                )
+            if (sessionGen.get() == gen) {
+                val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
+                _sessionState.update {
+                    it.copy(
+                        status = if (rc == 0) SessionStatus.IDLE else SessionStatus.ERROR,
+                        activeMode = null,
+                        ftdiBridgeActive = false,
+                        hidBridgeActive = false,
+                        diagnosticBanners = banners,
+                        statusMessage = if (rc == 0) "Ready" else "Session exited with code $rc",
+                    )
+                }
             }
+        } catch (_: CancellationException) {
+            LogRepository.append("service", "Session cancelled")
         } catch (t: Throwable) {
             LogRepository.append("service", "Error: ${t.message}")
-            val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
-            _sessionState.update {
-                it.copy(
-                    status = SessionStatus.ERROR,
-                    activeMode = null,
-                    diagnosticBanners = banners,
-                    statusMessage = t.message ?: "Unexpected launch error",
-                )
+            if (sessionGen.get() == gen) {
+                val banners = ExitCodeClassifier.classify(rc, LogRepository.recentLines(), appliedNoDynarec)
+                _sessionState.update {
+                    it.copy(
+                        status = SessionStatus.ERROR,
+                        activeMode = null,
+                        diagnosticBanners = banners,
+                        statusMessage = t.message ?: "Unexpected launch error",
+                    )
+                }
             }
         } finally {
-            unregisterUsbHotplugReceiver()
-            stopUsbBridges()
-            publishUsbBanner(emptyList())
-            val sessionToStop = x11Session ?: activeX11Session
-            activeX11Session = null
-            if (sessionToStop != null) {
-                x11Host.stopDisplay(this, sessionToStop)
+            withContext(NonCancellable) {
+                if (sessionGen.get() == gen) {
+                    unregisterUsbHotplugReceiver()
+                    stopUsbBridges()
+                    publishUsbBanner(emptyList())
+                    val sessionToStop = x11Session ?: activeX11Session
+                    activeX11Session = null
+                    if (sessionToStop != null) {
+                        x11Host.stopDisplay(this@VagWineSessionService, sessionToStop)
+                    }
+                    sendBroadcast(
+                        Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
+                    )
+                    refreshStatusNow(this@VagWineSessionService, settings)
+                    activeJob = null
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
-            sendBroadcast(
-                Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
-            )
-            refreshStatusNow(this, settings)
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 
     private fun handleRunProbe() {
+        startForegroundSession("Running system check...")
         if (activeJob?.isActive == true) {
             LogRepository.append("probe", "Cannot run probe while another session is active")
             return
         }
-        startForegroundSession("Running system check...")
+        userRequestedStop.set(false)
+        val gen = sessionGen.incrementAndGet()
+        val pendingKill = killJob
         val settings = SettingsStore(this).load()
         activeJob = serviceScope.launch {
+            withTimeoutOrNull(1_500L) { pendingKill?.join() }
+            if (sessionGen.get() != gen) return@launch
             try {
                 _sessionState.update {
                     it.copy(
@@ -394,43 +445,72 @@ class VagWineSessionService : Service() {
                 )
                 val allPassed = stages.isNotEmpty() && stages.all { it.passed }
                 val banners = ExitCodeClassifier.classify(if (allPassed) 0 else 1, LogRepository.recentLines(), null)
-                _sessionState.update {
-                    it.copy(
-                        status = if (allPassed) SessionStatus.IDLE else SessionStatus.ERROR,
-                        probeStages = stages,
-                        diagnosticBanners = banners,
-                        statusMessage = if (allPassed) {
-                            "System check passed"
-                        } else {
-                            "System check found ${stages.count { !it.passed }} issue(s)"
-                        },
-                    )
+                if (sessionGen.get() == gen) {
+                    _sessionState.update {
+                        it.copy(
+                            status = if (allPassed) SessionStatus.IDLE else SessionStatus.ERROR,
+                            probeStages = stages,
+                            diagnosticBanners = banners,
+                            statusMessage = if (allPassed) {
+                                "System check passed"
+                            } else {
+                                "System check found ${stages.count { !it.passed }} issue(s)"
+                            },
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                LogRepository.append("probe", "Probe cancelled")
+            } catch (t: Throwable) {
+                LogRepository.append("probe", "Probe error: ${t.message}")
+                if (sessionGen.get() == gen) {
+                    val banners = ExitCodeClassifier.classify(1, LogRepository.recentLines(), null)
+                    _sessionState.update {
+                        it.copy(
+                            status = SessionStatus.ERROR,
+                            diagnosticBanners = banners,
+                            statusMessage = t.message ?: "System check failed",
+                        )
+                    }
                 }
             } finally {
-                refreshStatusNow(this@VagWineSessionService, settings)
-                releaseWakeLock()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                withContext(NonCancellable) {
+                    if (sessionGen.get() == gen) {
+                        refreshStatusNow(this@VagWineSessionService, settings)
+                        activeJob = null
+                        releaseWakeLock()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
             }
         }
     }
 
     private fun handleKillSession() {
         startForegroundSession("Stopping session...")
+        userRequestedStop.set(true)
+        val killGen = sessionGen.incrementAndGet()
         val settings = SettingsStore(this).load()
         _sessionState.update {
             it.copy(status = SessionStatus.STOPPING, statusMessage = "Stopping session...")
         }
-        serviceScope.launch {
-            activeProcess?.destroyForcibly()
-            activeProcess = null
-            activeJob?.cancel()
-            activeJob = null
+        val prevProcess = activeProcess
+        val prevJob = activeJob
+        val prevKill = killJob
+        activeProcess = null
+        activeJob = null
+        killJob = serviceScope.launch {
+            withTimeoutOrNull(800L) { prevKill?.join() }
+            prevProcess?.destroyForcibly()
+            prevJob?.cancel()
+            withTimeoutOrNull(800L) { prevJob?.join() }
             unregisterUsbHotplugReceiver()
             stopUsbBridges()
 
-            RuntimeEngineRegistry.forSettings(settings).killWineserver(this@VagWineSessionService, settings)
-            LogRepository.append("session", "Stopped Wine processes and USB bridges")
+            val killedCount = RuntimeEngineRegistry.forSettings(settings)
+                .stopAllProcesses(this@VagWineSessionService, settings)
+            LogRepository.append("session", "Stopped Wine processes (killed=$killedCount) and USB bridges")
 
             activeX11Session?.let { sess ->
                 X11HostResolver.resolve().stopDisplay(this@VagWineSessionService, sess)
@@ -439,19 +519,21 @@ class VagWineSessionService : Service() {
             sendBroadcast(
                 Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
             )
-            _sessionState.update {
-                it.copy(
-                    status = SessionStatus.IDLE,
-                    activeMode = null,
-                    ftdiBridgeActive = false,
-                    hidBridgeActive = false,
-                    statusMessage = "Session stopped",
-                )
+            if (sessionGen.get() == killGen) {
+                _sessionState.update {
+                    it.copy(
+                        status = SessionStatus.IDLE,
+                        activeMode = null,
+                        ftdiBridgeActive = false,
+                        hidBridgeActive = false,
+                        statusMessage = "Session stopped",
+                    )
+                }
+                refreshStatusNow(this@VagWineSessionService, settings)
+                releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
-            refreshStatusNow(this@VagWineSessionService, settings)
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 

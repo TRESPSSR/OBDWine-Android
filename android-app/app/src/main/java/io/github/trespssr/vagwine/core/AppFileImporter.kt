@@ -45,18 +45,31 @@ class AppFileImporter {
         dstDir.mkdirs()
         var count = 0
         for (child in doc.listFiles()) {
-            val name = child.name ?: continue
+            val rawName = child.name ?: continue
+            if (rawName == "." || rawName == ".." || rawName.contains('/') || rawName.contains('\\')) {
+                continue
+            }
             if (child.isDirectory) {
-                count += copyDocTreeNonRoot(context, child, File(dstDir, name))
+                count += copyDocTreeNonRoot(context, child, File(dstDir, rawName))
             } else if (child.isFile) {
-                val outFile = File(dstDir, name)
-                context.contentResolver.openInputStream(child.uri)?.use { input ->
-                    outFile.outputStream().use { output -> input.copyTo(output) }
+                val outFile = File(dstDir, rawName)
+                val tmpFile = File(dstDir, ".$rawName.vagtmp")
+                try {
+                    val stream = context.contentResolver.openInputStream(child.uri) ?: continue
+                    stream.use { input ->
+                        tmpFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (!tmpFile.renameTo(outFile)) {
+                        tmpFile.copyTo(outFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    if (rawName.lowercase(Locale.US).endsWith(".exe")) {
+                        runCatching { Os.chmod(outFile.absolutePath, 0b111_101_101) }
+                    }
+                    count++
+                } finally {
+                    if (tmpFile.exists()) tmpFile.delete()
                 }
-                if (name.lowercase(Locale.US).endsWith(".exe")) {
-                    runCatching { Os.chmod(outFile.absolutePath, 0b111_101_101) }
-                }
-                count++
             }
         }
         return count
@@ -74,15 +87,30 @@ class AppFileImporter {
             mkdirs()
         }
         val dstFile = File(stageDir, safeName)
-        context.contentResolver.openInputStream(fileUri)?.use { input ->
-            dstFile.outputStream().use { output -> input.copyTo(output) }
-        } ?: run {
-            onLog("Failed to read selected file: $displayName")
-            return@withContext null
+        return@withContext try {
+            val stream = context.contentResolver.openInputStream(fileUri)
+            if (stream == null) {
+                onLog("Failed to read selected file: $displayName")
+                null
+            } else {
+                stream.use { input ->
+                    dstFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (dstFile.length() == 0L) {
+                    dstFile.delete()
+                    onLog("Selected file is empty: $displayName")
+                    null
+                } else {
+                    runCatching { Os.chmod(dstFile.absolutePath, 0b111_101_101) }
+                    onLog("Staged installer executable: ${dstFile.name} (${dstFile.length()} bytes)")
+                    dstFile
+                }
+            }
+        } catch (t: Throwable) {
+            dstFile.delete()
+            onLog("Failed staging installer ($displayName): ${t.message}")
+            null
         }
-        runCatching { Os.chmod(dstFile.absolutePath, 0b111_101_101) }
-        onLog("Staged installer executable: ${dstFile.name} (${dstFile.length()} bytes)")
-        dstFile
     }
 
     suspend fun importSingleFileToAppDir(
@@ -93,15 +121,25 @@ class AppFileImporter {
     ): File? = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(context, fileUri) ?: "Helper.exe"
         val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        var tmpFile: File? = null
         try {
             val engine = RuntimeEngineRegistry.forSettings(settings)
             val targetDir = engine.appDir(context, settings).apply { mkdirs() }
             val dstFile = File(targetDir, safeName)
+            val staging = File(targetDir, ".$safeName.vagtmp").also { tmpFile = it }
             context.contentResolver.openInputStream(fileUri)?.use { input ->
-                dstFile.outputStream().use { output -> input.copyTo(output) }
+                staging.outputStream().use { output -> input.copyTo(output) }
             } ?: run {
                 onLog("Failed to read selected file: $displayName")
                 return@withContext null
+            }
+            if (staging.length() == 0L) {
+                onLog("Selected file is empty: $displayName")
+                return@withContext null
+            }
+            if (!staging.renameTo(dstFile)) {
+                staging.copyTo(dstFile, overwrite = true)
+                staging.delete()
             }
             if (safeName.lowercase(Locale.US).endsWith(".exe")) {
                 runCatching { Os.chmod(dstFile.absolutePath, 0b111_101_101) }
@@ -111,6 +149,8 @@ class AppFileImporter {
         } catch (t: Throwable) {
             onLog("Import failed ($displayName): ${t.message}")
             null
+        } finally {
+            tmpFile?.let { if (it.exists()) it.delete() }
         }
     }
 

@@ -14,6 +14,19 @@
     <usb-device vendor-id="1155" product-id="40975" /> <!-- 0x0483:0xA00F -->
     <usb-device vendor-id="1155" product-id="22352" /> <!-- 0x0483:0x5750 -->
 
-    <!-- Generic USB HID class 0x03 fallback -->
-    <usb-device class="3" />
+    <!-- Standard FTDI VCP adapters (0x0403) -->
+    <usb-device vendor-id="1027" product-id="24592" /> <!-- 0x0403:0x6010 FT2232 -->
+    <usb-device vendor-id="1027" product-id="24596" /> <!-- 0x0403:0x6014 FT232H -->
+    <usb-device vendor-id="1027" product-id="24597" /> <!-- 0x0403:0x6015 FT231X -->
+    <usb-device vendor-id="1027" product-id="64035" /> <!-- 0x0403:0xFA23 -->
+    <usb-device vendor-id="1027" product-id="64037" /> <!-- 0x0403:0xFA25 -->
+
+    <!-- WCH CH340/CH341/CH9102 KKL serial adapters (0x1A86) -->
+    <usb-device vendor-id="6790" product-id="29987" /> <!-- 0x1A86:0x7523 CH340 -->
+    <usb-device vendor-id="6790" product-id="21795" /> <!-- 0x1A86:0x5523 CH341 -->
+    <usb-device vendor-id="6790" product-id="21972" /> <!-- 0x1A86:0x55D4 CH9102 -->
+
+    <!-- Silicon Labs CP210x serial adapters (0x10C4) -->
+    <usb-device vendor-id="4292" product-id="60000" /> <!-- 0x10C4:0xEA60 CP2102/CP2104 -->
+    <usb-device vendor-id="4292" product-id="60016" /> <!-- 0x10C4:0xEA70 CP2105 -->
 </resources>

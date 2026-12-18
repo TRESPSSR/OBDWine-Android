@@ -34,7 +34,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -251,6 +255,15 @@ private fun SessionLogView(
     }
 }
 
+private data class BrowserDirState(
+    val dir: File? = null,
+    val label: String = "/",
+    val canUp: Boolean = false,
+    val exists: Boolean = false,
+    val entries: List<BrowserFileEntry> = emptyList(),
+    val loading: Boolean = true,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilesBrowserView(
@@ -260,14 +273,33 @@ private fun FilesBrowserView(
     onSaveFile: (File) -> Unit,
     onDeleteFile: (File) -> Boolean,
 ) {
+    val scope = rememberCoroutineScope()
     var selectedQuick by remember { mutableStateOf<QuickFolder?>(QuickFolder.VCDS_LOGS) }
-    var currentDir by remember { mutableStateOf(resolveQuickFolder(QuickFolder.VCDS_LOGS)) }
+    var currentDir by remember { mutableStateOf<File?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
+    var dirState by remember { mutableStateOf(BrowserDirState()) }
     var viewingFile by remember { mutableStateOf<File?>(null) }
     var deletingFile by remember { mutableStateOf<File?>(null) }
 
-    val entries = remember(currentDir.absolutePath, refreshNonce) {
-        AppFilesBrowser.listDirectory(currentDir, sandboxRoot)
+    LaunchedEffect(selectedQuick, currentDir?.absolutePath, refreshNonce) {
+        dirState = dirState.copy(loading = true)
+        val loaded = withContext(Dispatchers.IO) {
+            val targetDir = currentDir ?: resolveQuickFolder(selectedQuick ?: QuickFolder.VCDS_LOGS)
+            val exists = targetDir.isDirectory
+            val label = AppFilesBrowser.relativePathLabel(targetDir, sandboxRoot)
+            val canUp = AppFilesBrowser.canNavigateUp(targetDir, sandboxRoot)
+            val items = if (exists) AppFilesBrowser.listDirectory(targetDir, sandboxRoot) else emptyList()
+            BrowserDirState(
+                dir = targetDir,
+                label = label,
+                canUp = canUp,
+                exists = exists,
+                entries = items,
+                loading = false,
+            )
+        }
+        currentDir = loaded.dir
+        dirState = loaded
     }
 
     val quickFolders = remember {
@@ -295,7 +327,7 @@ private fun FilesBrowserView(
                     selected = selectedQuick == folder,
                     onClick = {
                         selectedQuick = folder
-                        currentDir = resolveQuickFolder(folder)
+                        currentDir = null
                         refreshNonce++
                     },
                     label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
@@ -309,7 +341,7 @@ private fun FilesBrowserView(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = AppFilesBrowser.relativePathLabel(currentDir, sandboxRoot),
+                text = dirState.label,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
@@ -318,14 +350,14 @@ private fun FilesBrowserView(
             )
             OutlinedButton(
                 onClick = {
-                    val parent = currentDir.parentFile
-                    if (parent != null && AppFilesBrowser.canNavigateUp(currentDir, sandboxRoot)) {
+                    val parent = dirState.dir?.parentFile
+                    if (parent != null && dirState.canUp) {
                         selectedQuick = null
                         currentDir = parent
                         refreshNonce++
                     }
                 },
-                enabled = AppFilesBrowser.canNavigateUp(currentDir, sandboxRoot),
+                enabled = dirState.canUp && !dirState.loading,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 Text(stringResource(R.string.files_up), maxLines = 1, softWrap = false)
@@ -340,14 +372,21 @@ private fun FilesBrowserView(
 
         HorizontalDivider()
 
-        if (!currentDir.isDirectory) {
+        if (dirState.loading) {
             Text(
-                text = stringResource(R.string.files_folder_missing, currentDir.name),
+                text = stringResource(R.string.files_loading),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 12.dp),
             )
-        } else if (entries.isEmpty()) {
+        } else if (!dirState.exists) {
+            Text(
+                text = stringResource(R.string.files_folder_missing, dirState.dir?.name.orEmpty()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+        } else if (dirState.entries.isEmpty()) {
             Text(
                 text = stringResource(R.string.files_folder_empty),
                 style = MaterialTheme.typography.bodyMedium,
@@ -360,7 +399,7 @@ private fun FilesBrowserView(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(entries, key = { it.file.absolutePath }) { entry ->
+                items(dirState.entries, key = { it.file.absolutePath }) { entry ->
                     FileEntryRow(
                         entry = entry,
                         formattedDate = dateFmt.format(Date(entry.lastModifiedMs)),
@@ -385,8 +424,17 @@ private fun FilesBrowserView(
     }
 
     viewingFile?.let { file ->
-        val (text, truncated) = remember(file.absolutePath, refreshNonce) {
-            AppFilesBrowser.readTextSmart(file)
+        var previewLoading by remember(file.absolutePath, refreshNonce) { mutableStateOf(true) }
+        var previewText by remember(file.absolutePath, refreshNonce) { mutableStateOf("") }
+        var previewTruncated by remember(file.absolutePath, refreshNonce) { mutableStateOf(false) }
+        LaunchedEffect(file.absolutePath, refreshNonce) {
+            previewLoading = true
+            val (decoded, trunc) = withContext(Dispatchers.IO) {
+                AppFilesBrowser.readTextSmart(file)
+            }
+            previewText = decoded
+            previewTruncated = trunc
+            previewLoading = false
         }
         AlertDialog(
             onDismissRequest = { viewingFile = null },
@@ -398,23 +446,31 @@ private fun FilesBrowserView(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (truncated) {
+                if (previewLoading) {
+                    Text(
+                        text = stringResource(R.string.files_loading),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (previewTruncated) {
+                            Text(
+                                text = stringResource(R.string.files_truncated_notice),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
                         Text(
-                            text = stringResource(R.string.files_truncated_notice),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary,
+                            text = previewText.ifEmpty { stringResource(R.string.files_empty_text) },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
                         )
                     }
-                    Text(
-                        text = text.ifEmpty { stringResource(R.string.files_empty_text) },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        modifier = Modifier
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState()),
-                    )
                 }
             },
             confirmButton = {
@@ -441,9 +497,11 @@ private fun FilesBrowserView(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeleteFile(target)
-                        deletingFile = null
-                        refreshNonce++
+                        scope.launch {
+                            withContext(Dispatchers.IO) { onDeleteFile(target) }
+                            deletingFile = null
+                            refreshNonce++
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.files_delete))

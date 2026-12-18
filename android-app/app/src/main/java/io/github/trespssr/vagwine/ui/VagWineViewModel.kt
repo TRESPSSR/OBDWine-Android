@@ -1,6 +1,7 @@
 package io.github.trespssr.vagwine.ui
 
 import android.app.Application
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,11 +30,14 @@ import io.github.trespssr.vagwine.usb.UsbPermissionHelper
 import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import java.io.File
+import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -52,6 +56,12 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
 
     private var refreshJob: Job? = null
     private var cableRefreshJob: Job? = null
+    private val launchInProgress = AtomicBoolean(false)
+    private val bootstrapInProgress = AtomicBoolean(false)
+    private val importInProgress = AtomicBoolean(false)
+
+    private val _hasCustomWallpaper = MutableStateFlow(WallpaperManager.hasCustomWallpaper(appContext))
+    val hasCustomWallpaper: StateFlow<Boolean> = _hasCustomWallpaper.asStateFlow()
 
     val sessionState: StateFlow<SessionState> = VagWineSessionService.sessionState
     val logLines: StateFlow<List<String>> = LogRepository.lines
@@ -98,6 +108,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun bootstrapNonRootRuntime() {
+        if (!bootstrapInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             val engine = RuntimeEngineRegistry.forSettings(s)
@@ -113,6 +124,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     VagWineSessionService.updateStatusError("Runtime setup failed — check Logs")
                 }
             } finally {
+                bootstrapInProgress.set(false)
                 VagWineSessionService.updateBootstrapProgress(null)
                 VagWineSessionService.refreshStatusNow(appContext, s)
             }
@@ -135,12 +147,11 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun hasCustomWallpaper(): Boolean = WallpaperManager.hasCustomWallpaper(appContext)
-
     fun importCustomWallpaper(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = WallpaperManager.importCustomWallpaper(appContext, uri)
             if (ok) {
+                _hasCustomWallpaper.value = true
                 LogRepository.append("wallpaper", "Imported custom background image")
                 setWallpaperMode(WallpaperMode.CUSTOM)
             } else {
@@ -154,40 +165,44 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setDiagnosticPreset(preset: DiagnosticPreset) = updateSettings { it.copy(diagnosticPreset = preset) }
 
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_settings.value)
-        _settings.value = next
+        val next = _settings.updateAndGet(transform)
         viewModelScope.launch(Dispatchers.IO) {
             settingsStore.save(next)
         }
     }
 
     fun launchSession(launcherContext: Context = appContext) {
+        if (!launchInProgress.compareAndSet(false, true)) return
         val currentSettings = _settings.value
         LogRepository.append(
             "ui",
             "Launch requested (mode=${currentSettings.launchMode.id}, screen=${currentSettings.geometryPreset.ifBlank { "fullscreen" }}, wallpaper=${currentSettings.wallpaperMode.id})",
         )
         viewModelScope.launch(Dispatchers.IO) {
-            val devs = androidUsb.findMatchingUsbDevices()
-            for (dev in devs) {
-                if (!androidUsb.hasPermission(dev)) {
-                    val ok = UsbPermissionHelper.ensurePermission(launcherContext, dev)
-                    LogRepository.append(
-                        "usb",
-                        "USB permission %04x:%04x -> %s".format(
-                            dev.vendorId,
-                            dev.productId,
-                            if (ok) "GRANTED" else "DENIED",
-                        ),
-                    )
+            try {
+                val devs = androidUsb.findMatchingUsbDevices()
+                for (dev in devs) {
+                    if (!androidUsb.hasPermission(dev)) {
+                        val ok = UsbPermissionHelper.ensurePermission(appContext, dev)
+                        LogRepository.append(
+                            "usb",
+                            "USB permission %04x:%04x -> %s".format(
+                                dev.vendorId,
+                                dev.productId,
+                                if (ok) "GRANTED" else "DENIED",
+                            ),
+                        )
+                    }
                 }
-            }
-            _cables.value = cableDetector.detectAll()
-            EmbeddedX11Runtime.persistGeometryPreset(appContext, currentSettings.geometryPreset)
-            EmbeddedX11Runtime.persistWallpaperConfig(appContext, currentSettings.wallpaperMode)
-            VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_LAUNCH)
-            withContext(Dispatchers.Main) {
-                PrebuiltLorieX11Host.bringToForeground(launcherContext)
+                _cables.value = cableDetector.detectAll()
+                EmbeddedX11Runtime.persistGeometryPreset(appContext, currentSettings.geometryPreset)
+                EmbeddedX11Runtime.persistWallpaperConfig(appContext, currentSettings.wallpaperMode)
+                VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_LAUNCH)
+                withContext(Dispatchers.Main) {
+                    PrebuiltLorieX11Host.bringToForeground(launcherContext)
+                }
+            } finally {
+                launchInProgress.set(false)
             }
         }
     }
@@ -206,64 +221,88 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         PrebuiltLorieX11Host.bringToForeground(appContext)
     }
 
-    fun clearLogs() = LogRepository.clear()
+    fun clearLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            LogRepository.clear()
+        }
+    }
+
+    fun reportPickerUnavailable(message: String) {
+        LogRepository.append("ui", message)
+        VagWineSessionService.updateStatusError(message)
+    }
 
     fun importAppFolder(treeUri: Uri) {
+        if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
-            runCatching {
-                importer.importAppFolder(
-                    context = appContext,
-                    treeUri = treeUri,
-                    settings = s,
-                    onLog = { LogRepository.append("import", it) },
-                )
-            }.onSuccess { ok ->
-                if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
-            }.onFailure { err ->
-                LogRepository.append("import", "Folder import error: ${err.message}")
-                VagWineSessionService.updateStatusError("Folder import failed — check Logs")
+            try {
+                runCatching {
+                    importer.importAppFolder(
+                        context = appContext,
+                        treeUri = treeUri,
+                        settings = s,
+                        onLog = { LogRepository.append("import", it) },
+                    )
+                }.onSuccess { ok ->
+                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
+                }.onFailure { err ->
+                    LogRepository.append("import", "Folder import error: ${err.message}")
+                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
+                }
+            } finally {
+                importInProgress.set(false)
             }
         }
     }
 
     fun launchInstallerExe(fileUri: Uri) {
+        if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                importer.stageInstallerExe(appContext, fileUri) {
-                    LogRepository.append("installer", it)
+            try {
+                runCatching {
+                    importer.stageInstallerExe(appContext, fileUri) {
+                        LogRepository.append("installer", it)
+                    }
+                }.onSuccess { staged ->
+                    if (staged != null) {
+                        VagWineSessionService.startAction(
+                            context = appContext,
+                            action = VagWineSessionService.ACTION_LAUNCH_INSTALLER,
+                            installerPath = staged.absolutePath,
+                        )
+                    }
+                }.onFailure { err ->
+                    LogRepository.append("installer", "Installer stage error: ${err.message}")
+                    VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
                 }
-            }.onSuccess { staged ->
-                if (staged != null) {
-                    VagWineSessionService.startAction(
-                        context = appContext,
-                        action = VagWineSessionService.ACTION_LAUNCH_INSTALLER,
-                        installerPath = staged.absolutePath,
-                    )
-                }
-            }.onFailure { err ->
-                LogRepository.append("installer", "Installer stage error: ${err.message}")
-                VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
+            } finally {
+                importInProgress.set(false)
             }
         }
     }
 
     fun importLoaderFile(fileUri: Uri) {
+        if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
-            runCatching {
-                importer.importSingleFileToAppDir(appContext, fileUri, s) {
-                    LogRepository.append("import", it)
-                }
-            }.onSuccess { imported ->
-                if (imported != null) {
-                    refreshEnvironment()
-                } else {
+            try {
+                runCatching {
+                    importer.importSingleFileToAppDir(appContext, fileUri, s) {
+                        LogRepository.append("import", it)
+                    }
+                }.onSuccess { imported ->
+                    if (imported != null) {
+                        refreshEnvironment()
+                    } else {
+                        VagWineSessionService.updateStatusError("Helper import failed — check Logs")
+                    }
+                }.onFailure { err ->
+                    LogRepository.append("import", "Helper import error: ${err.message}")
                     VagWineSessionService.updateStatusError("Helper import failed — check Logs")
                 }
-            }.onFailure { err ->
-                LogRepository.append("import", "Helper import error: ${err.message}")
-                VagWineSessionService.updateStatusError("Helper import failed — check Logs")
+            } finally {
+                importInProgress.set(false)
             }
         }
     }
@@ -278,30 +317,39 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importRootfsTarball(fileUri: Uri) {
+        if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
-            runCatching {
-                importer.importRootfsTarball(
-                    context = appContext,
-                    fileUri = fileUri,
-                    settings = s,
-                    onLog = { LogRepository.append("runtime", it) },
-                )
-            }.onSuccess { ok ->
-                if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
-            }.onFailure { err ->
-                LogRepository.append("rootfs", "Archive import error: ${err.message}")
-                VagWineSessionService.updateStatusError("Backup import failed — check Logs")
+            try {
+                runCatching {
+                    importer.importRootfsTarball(
+                        context = appContext,
+                        fileUri = fileUri,
+                        settings = s,
+                        onLog = { LogRepository.append("runtime", it) },
+                    )
+                }.onSuccess { ok ->
+                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
+                }.onFailure { err ->
+                    LogRepository.append("rootfs", "Archive import error: ${err.message}")
+                    VagWineSessionService.updateStatusError("Backup import failed — check Logs")
+                }
+            } finally {
+                importInProgress.set(false)
             }
         }
     }
 
+    private fun openTruncatingOutputStream(targetUri: Uri): OutputStream? =
+        runCatching { appContext.contentResolver.openOutputStream(targetUri, "wt") }.getOrNull()
+            ?: appContext.contentResolver.openOutputStream(targetUri)
+
     fun exportLogs(targetUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                appContext.contentResolver.openOutputStream(targetUri)?.use { out ->
+                openTruncatingOutputStream(targetUri)?.use { out ->
                     out.write(LogRepository.snapshotText().toByteArray(Charsets.UTF_8))
-                }
+                } ?: error("Could not open destination URI")
             }.onSuccess {
                 LogRepository.append("ui", "Exported diagnostic log")
             }.onFailure { err ->
@@ -311,28 +359,36 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun shareSessionLog() {
-        runCatching {
-            val logFile = LogRepository.sessionLogFile(appContext)
-            if (!logFile.exists()) {
-                logFile.writeText(LogRepository.snapshotText(), Charsets.UTF_8)
+        viewModelScope.launch(Dispatchers.IO) {
+            val chooser = runCatching {
+                val logFile = LogRepository.sessionLogFile(appContext)
+                if (!logFile.exists()) {
+                    logFile.writeText(LogRepository.snapshotText(), Charsets.UTF_8)
+                }
+                val uri = FileProvider.getUriForFile(
+                    appContext,
+                    "${BuildConfig.APPLICATION_ID}.fileprovider",
+                    logFile,
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "VagWine session-latest.log")
+                    clipData = ClipData.newRawUri("VagWine session-latest.log", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                Intent.createChooser(shareIntent, "Share Session Log").apply {
+                    clipData = ClipData.newRawUri("VagWine session-latest.log", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }.getOrElse { err ->
+                LogRepository.append("ui", "Share failed: ${err.message}")
+                return@launch
             }
-            val uri = FileProvider.getUriForFile(
-                appContext,
-                "${BuildConfig.APPLICATION_ID}.fileprovider",
-                logFile,
-            )
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "VagWine session-latest.log")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            withContext(Dispatchers.Main) {
+                runCatching { appContext.startActivity(chooser) }
+                    .onFailure { err -> LogRepository.append("ui", "Share failed: ${err.message}") }
             }
-            val chooser = Intent.createChooser(shareIntent, "Share Session Log").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            appContext.startActivity(chooser)
-        }.onFailure { err ->
-            LogRepository.append("ui", "Share failed: ${err.message}")
         }
     }
 
@@ -342,27 +398,35 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         AppFilesBrowser.resolveQuickFolder(appContext, _settings.value, folder)
 
     fun shareFile(file: File) {
-        runCatching {
-            val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
-            if (!file.isFile || !AppFilesBrowser.isInsideSandbox(file, sandbox)) return
-            val uri = FileProvider.getUriForFile(
-                appContext,
-                "${BuildConfig.APPLICATION_ID}.fileprovider",
-                file,
-            )
-            val mime = if (AppFilesBrowser.isViewableTextFile(file.name)) "text/plain" else "application/octet-stream"
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = mime
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, file.name)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        viewModelScope.launch(Dispatchers.IO) {
+            val chooser = runCatching {
+                val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
+                if (!file.isFile || !AppFilesBrowser.isInsideSandbox(file, sandbox)) return@launch
+                val uri = FileProvider.getUriForFile(
+                    appContext,
+                    "${BuildConfig.APPLICATION_ID}.fileprovider",
+                    file,
+                )
+                val mime = if (AppFilesBrowser.isViewableTextFile(file.name)) "text/plain" else "application/octet-stream"
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, file.name)
+                    clipData = ClipData.newRawUri(file.name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                Intent.createChooser(shareIntent, file.name).apply {
+                    clipData = ClipData.newRawUri(file.name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }.getOrElse { err ->
+                LogRepository.append("ui", "Share file failed (${file.name}): ${err.message}")
+                return@launch
             }
-            val chooser = Intent.createChooser(shareIntent, file.name).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            withContext(Dispatchers.Main) {
+                runCatching { appContext.startActivity(chooser) }
+                    .onFailure { err -> LogRepository.append("ui", "Share file failed (${file.name}): ${err.message}") }
             }
-            appContext.startActivity(chooser)
-        }.onFailure { err ->
-            LogRepository.append("ui", "Share file failed (${file.name}): ${err.message}")
         }
     }
 
@@ -373,7 +437,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 if (!sourceFile.isFile || !AppFilesBrowser.isInsideSandbox(sourceFile, sandbox)) {
                     error("File outside app sandbox")
                 }
-                appContext.contentResolver.openOutputStream(targetUri)?.use { out ->
+                openTruncatingOutputStream(targetUri)?.use { out ->
                     sourceFile.inputStream().use { inp -> inp.copyTo(out) }
                 } ?: error("Could not open destination URI")
             }.onSuccess {

@@ -79,19 +79,21 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     jintArray j_argb_pixels,
     jint prev_pixmap_id) {
     (void)clazz;
-    if (j_sock_path == NULL || j_argb_pixels == NULL || width <= 0 || height <= 0) {
+    if (j_sock_path == NULL || j_argb_pixels == NULL || width <= 0 || height <= 0 ||
+        width > 65535 || height > 65535) {
         return 0;
     }
 
-    jsize expected_count = width * height;
-    if ((*env)->GetArrayLength(env, j_argb_pixels) < expected_count) {
+    uint64_t expected_count = (uint64_t)(uint32_t)width * (uint64_t)(uint32_t)height;
+    jsize arr_len = (*env)->GetArrayLength(env, j_argb_pixels);
+    if (arr_len < 0 || (uint64_t)(uint32_t)arr_len < expected_count) {
         return 0;
     }
 
     const char *sock_path = (*env)->GetStringUTFChars(env, j_sock_path, NULL);
     if (sock_path == NULL) return 0;
 
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         (*env)->ReleaseStringUTFChars(env, j_sock_path, sock_path);
         return 0;
@@ -210,12 +212,15 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
         return 0;
     }
 
+    uint16_t seq = 0u;
+    uint16_t kill_seq = 0u;
     if (prev_pixmap_id != 0) {
         uint8_t kill_req[8];
         kill_req[0] = 113; /* KillClient */
         kill_req[1] = 0;
         put_u16_le(kill_req + 2, 2);
         put_u32_le(kill_req + 4, (uint32_t)prev_pixmap_id);
+        kill_seq = (uint16_t)(++seq);
         (void)write_all_fd(fd, kill_req, sizeof(kill_req));
     }
 
@@ -231,6 +236,7 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     put_u32_le(setup_objs + 8, root_window);
     put_u16_le(setup_objs + 12, (uint16_t)width);
     put_u16_le(setup_objs + 14, (uint16_t)height);
+    seq++;
 
     setup_objs[16] = 55; /* CreateGC */
     setup_objs[17] = 0;
@@ -238,6 +244,7 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     put_u32_le(setup_objs + 20, gc_id);
     put_u32_le(setup_objs + 24, pixmap_id);
     put_u32_le(setup_objs + 28, 0u);
+    seq++;
     if (write_all_fd(fd, setup_objs, sizeof(setup_objs)) != 0) {
         close(fd);
         return 0;
@@ -335,6 +342,8 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
 
         if (write_all_fd(fd, chunk_buf, req_bytes) != 0) {
             write_ok = 0;
+        } else {
+            seq++;
         }
     }
 
@@ -372,13 +381,53 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     finish_reqs[44] = 43; /* GetInputFocus (sync) */
     put_u16_le(finish_reqs + 46, 1);
 
+    uint16_t sync_seq = (uint16_t)(seq + 5u); /* FreeGC + ChangeWin + ClearArea + SetCloseDown + GetInputFocus */
+
     if (write_all_fd(fd, finish_reqs, sizeof(finish_reqs)) != 0) {
         close(fd);
         return 0;
     }
 
-    uint8_t reply[32];
-    int sync_ok = (read_all_fd(fd, reply, sizeof(reply)) == 0);
+    int sync_ok = 0;
+    for (int pkt_i = 0; pkt_i < 64; pkt_i++) {
+        uint8_t pkt[32];
+        if (read_all_fd(fd, pkt, sizeof(pkt)) != 0) {
+            sync_ok = 0;
+            break;
+        }
+        uint8_t pkt_type = pkt[0];
+        uint16_t pkt_seq = get_u16_le(pkt + 2);
+        if (pkt_type == 0u) {
+            if (kill_seq != 0u && pkt_seq == kill_seq) {
+                /* Stale prev_pixmap_id KillClient error is expected and harmless. */
+                continue;
+            }
+            sync_ok = 0;
+            break;
+        }
+        if (pkt_type == 1u) {
+            uint32_t extra_words = get_u32_le(pkt + 4);
+            size_t rem = (size_t)extra_words * 4u;
+            uint8_t scratch[256];
+            int drain_ok = 1;
+            while (rem > 0u) {
+                size_t chunk = rem < sizeof(scratch) ? rem : sizeof(scratch);
+                if (read_all_fd(fd, scratch, chunk) != 0) {
+                    drain_ok = 0;
+                    break;
+                }
+                rem -= chunk;
+            }
+            if (!drain_ok) {
+                sync_ok = 0;
+                break;
+            }
+            if (pkt_seq == sync_seq) {
+                sync_ok = 1;
+                break;
+            }
+        }
+    }
     close(fd);
     return sync_ok ? (jint)pixmap_id : 0;
 }

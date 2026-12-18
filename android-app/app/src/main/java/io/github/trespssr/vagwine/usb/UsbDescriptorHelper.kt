@@ -83,8 +83,10 @@ object UsbDescriptorHelper {
         var off = 0
         var reportSize = 0
         var reportCount = 0
+        var curReportId = 0
         var usesReportIds = false
-        var maxFeatureBytes = 0
+        val featureBitsByReportId = linkedMapOf<Int, Int>()
+        val globalStack = ArrayList<Triple<Int, Int, Int>>()
 
         while (off < rdesc.size) {
             val prefix = rdesc[off].toInt() and 0xFF
@@ -108,20 +110,35 @@ object UsbDescriptorHelper {
 
             when {
                 type == 1 && tag == 7 -> reportSize = value // Global Report Size
-                type == 1 && tag == 8 -> if (value != 0) usesReportIds = true // Global Report ID
+                type == 1 && tag == 8 -> {
+                    curReportId = value
+                    if (value != 0) usesReportIds = true // Global Report ID
+                }
                 type == 1 && tag == 9 -> reportCount = value // Global Report Count
+                type == 1 && tag == 10 -> { // Global Push
+                    globalStack.add(Triple(reportSize, curReportId, reportCount))
+                }
+                type == 1 && tag == 11 -> { // Global Pop
+                    if (globalStack.isNotEmpty()) {
+                        val (rs, rid, rc) = globalStack.removeAt(globalStack.lastIndex)
+                        reportSize = rs
+                        curReportId = rid
+                        reportCount = rc
+                    }
+                }
                 type == 0 && tag == 11 -> {
-                    // Main Feature item
+                    // Main Feature item: accumulate bits per report ID
                     val bits = reportSize * reportCount
-                    val bytes = (bits + 7) / 8
-                    if (bytes > maxFeatureBytes) {
-                        maxFeatureBytes = bytes
+                    if (bits > 0) {
+                        featureBitsByReportId[curReportId] =
+                            (featureBitsByReportId[curReportId] ?: 0) + bits
                     }
                 }
             }
             off += 1 + dataLen
         }
 
+        val maxFeatureBytes = featureBitsByReportId.values.maxOfOrNull { (it + 7) / 8 } ?: 0
         return HidReportDescriptorMeta(
             usesReportIds = usesReportIds,
             maxFeatureReportBytes = maxFeatureBytes,

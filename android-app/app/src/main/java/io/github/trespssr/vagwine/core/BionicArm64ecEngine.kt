@@ -9,6 +9,7 @@ import io.github.trespssr.vagwine.model.LaunchMode
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 object BionicArm64ecEngine : RuntimeEngine {
     override val engineName: String = "Native Bionic ARM64EC"
@@ -262,10 +263,12 @@ object BionicArm64ecEngine : RuntimeEngine {
             BionicRuntimeBootstrapper.ensureWinePrefixInitialized(context, settings, onLog)
         } else {
             // Reclaim duplicate DLL copies & cached tarball once on existing installs after update.
+            val dedupMarker = File(prefixDir, ".vagwine-dedup-attempted")
             val sys32Kernel = File(prefixDir, "drive_c/windows/system32/kernel32.dll").toPath()
-            if (!Files.isSymbolicLink(sys32Kernel)) {
+            if (!Files.isSymbolicLink(sys32Kernel) && !dedupMarker.isFile) {
                 killWineserver(context, settings)
                 WineRuntimeUtils.deduplicatePrefixDlls(wineDir, prefixDir, onLog)
+                runCatching { dedupMarker.writeText("1", Charsets.UTF_8) }
             }
             WineRuntimeUtils.cleanupDownloadCache(context, onLog)
         }
@@ -327,6 +330,7 @@ object BionicArm64ecEngine : RuntimeEngine {
 
             BionicRuntimeBootstrapper.extractShims(context, wineDir)
             val dllDir = targetExe.parentFile ?: appDir
+            WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDir, onLog)
             val resolvedLocale = WineLocaleManager.resolveEffectiveLocale(
                 mode = settings.localeMode,
                 appDir = dllDir,
@@ -400,7 +404,6 @@ object BionicArm64ecEngine : RuntimeEngine {
                 onLog = onLog,
             )
             waitWineserver(context, settings, 0L, onLog)
-            if (rc == 137) rc = 0
             return DirectLaunchOutcome(rc, null)
         } finally {
             for ((targetFile, backupFile) in swappedDllBackups.asReversed()) {
@@ -447,7 +450,9 @@ object BionicArm64ecEngine : RuntimeEngine {
         val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
         val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
         runCatching {
-            val pb = ProcessBuilder(serverBin.absolutePath, "-p3").redirectErrorStream(true)
+            val pb = ProcessBuilder(serverBin.absolutePath, "-p3")
+                .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
             pb.environment().putAll(
                 buildEnvironmentMap(
                     wineDir = wineDir,
@@ -467,7 +472,9 @@ object BionicArm64ecEngine : RuntimeEngine {
         val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
         val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
         runCatching {
-            val pb = ProcessBuilder(serverBin.absolutePath, "-k").redirectErrorStream(true)
+            val pb = ProcessBuilder(serverBin.absolutePath, "-k")
+                .redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
             pb.environment().putAll(
                 buildEnvironmentMap(
                     wineDir = wineDir,
@@ -476,7 +483,10 @@ object BionicArm64ecEngine : RuntimeEngine {
                     settings = settings,
                 ),
             )
-            pb.start().waitFor()
+            val proc = pb.start()
+            if (!proc.waitFor(5L, TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+            }
         }
     }
 

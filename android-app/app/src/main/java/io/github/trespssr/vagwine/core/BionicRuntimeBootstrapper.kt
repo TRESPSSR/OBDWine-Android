@@ -1,6 +1,8 @@
 package io.github.trespssr.vagwine.core
 
 import android.content.Context
+import android.os.Build
+import android.os.StatFs
 import android.system.Os
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
@@ -106,9 +108,25 @@ object BionicRuntimeBootstrapper {
         onProgress: (String) -> Unit,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
+        if (!Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }) {
+            val abis = Build.SUPPORTED_ABIS.joinToString(",")
+            onLog("[bionic] ERROR: Requires an arm64-v8a device (found: $abis)")
+            onProgress("Failed: arm64-v8a CPU required")
+            return@withContext false
+        }
         val dlCache = File(context.filesDir, "dl-cache").apply { mkdirs() }
         val wDir = wineDir(context, settings).apply { mkdirs() }
         val tarFile = File(dlCache, RUNTIME_TAR_NAME)
+        val tmpPart = File(dlCache, "$RUNTIME_TAR_NAME.part")
+
+        val freeBytes = runCatching { StatFs(context.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        val minRequiredBytes = 380L * 1024 * 1024
+        if (freeBytes < minRequiredBytes) {
+            val freeMb = freeBytes / (1024 * 1024)
+            onLog("[bionic] ERROR: Low internal storage (${freeMb} MB free, need at least 380 MB)")
+            onProgress("Failed: Not enough free storage (${freeMb} MB)")
+            return@withContext false
+        }
 
         try {
             val bundledAvailable = runCatching {
@@ -118,12 +136,15 @@ object BionicRuntimeBootstrapper {
             if (bundledAvailable) {
                 onProgress("Unpacking bundled Wine 11.18 Bionic runtime...")
                 onLog("[bionic] Copying bundled offline runtime asset runtime/$RUNTIME_TAR_NAME")
-                val tmp = File(dlCache, "$RUNTIME_TAR_NAME.part").apply { delete() }
+                tmpPart.delete()
                 context.assets.open("runtime/$RUNTIME_TAR_NAME").use { input ->
-                    tmp.outputStream().use { output -> input.copyTo(output) }
+                    tmpPart.outputStream().use { output -> input.copyTo(output) }
                 }
                 tarFile.delete()
-                tmp.renameTo(tarFile)
+                if (!tmpPart.renameTo(tarFile)) {
+                    tmpPart.copyTo(tarFile, overwrite = true)
+                    tmpPart.delete()
+                }
             } else {
                 onProgress("Downloading Wine 11.18 Bionic checksum...")
                 val shaText = WineRuntimeUtils.downloadText(RUNTIME_SHA_URL)
@@ -135,16 +156,18 @@ object BionicRuntimeBootstrapper {
                 if (!cachedMatches) {
                     onProgress("Downloading Wine 11.18 Bionic ARM64EC...")
                     onLog("[bionic] Downloading $RUNTIME_TAR_URL")
-                    val tmp = File(dlCache, "$RUNTIME_TAR_NAME.part")
-                    tmp.delete()
-                    WineRuntimeUtils.downloadFile(RUNTIME_TAR_URL, tmp)
-                    val actualSha = WineRuntimeUtils.sha256File(tmp)
+                    tmpPart.delete()
+                    WineRuntimeUtils.downloadFile(RUNTIME_TAR_URL, tmpPart)
+                    val actualSha = WineRuntimeUtils.sha256File(tmpPart)
                     if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                        tmp.delete()
+                        tmpPart.delete()
                         error("SHA-256 mismatch for $RUNTIME_TAR_NAME (got $actualSha, expected $expectedSha)")
                     }
                     tarFile.delete()
-                    tmp.renameTo(tarFile)
+                    if (!tmpPart.renameTo(tarFile)) {
+                        tmpPart.copyTo(tarFile, overwrite = true)
+                        tmpPart.delete()
+                    }
                 }
                 onLog("[bionic] Verified SHA-256: $expectedSha")
             }
@@ -172,6 +195,8 @@ object BionicRuntimeBootstrapper {
             onLog("[bionic] Setup failed: ${t.message}")
             onProgress("Failed: ${t.message}")
             false
+        } finally {
+            if (tmpPart.exists()) tmpPart.delete()
         }
     }
 
@@ -290,6 +315,8 @@ object BionicRuntimeBootstrapper {
             regFile.delete()
             if (regRc == 0) {
                 sentinelFile.writeText(initStamp, Charsets.UTF_8)
+            } else {
+                onLog("[bionic] WARNING: regedit initialization returned code $regRc")
             }
         }
 
@@ -305,7 +332,9 @@ object BionicRuntimeBootstrapper {
         if (!WineRuntimeUtils.isWinePrefixReady(prefixDir)) {
             error("Wine prefix initialization incomplete (missing kernel32.dll or system.reg; wineboot rc=$bootRc)")
         }
+        File(prefixDir, ".vagwine-dedup-attempted").delete()
         WineRuntimeUtils.deduplicatePrefixDlls(wDir, prefixDir, onLog)
+        File(prefixDir, ".vagwine-dedup-attempted").writeText("1", Charsets.UTF_8)
     }
 
     const val FEX_HO_DLL_32 = "libwow64fex.dll"

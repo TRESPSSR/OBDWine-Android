@@ -12,7 +12,14 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
+
+static uint64_t monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0u;
+    return ((uint64_t)ts.tv_sec * 1000u) + ((uint64_t)ts.tv_nsec / 1000000u);
+}
 
 /* Matches Linux UAPI struct termios2 / TCGETS2 without colliding with <termios.h>. */
 struct vagwine_termios2 {
@@ -55,7 +62,31 @@ static int baud_from_termios(const struct termios *t) {
         case B230400: return 230400;
         case B460800: return 460800;
         case B921600: return 921600;
-        default: return (int)s;
+#ifdef B1000000
+        case B1000000: return 1000000;
+#endif
+#ifdef B1152000
+        case B1152000: return 1152000;
+#endif
+#ifdef B1500000
+        case B1500000: return 1500000;
+#endif
+#ifdef B2000000
+        case B2000000: return 2000000;
+#endif
+#ifdef B2500000
+        case B2500000: return 2500000;
+#endif
+#ifdef B3000000
+        case B3000000: return 3000000;
+#endif
+#ifdef B3500000
+        case B3500000: return 3500000;
+#endif
+#ifdef B4000000
+        case B4000000: return 4000000;
+#endif
+        default: return 0;
     }
 }
 
@@ -63,7 +94,7 @@ JNIEXPORT jobjectArray JNICALL
 Java_io_github_trespssr_vagwine_usb_NativePty_nativeOpenPty(
     JNIEnv *env, jclass clazz) {
     (void)clazz;
-    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master < 0) return NULL;
 
     if (grantpt(master) != 0 || unlockpt(master) != 0) {
@@ -77,7 +108,7 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeOpenPty(
         return NULL;
     }
 
-    int slave = open(slave_path, O_RDWR | O_NOCTTY);
+    int slave = open(slave_path, O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (slave < 0) {
         close(master);
         return NULL;
@@ -100,13 +131,26 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeOpenPty(
     chmod(slave_path, 0666);
 
     jclass strCls = (*env)->FindClass(env, "java/lang/String");
-    jobjectArray result = (*env)->NewObjectArray(env, 3, strCls, NULL);
+    jobjectArray result = strCls ? (*env)->NewObjectArray(env, 3, strCls, NULL) : NULL;
+    if (!result) {
+        close(slave);
+        close(master);
+        return NULL;
+    }
     char buf[32];
     snprintf(buf, sizeof(buf), "%d", master);
-    (*env)->SetObjectArrayElement(env, result, 0, (*env)->NewStringUTF(env, buf));
+    jstring jMaster = (*env)->NewStringUTF(env, buf);
     snprintf(buf, sizeof(buf), "%d", slave);
-    (*env)->SetObjectArrayElement(env, result, 1, (*env)->NewStringUTF(env, buf));
-    (*env)->SetObjectArrayElement(env, result, 2, (*env)->NewStringUTF(env, slave_path));
+    jstring jSlave = (*env)->NewStringUTF(env, buf);
+    jstring jPath = (*env)->NewStringUTF(env, slave_path);
+    if (!jMaster || !jSlave || !jPath || (*env)->ExceptionCheck(env)) {
+        close(slave);
+        close(master);
+        return NULL;
+    }
+    (*env)->SetObjectArrayElement(env, result, 0, jMaster);
+    (*env)->SetObjectArrayElement(env, result, 1, jSlave);
+    (*env)->SetObjectArrayElement(env, result, 2, jPath);
     return result;
 }
 
@@ -138,6 +182,9 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadTermiosState(
         }
         cflag = t.c_cflag;
         baud = baud_from_termios(&t);
+    }
+    if (baud <= 0) {
+        baud = 9600;
     }
 
     int data_bits = 8;
@@ -210,18 +257,32 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWrite(
     JNIEnv *env, jclass clazz, jint fd, jbyteArray data, jint length) {
     (void)clazz;
     if (fd < 0 || data == NULL || length <= 0) return 0;
+    jsize cap = (*env)->GetArrayLength(env, data);
+    if (length > cap) return -EINVAL;
 
     jbyte *bytes = (*env)->GetByteArrayElements(env, data, NULL);
     if (!bytes) return -ENOMEM;
 
+    uint64_t deadline = monotonic_ms() + 1000u;
     int total = 0;
     while (total < length) {
         ssize_t n = write(fd, bytes + total, (size_t)(length - total));
         if (n < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                uint64_t now = monotonic_ms();
+                if (now >= deadline) {
+                    total = (total > 0) ? total : -ETIMEDOUT;
+                    break;
+                }
+                int rem = (int)(deadline - now);
+                if (rem > 50) rem = 50;
                 struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
-                poll(&pfd, 1, 50);
+                int pr = poll(&pfd, 1, rem);
+                if (pr < 0 && errno != EINTR) {
+                    total = -errno;
+                    break;
+                }
                 continue;
             }
             total = -errno;
@@ -305,7 +366,7 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeAcceptUnixClient(
         return -EAGAIN;
     }
 
-    int client = accept(server_fd, NULL, NULL);
+    int client = accept4(server_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
     if (client < 0) {
         return -errno;
     }
@@ -320,30 +381,35 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
     if (length == 0) return 0;
 
     jsize cap = (*env)->GetArrayLength(env, buffer);
-    if (offset + length > cap) return -EINVAL;
+    if (offset > cap || length > cap - offset) return -EINVAL;
 
     jbyte *dst = (*env)->GetByteArrayElements(env, buffer, NULL);
     if (!dst) return -ENOMEM;
 
+    uint64_t wait_ms = timeout_ms > 0 ? (uint64_t)timeout_ms : 1000u;
+    uint64_t deadline = monotonic_ms() + wait_ms;
     int total = 0;
     while (total < length) {
+        uint64_t now = monotonic_ms();
+        if (now >= deadline) {
+            total = -ETIMEDOUT;
+            break;
+        }
+        int rem = (int)(deadline - now);
         struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
-        int pr = poll(&pfd, 1, timeout_ms);
+        int pr = poll(&pfd, 1, rem);
         if (pr < 0) {
             if (errno == EINTR) continue;
             total = -errno;
             break;
         }
         if (pr == 0) {
-            if (total == 0) {
-                total = -ETIMEDOUT;
-                break;
-            }
-            continue;
+            total = -ETIMEDOUT;
+            break;
         }
         ssize_t n = read(fd, dst + offset + total, (size_t)(length - total));
         if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN) continue;
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
             total = -errno;
             break;
         }
@@ -370,17 +436,41 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWriteAll(
     if (length == 0) return 0;
 
     jsize cap = (*env)->GetArrayLength(env, data);
-    if (offset + length > cap) return -EINVAL;
+    if (offset > cap || length > cap - offset) return -EINVAL;
 
     jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
     if (!src) return -ENOMEM;
 
+    uint64_t deadline = monotonic_ms() + 2000u;
     int total = 0;
     while (total < length) {
-        ssize_t n = write(fd, src + offset + total, (size_t)(length - total));
+        ssize_t n = send(fd, src + offset + total, (size_t)(length - total), MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n < 0 && errno == ENOTSOCK) {
+            n = write(fd, src + offset + total, (size_t)(length - total));
+        }
         if (n < 0) {
             if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                uint64_t now = monotonic_ms();
+                if (now >= deadline) {
+                    total = -ETIMEDOUT;
+                    break;
+                }
+                int rem = (int)(deadline - now);
+                if (rem > 100) rem = 100;
+                struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+                int pr = poll(&pfd, 1, rem);
+                if (pr < 0 && errno != EINTR) {
+                    total = -errno;
+                    break;
+                }
+                continue;
+            }
             total = -errno;
+            break;
+        }
+        if (n == 0) {
+            total = -ECONNRESET;
             break;
         }
         total += (int)n;

@@ -114,6 +114,12 @@ class EmbeddedX11Activity : MainActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         reloadDisplayPreferences()
 
@@ -149,7 +155,44 @@ class EmbeddedX11Activity : MainActivity() {
 
         setupGestureOverlay()
         buildFloatingToolbar(root)
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val topInset: Int
+            val leftInset: Int
+            val rightInset: Int
+            val imeBottom: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val cutout = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
+                topInset = cutout.top
+                leftInset = cutout.left
+                rightInset = cutout.right
+                imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+            } else {
+                val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) insets.displayCutout else null
+                topInset = cutout?.safeInsetTop ?: 0
+                leftInset = cutout?.safeInsetLeft ?: 0
+                rightInset = cutout?.safeInsetRight ?: 0
+                @Suppress("DEPRECATION")
+                val sysBottom = insets.systemWindowInsetBottom
+                @Suppress("DEPRECATION")
+                val stableBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) insets.stableInsetBottom else 0
+                imeBottom = (sysBottom - stableBottom).coerceAtLeast(0)
+            }
+            (toolbarContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val newTop = dp(10) + topInset
+                val newStart = dp(10) + leftInset
+                val newEnd = dp(10) + rightInset
+                if (lp.topMargin != newTop || lp.marginStart != newStart || lp.marginEnd != newEnd) {
+                    lp.topMargin = newTop
+                    lp.marginStart = newStart
+                    lp.marginEnd = newEnd
+                    toolbarContainer.layoutParams = lp
+                }
+            }
+            lorieView.setObscuredBottom(imeBottom)
+            insets
+        }
         setContentView(root)
+        root.requestApplyInsets()
         applyImmersiveFullscreen()
         refreshBackingWallpaperView()
 
@@ -233,7 +276,9 @@ class EmbeddedX11Activity : MainActivity() {
         pendingHoldDragRunnable?.let { uiHandler.removeCallbacks(it) }
         pendingHoldDragRunnable = null
         bgExecutor.shutdownNow()
-        backdropBitmap?.recycle()
+        if (::wallpaperView.isInitialized) {
+            wallpaperView.setImageBitmap(null)
+        }
         backdropBitmap = null
         super.onDestroy()
     }
@@ -293,23 +338,23 @@ class EmbeddedX11Activity : MainActivity() {
         wallpaperMode = EmbeddedX11Runtime.readPersistedWallpaperMode(this)
     }
 
+    private fun runBg(task: () -> Unit) {
+        if (bgExecutor.isShutdown || isDestroyed || isFinishing) return
+        runCatching { bgExecutor.execute(task) }
+    }
+
     private fun refreshBackingWallpaperView() {
         if (!::wallpaperView.isInitialized) return
         val metrics = resources.displayMetrics
         val targetW = maxOf(640, metrics.widthPixels / 2)
         val targetH = maxOf(480, metrics.heightPixels / 2)
         val mode = wallpaperMode
-        bgExecutor.execute {
+        runBg {
             val bmp = WallpaperManager.renderWallpaperBitmap(applicationContext, mode, targetW, targetH)
             uiHandler.post {
-                if (isDestroyed || isFinishing) {
-                    bmp.recycle()
-                    return@post
-                }
-                val old = backdropBitmap
+                if (isDestroyed || isFinishing) return@post
                 backdropBitmap = bmp
                 wallpaperView.setImageBitmap(bmp)
-                old?.recycle()
             }
         }
     }
@@ -322,8 +367,8 @@ class EmbeddedX11Activity : MainActivity() {
         if (fbW == lastPaintedW && fbH == lastPaintedH && mode == lastPaintedMode && lastRootPixmapId != 0) {
             return
         }
-        bgExecutor.execute {
-            if (!File(sockPath).exists()) return@execute
+        runBg {
+            if (!File(sockPath).exists()) return@runBg
             val newId = WallpaperManager.applyX11RootWallpaper(
                 context = applicationContext,
                 socketPath = sockPath,
@@ -730,7 +775,7 @@ class EmbeddedX11Activity : MainActivity() {
         nextWindowBtn = makePillButton(getString(R.string.display_next_window)) {
             val sockPath = PrebuiltLorieX11Host.expectedSocketPath(this, 0)
             if (File(sockPath).exists()) {
-                bgExecutor.execute {
+                runBg {
                     NativeX11WindowGuard.cycleTopWindow(sockPath)
                 }
             }
@@ -747,11 +792,7 @@ class EmbeddedX11Activity : MainActivity() {
         }
 
         stopBtn = makePillButton(getString(R.string.display_stop), bgColor = Color.argb(220, 175, 42, 42)) {
-            startService(
-                Intent(this, VagWineSessionService::class.java).apply {
-                    action = VagWineSessionService.ACTION_KILL_SESSION
-                },
-            )
+            VagWineSessionService.startAction(this, VagWineSessionService.ACTION_KILL_SESSION)
             finish()
         }
 

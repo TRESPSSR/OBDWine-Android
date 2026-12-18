@@ -7,6 +7,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -216,5 +217,55 @@ class WineRuntimeUtilsTest {
         assertEquals(0, secondPass.linkedFiles)
         assertEquals(0L, secondPass.bytesSaved)
         assertFalse(srcMod.isDirectory)
+    }
+
+    @Test
+    fun extractTarArchiveDetectsGzipByMagicBytesAndOverwritesDanglingSymlinkSafely() {
+        val binBundle = tempFolder.newFile("archive.bin")
+        val destDir = tempFolder.newFolder("gzip-out")
+        val binDir = File(destDir, "bin").apply { mkdirs() }
+        val outsideTarget = File(destDir.parentFile, "do-not-delete.txt").apply { writeText("keep") }
+        val existingLink = File(binDir, "wine64").toPath()
+        Files.createSymbolicLink(existingLink, outsideTarget.toPath())
+
+        val payload = "#!/bin/sh\n".toByteArray(Charsets.UTF_8)
+        FileOutputStream(binBundle).use { fos ->
+            GzipCompressorOutputStream(fos).use { gzos ->
+                TarArchiveOutputStream(gzos).use { tos ->
+                    val fileEntry = TarArchiveEntry("bin/wine").apply {
+                        size = payload.size.toLong()
+                        mode = 0b111_101_101
+                    }
+                    tos.putArchiveEntry(fileEntry)
+                    tos.write(payload)
+                    tos.closeArchiveEntry()
+
+                    val symEntry = TarArchiveEntry("bin/wine64", TarArchiveEntry.LF_SYMLINK).apply {
+                        linkName = "wine"
+                    }
+                    tos.putArchiveEntry(symEntry)
+                    tos.closeArchiveEntry()
+                }
+            }
+        }
+
+        WineRuntimeUtils.extractTarArchive(binBundle, destDir)
+
+        assertTrue(outsideTarget.isFile)
+        assertEquals("keep", outsideTarget.readText())
+        assertTrue(Files.isSymbolicLink(existingLink))
+        assertEquals("wine", Files.readSymbolicLink(existingLink).toString())
+    }
+
+    @Test
+    fun restoreOrphanedFtdiBackupsRestoresOriginalDllAndDeletesBackup() {
+        val appDir = tempFolder.newFolder("app-restore")
+        val orig = File(appDir, "rt-usb.dll").apply { writeText("shim") }
+        val bak = File(appDir, "rt-usb.dll.vagwine-orig").apply { writeText("genuine-dll") }
+
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir) {}
+
+        assertEquals("genuine-dll", orig.readText())
+        assertFalse(bak.exists())
     }
 }

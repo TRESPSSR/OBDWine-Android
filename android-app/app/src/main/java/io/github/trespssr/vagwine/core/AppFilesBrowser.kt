@@ -60,10 +60,14 @@ object AppFilesBrowser {
         return match ?: File(parent, childName)
     }
 
-    fun isInsideSandbox(candidate: File, sandboxRoot: File): Boolean {
-        val rootPath = runCatching { sandboxRoot.canonicalPath }.getOrNull() ?: return false
+    private fun isInsideRootPath(candidate: File, rootPath: String): Boolean {
         val targetPath = runCatching { candidate.canonicalPath }.getOrNull() ?: return false
         return targetPath == rootPath || targetPath.startsWith(rootPath + File.separator)
+    }
+
+    fun isInsideSandbox(candidate: File, sandboxRoot: File): Boolean {
+        val rootPath = runCatching { sandboxRoot.canonicalPath }.getOrNull() ?: return false
+        return isInsideRootPath(candidate, rootPath)
     }
 
     fun canNavigateUp(currentDir: File, sandboxRoot: File): Boolean {
@@ -95,7 +99,8 @@ object AppFilesBrowser {
     }
 
     fun listDirectory(dir: File, sandboxRoot: File): List<BrowserFileEntry> {
-        if (!isInsideSandbox(dir, sandboxRoot) || !dir.isDirectory) return emptyList()
+        val rootPath = runCatching { sandboxRoot.canonicalPath }.getOrNull() ?: return emptyList()
+        if (!isInsideRootPath(dir, rootPath) || !dir.isDirectory) return emptyList()
         val entries = dir.listFiles() ?: return emptyList()
         return entries
             .sortedWith(
@@ -109,14 +114,17 @@ object AppFilesBrowser {
                     },
             )
             .map { file ->
+                val isFile = file.isFile
+                val ext = file.name.substringAfterLast('.', "").lowercase(Locale.US)
+                val canDelete = isFile && ext !in PROTECTED_EXTENSIONS && isInsideRootPath(file, rootPath)
                 BrowserFileEntry(
                     file = file,
                     name = file.name,
                     isDirectory = file.isDirectory,
-                    sizeBytes = if (file.isFile) file.length() else 0L,
+                    sizeBytes = if (isFile) file.length() else 0L,
                     lastModifiedMs = file.lastModified(),
-                    isViewableText = file.isFile && isViewableTextFile(file.name),
-                    canDelete = !isProtectedBinary(file, sandboxRoot),
+                    isViewableText = isFile && isViewableTextFile(file.name),
+                    canDelete = canDelete,
                 )
             }
     }
@@ -125,22 +133,60 @@ object AppFilesBrowser {
         if (!file.isFile) return "" to false
         val totalLen = file.length()
         val toRead = totalLen.coerceAtMost(maxBytes.toLong()).toInt()
-        val bytes = ByteArray(toRead)
-        if (toRead > 0) {
-            RandomAccessFile(file, "r").use { raf ->
-                raf.readFully(bytes)
-            }
+        val bytes = if (toRead > 0) {
+            val buf = ByteArray(toRead)
+            val got = runCatching {
+                RandomAccessFile(file, "r").use { raf ->
+                    var readTotal = 0
+                    while (readTotal < toRead) {
+                        val n = raf.read(buf, readTotal, toRead - readTotal)
+                        if (n <= 0) break
+                        readTotal += n
+                    }
+                    readTotal
+                }
+            }.getOrDefault(0)
+            if (got == toRead) buf else buf.copyOf(got)
+        } else {
+            ByteArray(0)
         }
-        val text = decodeUtf8OrCp1251(bytes)
-        return text to (totalLen > maxBytes.toLong())
+        val truncated = totalLen > maxBytes.toLong()
+        val text = decodeUtf8OrCp1251(bytes, trimIncompleteUtf8 = truncated)
+        return text to truncated
     }
 
-    internal fun decodeUtf8OrCp1251(bytes: ByteArray): String {
+    internal fun trimIncompleteUtf8Tail(bytes: ByteArray): ByteArray {
+        if (bytes.isEmpty()) return bytes
+        val n = bytes.size
+        val minIdx = (n - 4).coerceAtLeast(0)
+        var i = n - 1
+        while (i >= minIdx) {
+            val b = bytes[i].toInt() and 0xFF
+            if ((b and 0x80) == 0x00) {
+                return bytes
+            }
+            if ((b and 0xC0) == 0xC0) {
+                val expected = when {
+                    (b and 0xE0) == 0xC0 -> 2
+                    (b and 0xF0) == 0xE0 -> 3
+                    (b and 0xF8) == 0xF0 -> 4
+                    else -> return bytes
+                }
+                val available = n - i
+                return if (available < expected) bytes.copyOf(i) else bytes
+            }
+            i--
+        }
+        return bytes
+    }
+
+    internal fun decodeUtf8OrCp1251(bytes: ByteArray, trimIncompleteUtf8: Boolean = false): String {
+        val utf8Candidate = if (trimIncompleteUtf8) trimIncompleteUtf8Tail(bytes) else bytes
         val utf8Decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
         return try {
-            utf8Decoder.decode(ByteBuffer.wrap(bytes)).toString()
+            utf8Decoder.decode(ByteBuffer.wrap(utf8Candidate)).toString()
         } catch (_: Throwable) {
             Charset.forName("windows-1251").decode(ByteBuffer.wrap(bytes)).toString()
         }

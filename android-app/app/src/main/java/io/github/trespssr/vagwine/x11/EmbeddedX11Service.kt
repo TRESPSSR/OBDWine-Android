@@ -2,10 +2,11 @@ package io.github.trespssr.vagwine.x11
 
 import android.app.Service
 import android.content.Intent
-import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.system.Os
 import android.util.Log
 import com.termux.x11.CmdEntryPoint
@@ -14,16 +15,36 @@ import java.io.File
 /**
  * Dedicated `:x11` process host running `libXlorie.so` inside VagWine's own UID.
  *
- * `VagWineSessionService` binds to this service with `BIND_AUTO_CREATE | BIND_IMPORTANT` so
- * Android keeps `:x11` at foreground importance alongside the active session notification.
+ * `PrebuiltLorieX11Host` binds with `BIND_AUTO_CREATE | BIND_IMPORTANT` and controls
+ * startup/teardown via [Messenger] so Android background-start restrictions never block `:x11`.
  */
 class EmbeddedX11Service : Service() {
-    private val localBinder = Binder()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val messenger = Messenger(
+        Handler(Looper.getMainLooper()) { msg ->
+            handleMessengerMessage(msg)
+            true
+        },
+    )
     @Volatile
     private var stopping = false
 
-    override fun onBind(intent: Intent?): IBinder = localBinder
+    override fun onBind(intent: Intent?): IBinder = messenger.binder
+
+    private fun handleMessengerMessage(msg: Message) {
+        when (msg.what) {
+            MSG_START -> {
+                if (stopping) return
+                val data = msg.data
+                val displayNum = data.getInt(EXTRA_DISPLAY_NUM, 0)
+                val tmpDirPath = data.getString(EXTRA_TMP_DIR)
+                    ?: File(cacheDir, "tmp").absolutePath
+                val customLibPath = data.getString(EXTRA_LORIE_LIB)
+                startEmbeddedServer(displayNum, tmpDirPath, customLibPath)
+            }
+            MSG_STOP -> stopEmbeddedServer()
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -118,6 +139,7 @@ class EmbeddedX11Service : Service() {
         val displayNum = EmbeddedX11Runtime.activeDisplayNumber
         runCatching { NativeX11WindowGuard.stop() }
         EmbeddedX11Runtime.serverStarted = false
+        EmbeddedX11Runtime.serverStartClaimed.set(false)
         EmbeddedX11Runtime.cmdEntryPoint = null
         val tmpDir = File(cacheDir, "tmp")
         runCatching { File(tmpDir, ".X11-unix/X$displayNum").delete() }
@@ -128,6 +150,8 @@ class EmbeddedX11Service : Service() {
 
     companion object {
         private const val TAG = "VagWineX11Service"
+        const val MSG_START = 1
+        const val MSG_STOP = 2
         const val ACTION_START = "io.github.trespssr.vagwine.x11.START"
         const val ACTION_STOP = "io.github.trespssr.vagwine.x11.STOP"
         const val EXTRA_DISPLAY_NUM = "display_num"

@@ -155,37 +155,86 @@ object NsisPackageExtractor {
 
         val engine = RuntimeEngineRegistry.forSettings(settings)
         val appDir = engine.appDir(context, settings).apply { mkdirs() }
-        // Remove stale primary binaries (e.g. EN VCDS.exeL) before extracting a fresh build, keeping loaders intact.
-        deleteConflictingPrimaryBinaries(appDir)
-        onLog("[installer] Extracting 32-bit app files from ${installerFile.name} into ${appDir.absolutePath}...")
+        val stageDir = File(appDir, ".vagwine-nsis-stage")
+        stageDir.deleteRecursively()
+        stageDir.mkdirs()
+        onLog("[installer] Extracting 32-bit app files from ${installerFile.name}...")
 
-        val extractArgs = buildList {
-            add("x")
-            add("-y")
-            add("-o${appDir.absolutePath}")
-            EXCLUDED_NSIS_PATTERNS.forEach { add("-xr!$it") }
-            add(installerFile.absolutePath)
-        }
-        val extractPb = ProcessBuilder(listOf(sevenZipBin.absolutePath) + extractArgs).apply {
-            directory(appDir)
-            val libDir = File(wineDir, "lib").absolutePath
-            val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
-            environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
-        }
-        val extractRc = WineRuntimeUtils.executeProcess(
-            pb = extractPb,
-            timeoutMs = 180_000L,
-            onLog = onLog,
-        )
-        if (extractRc != 0) {
-            onLog("[installer] ERROR: 7zz extraction failed with code $extractRc")
-            return NsisExtractOutcome.EXTRACTION_FAILED
-        }
+        return try {
+            val extractArgs = buildList {
+                add("x")
+                add("-y")
+                add("-o${stageDir.absolutePath}")
+                EXCLUDED_NSIS_PATTERNS.forEach { add("-xr!$it") }
+                add(installerFile.absolutePath)
+            }
+            val extractPb = ProcessBuilder(listOf(sevenZipBin.absolutePath) + extractArgs).apply {
+                directory(stageDir)
+                val libDir = File(wineDir, "lib").absolutePath
+                val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
+                environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
+            }
+            val extractRc = WineRuntimeUtils.executeProcess(
+                pb = extractPb,
+                timeoutMs = 180_000L,
+                onLog = onLog,
+            )
+            if (extractRc != 0) {
+                onLog("[installer] ERROR: 7zz extraction failed with code $extractRc")
+                return NsisExtractOutcome.EXTRACTION_FAILED
+            }
 
-        return if (finalizeExtractedAppDir(appDir, onLog)) {
-            NsisExtractOutcome.INSTALLED_32BIT
-        } else {
-            NsisExtractOutcome.EXTRACTION_FAILED
+            // Locate 32-bit binary either at stage root or inside a nested subfolder (up to depth 3).
+            val sourceRoot = findExtractedBinaryDir(stageDir) ?: run {
+                onLog("[installer] ERROR: Valid 32-bit executable not found in extracted package")
+                return NsisExtractOutcome.EXTRACTION_FAILED
+            }
+            cleanupUnusedDriverAndArchFiles(sourceRoot)
+
+            // Validate before removing any previously installed primary binary in appDir.
+            deleteConflictingPrimaryBinaries(appDir)
+            mergeDirectoryContents(sourceRoot, appDir)
+
+            if (finalizeExtractedAppDir(appDir, onLog)) {
+                NsisExtractOutcome.INSTALLED_32BIT
+            } else {
+                NsisExtractOutcome.EXTRACTION_FAILED
+            }
+        } finally {
+            stageDir.deleteRecursively()
+        }
+    }
+
+    private fun findExtractedBinaryDir(stageDir: File): File? {
+        val candidateDirs = linkedSetOf<File>()
+        candidateDirs.add(stageDir)
+        stageDir.walkTopDown().maxDepth(3).filter { it.isDirectory }.forEach { candidateDirs.add(it) }
+        for (dir in candidateDirs) {
+            val split32 = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS-32.exe")
+            if (split32 != null && split32.isFile && PeHeaderParser.parseEntryPage(split32)?.is64Bit == false) {
+                return dir
+            }
+            val plain = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exe")
+            if (plain != null && plain.isFile && PeHeaderParser.parseEntryPage(plain)?.is64Bit == false) {
+                return dir
+            }
+        }
+        return null
+    }
+
+    private fun mergeDirectoryContents(srcDir: File, dstDir: File) {
+        dstDir.mkdirs()
+        srcDir.listFiles()?.forEach { child ->
+            val target = File(dstDir, child.name)
+            if (child.isDirectory) {
+                mergeDirectoryContents(child, target)
+            } else if (child.isFile) {
+                if (target.exists()) target.delete()
+                if (!child.renameTo(target)) {
+                    child.copyTo(target, overwrite = true)
+                    child.delete()
+                }
+            }
         }
     }
 }

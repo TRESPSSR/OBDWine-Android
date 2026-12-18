@@ -91,6 +91,24 @@ class CableDetectorTest {
         assertTrue(detected[0].deviceNode!!.contains("permitted"))
     }
 
+    @Test
+    fun mapsCh340Cp210xAndGenericFtdiSerialAdaptersWithoutD2xxShim() {
+        val genericSerialIds = listOf(
+            0x1A86 to 0x7523, // CH340
+            0x10C4 to 0xEA60, // CP210x
+            0x0403 to 0x6010, // FT2232
+            0x0403 to 0x6014, // FT232H
+            0x0403 to 0x6015, // FT231X
+        )
+        for ((vid, pid) in genericSerialIds) {
+            val spec = CableCatalog.lookup(vid, pid)
+            assertNotNull("Expected CableCatalog entry for %04x:%04x".format(vid, pid), spec)
+            assertEquals(CableType.FTDI_SERIAL, spec!!.type)
+            assertEquals(LaunchMode.SERIAL_HELPER, spec.mode)
+            assertFalse(CableCatalog.isDirectFtdiD2xx(vid, pid))
+        }
+    }
+
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {
         override val name: String = "fake"
         override suspend fun detectCables(): List<CableInfo> = cables

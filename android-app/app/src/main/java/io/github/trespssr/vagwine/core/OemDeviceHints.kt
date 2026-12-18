@@ -18,8 +18,8 @@ object OemDeviceHints {
         manufacturer: String = Build.MANUFACTURER.orEmpty(),
         brand: String = Build.BRAND.orEmpty(),
     ): OemFamily {
-        val m = manufacturer.trim().lowercase()
-        val b = brand.trim().lowercase()
+        val m = manufacturer.trim().lowercase(java.util.Locale.ROOT)
+        val b = brand.trim().lowercase(java.util.Locale.ROOT)
         val combined = "$m $b"
         return when {
             combined.contains("oneplus") || combined.contains("oppo") || combined.contains("realme") ->

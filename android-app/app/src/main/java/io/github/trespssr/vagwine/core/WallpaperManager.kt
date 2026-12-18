@@ -5,10 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.WallpaperMode
 import io.github.trespssr.vagwine.x11.NativeX11Wallpaper
@@ -37,25 +39,43 @@ object WallpaperManager {
     }
 
     fun importCustomWallpaper(context: Context, uri: Uri): Boolean = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, bounds)
-        }
-        val maxDim = max(bounds.outWidth, bounds.outHeight)
-        var sample = 1
-        while (maxDim / sample > 1920) {
-            sample *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
+        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val maxDim = max(info.size.width, info.size.height)
+                if (maxDim > 1920) {
+                    val scale = 1920f / maxDim.toFloat()
+                    decoder.setTargetSize(
+                        (info.size.width * scale).toInt().coerceAtLeast(1),
+                        (info.size.height * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            val maxDim = max(bounds.outWidth, bounds.outHeight)
+            var sample = 1
+            while (maxDim / sample > 1920) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            }
         } ?: return@runCatching false
 
         val dst = customWallpaperFile(context)
         val tmp = File(dst.parentFile, "$CUSTOM_WALLPAPER_NAME.tmp")
         try {
-            tmp.outputStream().use { out ->
+            val compressed = tmp.outputStream().use { out ->
                 bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            if (!compressed || !tmp.isFile || tmp.length() == 0L) {
+                return@runCatching false
             }
             if (!tmp.renameTo(dst)) {
                 tmp.copyTo(dst, overwrite = true)
@@ -230,14 +250,16 @@ object WallpaperManager {
     ): Int {
         val w = width.coerceIn(64, 2048)
         val h = height.coerceIn(64, 2048)
-        val bmp = renderWallpaperBitmap(context, mode, w, h)
-        return try {
-            val pixels = IntArray(w * h)
-            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-            NativeX11Wallpaper.setRootWallpaper(socketPath, w, h, pixels, previousPixmapId)
-        } finally {
-            bmp.recycle()
-        }
+        return runCatching {
+            val bmp = renderWallpaperBitmap(context, mode, w, h)
+            try {
+                val pixels = IntArray(w * h)
+                bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                NativeX11Wallpaper.setRootWallpaper(socketPath, w, h, pixels, previousPixmapId)
+            } finally {
+                bmp.recycle()
+            }
+        }.getOrDefault(0)
     }
 
     fun encodeBmp24(width: Int, height: Int, argbPixels: IntArray): ByteArray {

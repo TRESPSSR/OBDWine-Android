@@ -50,10 +50,11 @@
 
         <activity
             android:name=".x11.EmbeddedX11Activity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:exported="false"
             android:launchMode="singleTop"
             android:process=":x11"
+            android:resizeableActivity="true"
             android:screenOrientation="unspecified" />
 
         <provider

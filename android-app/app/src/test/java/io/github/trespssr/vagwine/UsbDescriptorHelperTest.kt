@@ -94,4 +94,27 @@ class UsbDescriptorHelperTest {
         assertEquals(0, UsbDescriptorHelper.normalizeControlOutReportId(byteArrayOf(0x05, 0x01), false))
         assertEquals(5, UsbDescriptorHelper.normalizeControlOutReportId(byteArrayOf(0x05, 0x01), true))
     }
+
+    @Test
+    fun tracksGlobalPushPopAndAccumulatesMultiItemFeatureBitsPerReportId() {
+        val rdesc = byteArrayOf(
+            0x85.toByte(), 0x04, // Report ID (4)
+            0x75, 0x08,          // Report Size (8)
+            0x95.toByte(), 0x02, // Report Count (2)
+            0xA4.toByte(),       // Push (ReportSize=8, ReportId=4, ReportCount=2)
+            0x75, 0x10,          // Report Size (16)
+            0x95.toByte(), 0x01, // Report Count (1)
+            0x81.toByte(), 0x02, // Input (not Feature)
+            0xB4.toByte(),       // Pop -> restores ReportSize=8, ReportId=4, ReportCount=2
+            0xB1.toByte(), 0x02, // Feature item 1: 16 bits
+            0x95.toByte(), 0x06, // Report Count (6)
+            0xB1.toByte(), 0x02, // Feature item 2 on same Report ID 4: +48 bits -> 64 bits (8 bytes)
+            0x85.toByte(), 0x05, // Report ID (5)
+            0x95.toByte(), 0x03, // Report Count (3)
+            0xB1.toByte(), 0x02, // Feature item on Report ID 5: 24 bits (3 bytes)
+        )
+        val meta = UsbDescriptorHelper.parseHidReportDescriptorMeta(rdesc)
+        assertTrue(meta.usesReportIds)
+        assertEquals(8, meta.maxFeatureReportBytes)
+    }
 }

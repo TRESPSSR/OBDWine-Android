@@ -181,4 +181,6 @@
     <string name="oem_oneplus_otg_tip">OnePlus / OPPO OTG: включено удержание USB-соединения. Включите OTG-подключение в настройках и отключите оптимизацию батареи от автовыключения через 10 мин.</string>
     <string name="settings_oem_otg_action">Открыть настройки OTG / системы</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: разрешите автозапуск, выберите режим батареи «Без ограничений» и разрешите всплывающие окна.</string>
+    <string name="error_no_file_picker">На этом устройстве нет системного файлового менеджера для выбора файлов.</string>
+    <string name="files_loading">Загрузка...</string>
 </resources>

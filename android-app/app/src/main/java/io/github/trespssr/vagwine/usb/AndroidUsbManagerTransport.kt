@@ -86,13 +86,25 @@ class AndroidUsbManagerTransport(
         }
 
         fun hasCustomHidInterface(device: UsbDevice): Boolean {
+            var foundCustomHid = false
             for (i in 0 until device.interfaceCount) {
                 val intf = device.getInterface(i)
-                if (intf.interfaceClass == UsbConstants.USB_CLASS_HID && intf.interfaceProtocol == 0) {
-                    return true
+                if (intf.interfaceClass == UsbConstants.USB_CLASS_HID) {
+                    // Reject standard boot keyboards/mice/pointing devices so unrelated peripherals are ignored.
+                    if (intf.interfaceProtocol == 1 || intf.interfaceProtocol == 2) {
+                        return false
+                    }
+                    if (intf.interfaceSubclass == 0 && intf.interfaceProtocol == 0) {
+                        for (j in 0 until intf.endpointCount) {
+                            if (intf.getEndpoint(j).type == UsbConstants.USB_ENDPOINT_XFER_INT) {
+                                foundCustomHid = true
+                                break
+                            }
+                        }
+                    }
                 }
             }
-            return false
+            return foundCustomHid
         }
 
         fun hasVendorBulkInterface(device: UsbDevice): Boolean {
