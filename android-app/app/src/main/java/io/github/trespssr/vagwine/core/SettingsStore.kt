@@ -50,6 +50,18 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
+    fun getLastUpdateCheckMs(): Long = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+
+    fun setLastUpdateCheckMs(ms: Long) {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, ms).apply()
+    }
+
+    fun getDismissedUpdateTag(): String = prefs.getString(KEY_DISMISSED_UPDATE_TAG, "") ?: ""
+
+    fun setDismissedUpdateTag(tag: String) {
+        prefs.edit().putString(KEY_DISMISSED_UPDATE_TAG, tag).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "vagwine_android_prefs"
         const val CURRENT_SCHEMA_VERSION = 2
@@ -60,5 +72,7 @@ class SettingsStore(context: Context) {
         const val KEY_ALLOW_NET = "allow_net"
         const val KEY_DIAG_PRESET = "diagnostic_preset"
         const val KEY_LOCALE_MODE = "locale_mode"
+        const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        const val KEY_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
     }
 }

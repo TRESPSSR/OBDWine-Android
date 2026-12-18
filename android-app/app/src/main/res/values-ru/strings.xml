@@ -189,5 +189,19 @@
     <string name="settings_oem_otg_action">Открыть настройки OTG / системы</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: разрешите автозапуск, выберите режим батареи «Без ограничений» и разрешите всплывающие окна.</string>
     <string name="error_no_file_picker">На этом устройстве нет системного файлового менеджера для выбора файлов.</string>
+    <string name="error_no_browser">На устройстве нет браузера для открытия ссылки.</string>
     <string name="files_loading">Загрузка...</string>
+
+    <!-- App Updates -->
+    <string name="update_available_title">Доступно обновление (%1$s)</string>
+    <string name="update_available_body">На GitHub доступна новая версия VagWine.</string>
+    <string name="update_action_download">Скачать</string>
+    <string name="update_action_later">Позже</string>
+    <string name="update_action_notes">Изменения</string>
+    <string name="settings_updates_title">Приложение и обновления</string>
+    <string name="settings_version_line">Версия %1$s</string>
+    <string name="settings_update_check">Проверить обновления</string>
+    <string name="settings_update_checking">Проверка...</string>
+    <string name="settings_update_up_to_date">Установлена последняя версия.</string>
+    <string name="settings_update_failed">Ошибка проверки: %1$s</string>
 </resources>

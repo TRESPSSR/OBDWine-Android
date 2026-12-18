@@ -189,5 +189,19 @@
     <string name="settings_oem_otg_action">Open OTG / System Settings</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: allow Autostart, set Battery to Unrestricted, and allow Pop-up Windows if prompted.</string>
     <string name="error_no_file_picker">No file picker app available on this device.</string>
+    <string name="error_no_browser">No browser available to open the link.</string>
     <string name="files_loading">Loading...</string>
+
+    <!-- App Updates -->
+    <string name="update_available_title">Update available (%1$s)</string>
+    <string name="update_available_body">A newer version of VagWine is ready on GitHub.</string>
+    <string name="update_action_download">Download</string>
+    <string name="update_action_later">Later</string>
+    <string name="update_action_notes">Release Notes</string>
+    <string name="settings_updates_title">App &amp; Updates</string>
+    <string name="settings_version_line">Version %1$s</string>
+    <string name="settings_update_check">Check for Updates</string>
+    <string name="settings_update_checking">Checking...</string>
+    <string name="settings_update_up_to_date">You are on the latest version.</string>
+    <string name="settings_update_failed">Update check failed: %1$s</string>
 </resources>

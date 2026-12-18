@@ -181,7 +181,8 @@ private fun SessionLogView(
 
         if (session.probeStages.isNotEmpty()) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -211,6 +212,7 @@ private fun SessionLogView(
                 BannerSeverity.INFO -> MaterialTheme.colorScheme.secondaryContainer
             }
             Card(
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = bg),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -226,8 +228,8 @@ private fun SessionLogView(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.medium,
                 )
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -529,7 +531,8 @@ private fun FileEntryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

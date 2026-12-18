@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
@@ -26,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +54,7 @@ import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.OemDeviceHints
 import io.github.trespssr.vagwine.core.OemFamily
+import io.github.trespssr.vagwine.core.UpdateCheckState
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.CableInfo
@@ -71,6 +75,10 @@ fun LauncherScreen(
     settings: AppSettings,
     cables: List<CableInfo>,
     session: SessionState,
+    updateState: UpdateCheckState,
+    dismissedUpdateTag: String,
+    onOpenUpdateUrl: (String) -> Unit,
+    onDismissUpdate: (String) -> Unit,
     onRefresh: () -> Unit,
     onGrantUsbPermission: () -> Unit,
     onBootstrapRuntime: () -> Unit,
@@ -105,6 +113,48 @@ fun LauncherScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Update available banner
+        val availableUpdate = (updateState as? UpdateCheckState.UpdateAvailable)
+            ?.info
+            ?.takeIf { it.tagName != dismissedUpdateTag }
+        if (availableUpdate != null) {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.update_available_title, availableUpdate.latestVersion),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.update_available_body),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                onOpenUpdateUrl(availableUpdate.apkDownloadUrl ?: availableUpdate.releasePageUrl)
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Text(stringResource(R.string.update_action_download), maxLines = 1, softWrap = false)
+                        }
+                        TextButton(
+                            onClick = { onDismissUpdate(availableUpdate.tagName) },
+                        ) {
+                            Text(stringResource(R.string.update_action_later), maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+
         // Actionable warning/error banners (both setup & daily views)
         session.diagnosticBanners
             .filter { it.severity != BannerSeverity.INFO }
@@ -115,6 +165,7 @@ fun LauncherScreen(
                     BannerSeverity.INFO -> MaterialTheme.colorScheme.secondaryContainer
                 }
                 Card(
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = containerColor),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -200,10 +251,11 @@ private fun DailyDashboardView(
 
     // Compact daily status overview card
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -233,7 +285,7 @@ private fun DailyDashboardView(
                 )
             }
 
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             StatusIndicatorRow(
                 label = stringResource(R.string.home_status_runtime),
@@ -347,6 +399,7 @@ private fun DailyDashboardView(
             }
         }
         Card(
+            shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -385,65 +438,77 @@ private fun DailyDashboardView(
         }
     }
 
-    // Primary session controls card
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (session.status == SessionStatus.RUNNING || session.status == SessionStatus.STARTING) {
-                Button(
-                    onClick = onOpenDisplay,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.display_open_builtin),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                OutlinedButton(
-                    onClick = onKill,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp),
-                ) {
-                    Text(stringResource(R.string.step4_stop), maxLines = 1, softWrap = false)
-                }
-            } else {
-                Button(
-                    onClick = onLaunch,
-                    enabled = canLaunch,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (session.status == SessionStatus.STOPPING) R.string.status_stopping else R.string.step4_launch,
-                        ),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                val modeCaption = if (settings.launchMode == LaunchMode.AUTO) {
-                    stringResource(R.string.step3_auto_selected, stringResource(effectiveMode.titleRes()))
-                } else {
-                    stringResource(settings.launchMode.titleRes())
-                }
+    // Primary session controls
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (session.status == SessionStatus.RUNNING || session.status == SessionStatus.STARTING) {
+            Button(
+                onClick = onOpenDisplay,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+            ) {
                 Text(
-                    text = stringResource(R.string.home_active_mode_line, modeCaption),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = stringResource(R.string.display_open_builtin),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
+            FilledTonalButton(
+                onClick = onKill,
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(stringResource(R.string.step4_stop), maxLines = 1, softWrap = false)
+            }
+        } else {
+            Button(
+                onClick = onLaunch,
+                enabled = canLaunch,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (session.status == SessionStatus.STOPPING) R.string.status_stopping else R.string.step4_launch,
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            val modeCaption = if (settings.launchMode == LaunchMode.AUTO) {
+                stringResource(R.string.step3_auto_selected, stringResource(effectiveMode.titleRes()))
+            } else {
+                stringResource(settings.launchMode.titleRes())
+            }
+            Text(
+                text = stringResource(R.string.home_active_mode_line, modeCaption),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
     }
 
     // Compact launch mode selector card
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = stringResource(R.string.step3_mode_title),
@@ -490,7 +555,8 @@ private fun SetupWorkflowView(
     var showGuide by remember { mutableStateOf(true) }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -519,7 +585,11 @@ private fun SetupWorkflowView(
     }
 
     // Step 1: Runtime Engine
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StepHeader(
                 title = stringResource(R.string.step1_title),
@@ -563,7 +633,11 @@ private fun SetupWorkflowView(
     }
 
     // Step 2: Diagnostic Software
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val step2Badge = when {
                 !runtimeReady -> stringResource(R.string.badge_locked)
@@ -624,7 +698,11 @@ private fun SetupWorkflowView(
     }
 
     // Collapsible Quick Guide (shown on Home only during first-time setup)
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier

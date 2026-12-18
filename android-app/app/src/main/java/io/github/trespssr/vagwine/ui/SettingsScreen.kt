@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -41,9 +43,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.OemDeviceHints
 import io.github.trespssr.vagwine.core.OemFamily
+import io.github.trespssr.vagwine.core.UpdateCheckState
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.DiagnosticPreset
@@ -57,6 +61,9 @@ fun SettingsScreen(
     settings: AppSettings,
     session: SessionState,
     hasCustomWallpaper: Boolean,
+    updateState: UpdateCheckState,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateUrl: (String) -> Unit,
     onBootstrapRuntime: () -> Unit,
     onSelectLocaleMode: (AppLocaleMode) -> Unit,
     onSelectGeometry: (String) -> Unit,
@@ -103,7 +110,11 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Display, Wallpaper & Network
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(R.string.settings_general_title),
@@ -181,7 +192,11 @@ fun SettingsScreen(
         }
 
         // Software & Compatibility Engine management
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(R.string.settings_software_engine_title),
@@ -330,7 +345,11 @@ fun SettingsScreen(
         }
 
         // Advanced & Troubleshooting (collapsed by default)
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier
@@ -443,6 +462,90 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // App & Updates
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_updates_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.settings_version_line, BuildConfig.VERSION_NAME),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                when (updateState) {
+                    UpdateCheckState.Checking -> {
+                        Text(
+                            text = stringResource(R.string.settings_update_checking),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    is UpdateCheckState.UpdateAvailable -> {
+                        Text(
+                            text = stringResource(R.string.update_available_title, updateState.info.latestVersion),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    onOpenUpdateUrl(
+                                        updateState.info.apkDownloadUrl ?: updateState.info.releasePageUrl,
+                                    )
+                                },
+                            ) {
+                                Text(stringResource(R.string.update_action_download), maxLines = 1, softWrap = false)
+                            }
+                            TextButton(
+                                onClick = { onOpenUpdateUrl(updateState.info.releasePageUrl) },
+                            ) {
+                                Text(stringResource(R.string.update_action_notes), maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    is UpdateCheckState.UpToDate -> {
+                        Text(
+                            text = stringResource(R.string.settings_update_up_to_date),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    is UpdateCheckState.Failed -> {
+                        Text(
+                            text = stringResource(R.string.settings_update_failed, updateState.message),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    UpdateCheckState.Idle -> Unit
+                }
+                OutlinedButton(
+                    onClick = onCheckForUpdates,
+                    enabled = updateState != UpdateCheckState.Checking,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (updateState == UpdateCheckState.Checking) {
+                                R.string.settings_update_checking
+                            } else {
+                                R.string.settings_update_check
+                            },
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }

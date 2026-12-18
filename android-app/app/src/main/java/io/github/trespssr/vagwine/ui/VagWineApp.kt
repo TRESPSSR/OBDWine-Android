@@ -13,13 +13,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.WallpaperMode
@@ -47,7 +53,24 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     val session by viewModel.sessionState.collectAsState()
     val logLines by viewModel.logLines.collectAsState()
     val hasCustomWallpaper by viewModel.hasCustomWallpaper.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
+    val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsState()
     val noPickerMessage = stringResource(R.string.error_no_file_picker)
+    val noBrowserMessage = stringResource(R.string.error_no_browser)
+
+    fun openUrl(url: String) {
+        if (!url.startsWith("https://")) return
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            viewModel.reportPickerUnavailable(noBrowserMessage)
+        } catch (_: Throwable) {
+            viewModel.reportPickerUnavailable(noBrowserMessage)
+        }
+    }
 
     fun <T> safeLaunch(picker: ManagedActivityResultLauncher<T, *>, input: T) {
         try {
@@ -113,26 +136,54 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text(stringResource(R.string.app_name)) })
+            TopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        fontWeight = FontWeight.Medium,
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    icon = { Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.nav_home)) },
+                    icon = {
+                        Icon(
+                            imageVector = if (tab == 0) Icons.Filled.PlayArrow else Icons.Outlined.PlayArrow,
+                            contentDescription = stringResource(R.string.nav_home),
+                        )
+                    },
                     label = { Text(stringResource(R.string.nav_home)) },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.nav_settings)) },
+                    icon = {
+                        Icon(
+                            imageVector = if (tab == 1) Icons.Filled.Settings else Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.nav_settings),
+                        )
+                    },
                     label = { Text(stringResource(R.string.nav_settings)) },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    icon = { Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.nav_logs)) },
+                    icon = {
+                        Icon(
+                            imageVector = if (tab == 2) Icons.Filled.Build else Icons.Outlined.Build,
+                            contentDescription = stringResource(R.string.nav_logs),
+                        )
+                    },
                     label = { Text(stringResource(R.string.nav_logs)) },
                 )
             }
@@ -144,6 +195,10 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     settings = settings,
                     cables = cables,
                     session = session,
+                    updateState = updateState,
+                    dismissedUpdateTag = dismissedUpdateTag,
+                    onOpenUpdateUrl = ::openUrl,
+                    onDismissUpdate = viewModel::dismissUpdateBanner,
                     onRefresh = viewModel::refreshEnvironment,
                     onGrantUsbPermission = viewModel::requestUsbPermissions,
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
@@ -160,6 +215,9 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     settings = settings,
                     session = session,
                     hasCustomWallpaper = hasCustomWallpaper,
+                    updateState = updateState,
+                    onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                    onOpenUpdateUrl = ::openUrl,
                     onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                     onSelectLocaleMode = viewModel::setLocaleMode,
                     onSelectGeometry = viewModel::setGeometryPreset,

@@ -11,11 +11,13 @@ import androidx.lifecycle.viewModelScope
 import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.core.AppFileImporter
 import io.github.trespssr.vagwine.core.AppFilesBrowser
+import io.github.trespssr.vagwine.core.AppUpdateChecker
 import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.QuickFolder
 import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
+import io.github.trespssr.vagwine.core.UpdateCheckState
 import io.github.trespssr.vagwine.core.WallpaperManager
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
@@ -59,9 +61,16 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     private val launchInProgress = AtomicBoolean(false)
     private val bootstrapInProgress = AtomicBoolean(false)
     private val importInProgress = AtomicBoolean(false)
+    private val updateCheckInProgress = AtomicBoolean(false)
 
     private val _hasCustomWallpaper = MutableStateFlow(WallpaperManager.hasCustomWallpaper(appContext))
     val hasCustomWallpaper: StateFlow<Boolean> = _hasCustomWallpaper.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
+
+    private val _dismissedUpdateTag = MutableStateFlow(settingsStore.getDismissedUpdateTag())
+    val dismissedUpdateTag: StateFlow<String> = _dismissedUpdateTag.asStateFlow()
 
     val sessionState: StateFlow<SessionState> = VagWineSessionService.sessionState
     val logLines: StateFlow<List<String>> = LogRepository.lines
@@ -69,6 +78,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     init {
         LogRepository.init(appContext)
         refreshEnvironment()
+        checkForUpdates(manual = false)
     }
 
     fun refreshEnvironment() {
@@ -456,5 +466,49 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
             LogRepository.append("ui", "Deleted ${file.name}")
         }
         return deleted
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (!manual) {
+            val elapsed = System.currentTimeMillis() - settingsStore.getLastUpdateCheckMs()
+            if (elapsed < AppUpdateChecker.AUTO_CHECK_INTERVAL_MS) return
+        }
+        if (!updateCheckInProgress.compareAndSet(false, true)) return
+
+        if (manual) {
+            settingsStore.setDismissedUpdateTag("")
+            _dismissedUpdateTag.value = ""
+            _updateState.value = UpdateCheckState.Checking
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val result = AppUpdateChecker.checkForUpdates(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    bundledRuntime = BuildConfig.BUNDLED_RUNTIME,
+                )
+                when (result) {
+                    is UpdateCheckState.UpdateAvailable,
+                    is UpdateCheckState.UpToDate -> {
+                        settingsStore.setLastUpdateCheckMs(System.currentTimeMillis())
+                        _updateState.value = result
+                    }
+                    is UpdateCheckState.Failed -> {
+                        if (manual) {
+                            _updateState.value = result
+                        }
+                    }
+                    UpdateCheckState.Idle,
+                    UpdateCheckState.Checking -> Unit
+                }
+            } finally {
+                updateCheckInProgress.set(false)
+            }
+        }
+    }
+
+    fun dismissUpdateBanner(tagName: String) {
+        settingsStore.setDismissedUpdateTag(tagName)
+        _dismissedUpdateTag.value = tagName
     }
 }
