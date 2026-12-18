@@ -387,37 +387,6 @@ public class LorieView extends FrameLayout {
         imm.toggleSoftInput(0, 0);
     }
 
-    public static int[] computeFullscreenFramebufferSize(int measuredW, int availH) {
-        int w = Math.max(2, measuredW);
-        int h = Math.max(2, availH);
-        int targetW = w;
-        int targetH = h;
-        if (w < h) {
-            if (w > 960) {
-                targetW = 960;
-                targetH = Math.max(2, Math.round(h * 960f / w));
-            } else if (w < 800) {
-                targetW = 800;
-                targetH = Math.max(2, Math.round(h * 800f / w));
-            }
-        } else {
-            if (h > 768) {
-                targetH = 768;
-                targetW = Math.max(2, Math.round(w * 768f / h));
-            } else if (h < 640) {
-                targetH = 640;
-                targetW = Math.max(2, Math.round(w * 640f / h));
-            }
-            if (targetW < 800) {
-                targetW = 800;
-                targetH = Math.max(640, Math.round(h * 800f / w));
-            }
-        }
-        targetW = Math.max(2, (targetW + 1) & ~1);
-        targetH = Math.max(2, (targetH + 1) & ~1);
-        return new int[] { targetW, targetH };
-    }
-
     private void updateViewport() {
         if (mNativeContext == 0L) return;
         int measuredW = getMeasuredWidth();
@@ -426,7 +395,8 @@ public class LorieView extends FrameLayout {
 
         if (!fixedResolution) {
             int availH = Math.max(1, measuredH - obscuredBottom);
-            int[] dims = computeFullscreenFramebufferSize(measuredW, availH);
+            int[] dims = io.github.trespssr.vagwine.x11.LorieSurfaceBridge
+                    .computeFullscreenFramebufferSize(measuredW, availH);
             framebufferSize.set(dims[0], dims[1]);
         }
         int fbW = Math.max(1, framebufferSize.x);

@@ -87,6 +87,38 @@ class SurfaceSlotTracker {
 object LorieSurfaceBridge {
     const val TAG = "VagWineX11Surface"
 
+    @JvmStatic
+    fun computeFullscreenFramebufferSize(measuredW: Int, availH: Int): IntArray {
+        val w = maxOf(2, measuredW)
+        val h = maxOf(2, availH)
+        var targetW = w
+        var targetH = h
+        if (w < h) {
+            if (w > 960) {
+                targetW = 960
+                targetH = maxOf(2, Math.round(h * 960f / w))
+            } else if (w < 800) {
+                targetW = 800
+                targetH = maxOf(2, Math.round(h * 800f / w))
+            }
+        } else {
+            if (h > 768) {
+                targetH = 768
+                targetW = maxOf(2, Math.round(w * 768f / h))
+            } else if (h < 640) {
+                targetH = 640
+                targetW = maxOf(2, Math.round(w * 640f / h))
+            }
+            if (targetW < 800) {
+                targetW = 800
+                targetH = maxOf(640, Math.round(h * 800f / w))
+            }
+        }
+        targetW = maxOf(2, (targetW + 1) and 1.inv())
+        targetH = maxOf(2, (targetH + 1) and 1.inv())
+        return intArrayOf(targetW, targetH)
+    }
+
     fun cloneSurfaceForInProcessXlorie(surface: Surface): Surface? {
         if (!surface.isValid) return null
         val parcel = Parcel.obtain()
