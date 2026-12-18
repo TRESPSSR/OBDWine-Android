@@ -20,7 +20,7 @@ on:
       - ".github/workflows/build-wine-bionic-arm64ec.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-wine-bionic:
@@ -35,7 +35,6 @@ jobs:
       LLVM_MINGW_TAG: "20250920"
       LLVM_MINGW_TAR: "llvm-mingw-20250920-ucrt-ubuntu-22.04-x86_64.tar.xz"
       TERMUXFS_URL: "https://github.com/GameNative/termux-on-gha/releases/download/build-20260218/termuxfs-aarch64.tar"
-      WOWBOX64_WCP_URL: "https://github.com/Xnick417x/winlator-nightly-wcp/releases/download/wowbox64-nightly-0.4.5-f9d704df5/WOWBox64-0.4.5-f9d704df5.wcp"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -72,7 +71,7 @@ jobs:
             ~/.cache/vagwine-bionic-deps
           key: bionic-deps-${{ env.LLVM_MINGW_TAG }}-termuxfs-20260218-7z${{ env.SEVENZIP_VERSION }}
 
-      - name: Fetch llvm-mingw, termuxfs, 7-Zip source, and WOWBox64 WCP
+      - name: Fetch llvm-mingw, termuxfs, and 7-Zip source
         run: |
           DEPS_CACHE="$HOME/.cache/vagwine-bionic-deps"
           mkdir -p "$DEPS_CACHE" "$HOME/toolchains" "$HOME/termuxfs"
@@ -88,12 +87,15 @@ jobs:
           fi
           tar -xf "$DEPS_CACHE/termuxfs-aarch64.tar" -C "$HOME/termuxfs"
 
-          if [ ! -f "$DEPS_CACHE/WOWBox64.wcp" ]; then
-            curl -fsSL -o "$DEPS_CACHE/WOWBox64.wcp" "${WOWBOX64_WCP_URL}"
-          fi
           if [ ! -f "$DEPS_CACHE/7z2409-src.tar.xz" ]; then
             curl -fsSL -o "$DEPS_CACHE/7z2409-src.tar.xz" "${SEVENZIP_URL}"
           fi
+
+          echo "=== External toolchain/archive SHA-256 checksums ==="
+          sha256sum \
+            "$DEPS_CACHE/${LLVM_MINGW_TAR}" \
+            "$DEPS_CACHE/termuxfs-aarch64.tar" \
+            "$DEPS_CACHE/7z2409-src.tar.xz"
 
       - name: Restore patched FEXCore DLLs cache
         id: cache-fex
@@ -308,6 +310,7 @@ jobs:
             CXX="$TOOLCHAIN/aarch64-linux-android28-clang++" \
             USE_ASM= \
             MY_ARCH= \
+            DISABLE_RAR=1 \
             CFLAGS_BASE2="-O2 -fPIC -DZ7_AFFINITY_DISABLE" \
             CXXFLAGS_BASE2="-O2 -fPIC -DZ7_AFFINITY_DISABLE" \
             LDFLAGS="-Wl,-z,max-page-size=16384" \
@@ -455,15 +458,12 @@ jobs:
             done
           done
 
-          # Stage WOWBox64 and our patched FEXCore PE CPU emulator DLLs
-          mkdir -p /tmp/wcp-wowbox
-          tar -xf "$DEPS_CACHE/WOWBox64.wcp" -C /tmp/wcp-wowbox
-          cp -f "$(find /tmp/wcp-wowbox -name 'wowbox64.dll' | head -n 1)" "$STAGE_DIR/lib/wine/aarch64-windows/wowbox64.dll"
+          # Stage patched FEXCore PE CPU emulator DLLs
           cp -f "$HOME/fex-out/libwow64fex.dll" "$STAGE_DIR/lib/wine/aarch64-windows/libwow64fex.dll"
           cp -f "$HOME/fex-out/libarm64ecfex.dll" "$STAGE_DIR/lib/wine/aarch64-windows/libarm64ecfex.dll"
 
           test -x "$STAGE_DIR/bin/7zz"
-          for dll in wowbox64.dll libwow64fex.dll libarm64ecfex.dll; do
+          for dll in libwow64fex.dll libarm64ecfex.dll; do
             test -s "$STAGE_DIR/lib/wine/aarch64-windows/$dll"
             MAGIC=$(head -c 2 "$STAGE_DIR/lib/wine/aarch64-windows/$dll")
             test "$MAGIC" = "MZ"
@@ -532,30 +532,44 @@ jobs:
           name: vagwine-11.18-bionic-arm64ec
           path: ~/dist/vagwine-11.18-bionic-arm64ec.tar.xz*
 
-      - name: Publish runtime-bionic-11.18 pre-release (when requested)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+  publish-runtime:
+    needs: build-wine-bionic
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built runtime artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: vagwine-11.18-bionic-arm64ec
+          path: dist
+
+      - name: Publish runtime-bionic-11.18 pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          SHA=$(awk '{print $1}' "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256")
+          SHA=$(awk '{print $1}' dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
           NOTES=$(printf '%s\n' \
             "Native Android Bionic ARM64EC Wine 11.18 bundle (commit \`${{ github.sha }}\`)." \
             "" \
-            "- Wine source: \`wine-11.18\` (\`${WINE_COMMIT}\`)" \
-            "- CPU translators: \`wowbox64.dll\`, patched \`libwow64fex.dll\` & \`libarm64ecfex.dll\` (\`${FEX_COMMIT}\` with \`#DE\` divide-by-zero & nonfatal config patches)" \
-            "- Bundled native Bionic ARM64 \`bin/7zz\` (7-Zip ${SEVENZIP_VERSION}) for 32-bit NSIS extraction" \
+            "- Wine source: \`wine-11.18\` (\`7b3fff76fa5178f6ce0141b2c776afa2a822f101\`)" \
+            "- CPU translators: patched \`libwow64fex.dll\` & \`libarm64ecfex.dll\` (\`5c82a4d3ccfdc30db601e32b2abdefe33eb968d5\` with \`#DE\` divide-by-zero & nonfatal config patches)" \
+            "- Bundled native Bionic ARM64 \`bin/7zz\` (7-Zip 24.09, \`DISABLE_RAR=1\`) for 32-bit NSIS extraction" \
             "- Built-in \`winebus.so\` Android USB HID broker (\`VCDS_HID_SOCK\`) & \`ws2_32\` DNS filter (\`VCDS_BLOCK_ROSSTECH\`)" \
             "- SHA-256: \`${SHA}\`")
-          if gh release view runtime-bionic-11.18 >/dev/null 2>&1; then
+          if gh release view runtime-bionic-11.18 -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload runtime-bionic-11.18 \
-              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" \
-              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256" \
+              dist/vagwine-11.18-bionic-arm64ec.tar.xz \
+              dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256 \
+              -R "${{ github.repository }}" \
               --clobber
-            gh release edit runtime-bionic-11.18 --notes "$NOTES"
+            gh release edit runtime-bionic-11.18 -R "${{ github.repository }}" --notes "$NOTES"
           else
             gh release create runtime-bionic-11.18 \
-              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" \
-              "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256" \
+              dist/vagwine-11.18-bionic-arm64ec.tar.xz \
+              dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256 \
+              -R "${{ github.repository }}" \
               --prerelease \
               --title "Wine 11.18 Bionic ARM64EC Runtime" \
               --notes "$NOTES"

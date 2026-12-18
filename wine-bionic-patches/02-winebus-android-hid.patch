@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/dlls/winebus.sys/bus_android_usb.c
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,640 @@
 +/*
 + * WineBus backend for Android UsbManager Unix socket HID broker
 + *
@@ -41,6 +41,7 @@ index 0000000..1111111
 +#include "config.h"
 +
 +#include <errno.h>
++#include <fcntl.h>
 +#include <poll.h>
 +#include <pthread.h>
 +#include <stdarg.h>
@@ -48,6 +49,7 @@ index 0000000..1111111
 +#include <stdlib.h>
 +#include <string.h>
 +#include <sys/socket.h>
++#include <sys/time.h>
 +#include <sys/un.h>
 +#include <unistd.h>
 +
@@ -99,10 +101,29 @@ index 0000000..1111111
 +static struct list android_event_queue = LIST_INIT(android_event_queue);
 +static int android_control_pipe[2] = { -1, -1 };
 +static struct android_hid_device *active_android_device = NULL;
++static pthread_mutex_t android_bus_lock = PTHREAD_MUTEX_INITIALIZER;
 +
 +static inline struct android_hid_device *impl_from_unix_device(struct unix_device *iface)
 +{
 +    return CONTAINING_RECORD(iface, struct android_hid_device, unix_device);
++}
++
++static void set_fd_cloexec(int fd)
++{
++    int flags;
++    if (fd < 0) return;
++    flags = fcntl(fd, F_GETFD);
++    if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
++}
++
++static void set_sock_timeouts(int fd, int sec)
++{
++    struct timeval tv;
++    if (fd < 0) return;
++    tv.tv_sec = sec;
++    tv.tv_usec = 0;
++    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 +}
 +
 +static int read_exact(int fd, void *buf, size_t len)
@@ -129,7 +150,7 @@ index 0000000..1111111
 +    size_t done = 0;
 +    while (done < len)
 +    {
-+        ssize_t n = write(fd, p + done, len - done);
++        ssize_t n = send(fd, p + done, len - done, MSG_NOSIGNAL);
 +        if (n < 0)
 +        {
 +            if (errno == EINTR) continue;
@@ -154,6 +175,8 @@ index 0000000..1111111
 +    if (fd < 0)
 +        return -1;
 +
++    set_sock_timeouts(fd, 5);
++
 +    memset(&addr, 0, sizeof(addr));
 +    addr.sun_family = AF_UNIX;
 +    strcpy(addr.sun_path, sock_path);
@@ -177,6 +200,7 @@ index 0000000..1111111
 +    BYTE hdr[5];
 +    BYTE rhdr[8];
 +    uint32_t rlen;
++    size_t copy_len = 0;
 +    int32_t status;
 +
 +    hdr[0] = op;
@@ -191,11 +215,10 @@ index 0000000..1111111
 +    memcpy(&status, rhdr, 4);
 +    memcpy(&rlen, rhdr + 4, 4);
 +    if (out_status) *out_status = status;
-+    if (out_len) *out_len = rlen;
 +
 +    if (rlen > 0)
 +    {
-+        size_t copy_len = rlen < resp_cap ? rlen : resp_cap;
++        copy_len = (rlen < resp_cap) ? (size_t)rlen : resp_cap;
 +        if (copy_len > 0 && resp_buf && read_exact(ctrl_fd, resp_buf, copy_len) != 0)
 +            return -1;
 +        if (rlen > copy_len)
@@ -210,20 +233,27 @@ index 0000000..1111111
 +            }
 +        }
 +    }
++    if (out_len) *out_len = (uint32_t)copy_len;
 +    return 0;
 +}
 +
 +static void android_hid_device_destroy(struct unix_device *iface)
 +{
 +    struct android_hid_device *impl = impl_from_unix_device(iface);
++    pthread_mutex_lock(&android_bus_lock);
++    if (active_android_device == impl) active_android_device = NULL;
++    pthread_mutex_unlock(&android_bus_lock);
++
++    pthread_mutex_lock(&impl->lock);
 +    if (impl->ctrl_fd >= 0) close(impl->ctrl_fd);
 +    if (impl->data_fd >= 0) close(impl->data_fd);
 +    impl->ctrl_fd = -1;
 +    impl->data_fd = -1;
++    pthread_mutex_unlock(&impl->lock);
++
 +    free(impl->rdesc);
 +    impl->rdesc = NULL;
 +    pthread_mutex_destroy(&impl->lock);
-+    if (active_android_device == impl) active_android_device = NULL;
 +}
 +
 +static NTSTATUS android_hid_device_start(struct unix_device *iface)
@@ -253,9 +283,9 @@ index 0000000..1111111
 +    struct android_hid_device *impl = impl_from_unix_device(iface);
 +    unsigned int length = packet->reportBufferLen;
 +    int32_t status = -1;
-+    int ok;
++    int ok = -1;
 +
-+    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length > 4096)
++    if (!packet->reportBuffer || length > 4096)
 +    {
 +        io->Information = 0;
 +        io->Status = STATUS_UNSUCCESSFUL;
@@ -263,8 +293,16 @@ index 0000000..1111111
 +    }
 +
 +    pthread_mutex_lock(&impl->lock);
-+    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_WRITE_OUT, (uint32_t)length,
-+                         packet->reportBuffer, length, &status, NULL, 0, NULL);
++    if (impl->ctrl_fd >= 0)
++    {
++        ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_WRITE_OUT, (uint32_t)length,
++                             packet->reportBuffer, length, &status, NULL, 0, NULL);
++        if (ok != 0)
++        {
++            close(impl->ctrl_fd);
++            impl->ctrl_fd = -1;
++        }
++    }
 +    pthread_mutex_unlock(&impl->lock);
 +
 +    if (ok == 0 && status >= 0)
@@ -288,9 +326,9 @@ index 0000000..1111111
 +    int32_t status = -1;
 +    uint32_t rlen = 0;
 +    BYTE report_id = packet->reportId;
-+    int ok;
++    int ok = -1;
 +
-+    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length == 0 || length > 4096)
++    if (!packet->reportBuffer || length == 0 || length > 4096)
 +    {
 +        io->Information = 0;
 +        io->Status = STATUS_UNSUCCESSFUL;
@@ -298,11 +336,19 @@ index 0000000..1111111
 +    }
 +
 +    pthread_mutex_lock(&impl->lock);
-+    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_GET_FEATURE, (uint32_t)length,
-+                         &report_id, 1, &status, packet->reportBuffer, length, &rlen);
++    if (impl->ctrl_fd >= 0)
++    {
++        ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_GET_FEATURE, (uint32_t)length,
++                             &report_id, 1, &status, packet->reportBuffer, length, &rlen);
++        if (ok != 0)
++        {
++            close(impl->ctrl_fd);
++            impl->ctrl_fd = -1;
++        }
++    }
 +    pthread_mutex_unlock(&impl->lock);
 +
-+    if (ok == 0 && status >= 0)
++    if (ok == 0 && status >= 0 && rlen <= length)
 +    {
 +        io->Information = rlen;
 +        io->Status = STATUS_SUCCESS;
@@ -320,9 +366,9 @@ index 0000000..1111111
 +    struct android_hid_device *impl = impl_from_unix_device(iface);
 +    unsigned int length = packet->reportBufferLen;
 +    int32_t status = -1;
-+    int ok;
++    int ok = -1;
 +
-+    if (impl->ctrl_fd < 0 || !packet->reportBuffer || length > 4096)
++    if (!packet->reportBuffer || length > 4096)
 +    {
 +        io->Information = 0;
 +        io->Status = STATUS_UNSUCCESSFUL;
@@ -330,8 +376,16 @@ index 0000000..1111111
 +    }
 +
 +    pthread_mutex_lock(&impl->lock);
-+    ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_SET_FEATURE, (uint32_t)length,
-+                         packet->reportBuffer, length, &status, NULL, 0, NULL);
++    if (impl->ctrl_fd >= 0)
++    {
++        ok = broker_rpc_call(impl->ctrl_fd, ANDROID_HID_OP_SET_FEATURE, (uint32_t)length,
++                             packet->reportBuffer, length, &status, NULL, 0, NULL);
++        if (ok != 0)
++        {
++            close(impl->ctrl_fd);
++            impl->ctrl_fd = -1;
++        }
++    }
 +    pthread_mutex_unlock(&impl->lock);
 +
 +    if (ok == 0 && status >= 0)
@@ -371,6 +425,7 @@ index 0000000..1111111
 +    char mfg_utf8[256];
 +    char ser_utf8[256];
 +    BYTE rdesc_tmp[4096];
++    BYTE *rdesc_copy;
 +    int32_t status = 0;
 +    uint32_t rlen = 0;
 +    uint16_t vid = 0, pid = 0;
@@ -385,6 +440,8 @@ index 0000000..1111111
 +
 +    if (pipe(android_control_pipe) != 0)
 +        return STATUS_UNSUCCESSFUL;
++    set_fd_cloexec(android_control_pipe[0]);
++    set_fd_cloexec(android_control_pipe[1]);
 +
 +    ctrl_fd = connect_broker_socket(sock_path, ANDROID_HID_ROLE_CONTROL);
 +    data_fd = connect_broker_socket(sock_path, ANDROID_HID_ROLE_DATA);
@@ -421,21 +478,24 @@ index 0000000..1111111
 +    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_NAME, 0, NULL, 0, &status, (BYTE *)name_utf8, sizeof(name_utf8) - 1, &rlen) == 0 && status >= 0 && rlen > 0)
 +    {
 +        name_utf8[min(rlen, (uint32_t)(sizeof(name_utf8) - 1))] = 0;
-+        ntdll_umbstowcs(name_utf8, strlen(name_utf8) + 1, desc.product, ARRAY_SIZE(desc.product));
++        ntdll_umbstowcs(name_utf8, strlen(name_utf8) + 1, desc.product, ARRAY_SIZE(desc.product) - 1);
++        desc.product[ARRAY_SIZE(desc.product) - 1] = 0;
 +    }
 +
 +    memset(mfg_utf8, 0, sizeof(mfg_utf8));
 +    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_MANUFACTURER, 0, NULL, 0, &status, (BYTE *)mfg_utf8, sizeof(mfg_utf8) - 1, &rlen) == 0 && status >= 0 && rlen > 0)
 +    {
 +        mfg_utf8[min(rlen, (uint32_t)(sizeof(mfg_utf8) - 1))] = 0;
-+        ntdll_umbstowcs(mfg_utf8, strlen(mfg_utf8) + 1, desc.manufacturer, ARRAY_SIZE(desc.manufacturer));
++        ntdll_umbstowcs(mfg_utf8, strlen(mfg_utf8) + 1, desc.manufacturer, ARRAY_SIZE(desc.manufacturer) - 1);
++        desc.manufacturer[ARRAY_SIZE(desc.manufacturer) - 1] = 0;
 +    }
 +
 +    memset(ser_utf8, 0, sizeof(ser_utf8));
 +    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_SERIAL, 0, NULL, 0, &status, (BYTE *)ser_utf8, sizeof(ser_utf8) - 1, &rlen) == 0 && status >= 0 && rlen > 0)
 +    {
 +        ser_utf8[min(rlen, (uint32_t)(sizeof(ser_utf8) - 1))] = 0;
-+        ntdll_umbstowcs(ser_utf8, strlen(ser_utf8) + 1, desc.serialnumber, ARRAY_SIZE(desc.serialnumber));
++        ntdll_umbstowcs(ser_utf8, strlen(ser_utf8) + 1, desc.serialnumber, ARRAY_SIZE(desc.serialnumber) - 1);
++        desc.serialnumber[ARRAY_SIZE(desc.serialnumber) - 1] = 0;
 +    }
 +
 +    memset(ver_le, 0, sizeof(ver_le));
@@ -447,7 +507,8 @@ index 0000000..1111111
 +
 +    rlen = 0;
 +    status = 0;
-+    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_RDESC, 0, NULL, 0, &status, rdesc_tmp, sizeof(rdesc_tmp), &rlen) != 0 || status <= 0 || rlen == 0)
++    if (broker_rpc_call(ctrl_fd, ANDROID_HID_OP_GET_RDESC, 0, NULL, 0, &status, rdesc_tmp, sizeof(rdesc_tmp), &rlen) != 0 ||
++        status <= 0 || rlen == 0 || rlen > sizeof(rdesc_tmp))
 +    {
 +        close(ctrl_fd);
 +        close(data_fd);
@@ -457,8 +518,21 @@ index 0000000..1111111
 +        return STATUS_UNSUCCESSFUL;
 +    }
 +
++    rdesc_copy = malloc(rlen);
++    if (!rdesc_copy)
++    {
++        close(ctrl_fd);
++        close(data_fd);
++        close(android_control_pipe[0]);
++        close(android_control_pipe[1]);
++        android_control_pipe[0] = android_control_pipe[1] = -1;
++        return STATUS_NO_MEMORY;
++    }
++    memcpy(rdesc_copy, rdesc_tmp, rlen);
++
 +    if (!(impl = raw_device_create(&android_hid_device_vtbl, sizeof(*impl))))
 +    {
++        free(rdesc_copy);
 +        close(ctrl_fd);
 +        close(data_fd);
 +        close(android_control_pipe[0]);
@@ -470,15 +544,12 @@ index 0000000..1111111
 +    impl->ctrl_fd = ctrl_fd;
 +    impl->data_fd = data_fd;
 +    impl->rdesc_len = rlen;
-+    impl->rdesc = malloc(rlen);
-+    if (!impl->rdesc)
-+    {
-+        android_hid_device_destroy(&impl->unix_device);
-+        return STATUS_NO_MEMORY;
-+    }
-+    memcpy(impl->rdesc, rdesc_tmp, rlen);
++    impl->rdesc = rdesc_copy;
 +    pthread_mutex_init(&impl->lock, NULL);
++
++    pthread_mutex_lock(&android_bus_lock);
 +    active_android_device = impl;
++    pthread_mutex_unlock(&android_bus_lock);
 +
 +    TRACE("Registered Android USB HID device vid=%04x pid=%04x ver=%04x rdesc=%uB\n", desc.vid, desc.pid, desc.version, impl->rdesc_len);
 +    bus_event_queue_device_created(&android_event_queue, &impl->unix_device, &desc);
@@ -495,17 +566,24 @@ index 0000000..1111111
 +    while (ctrl != 'q')
 +    {
 +        struct pollfd pfd[2];
++        struct android_hid_device *dev;
++        int data_fd = -1;
 +        int nfds = 1;
 +
 +        if (bus_event_queue_pop(&android_event_queue, result))
 +            return STATUS_PENDING;
 +
++        pthread_mutex_lock(&android_bus_lock);
++        dev = active_android_device;
++        if (dev && dev->data_fd >= 0) data_fd = dev->data_fd;
++        pthread_mutex_unlock(&android_bus_lock);
++
 +        pfd[0].fd = android_control_pipe[0];
 +        pfd[0].events = POLLIN;
 +        pfd[0].revents = 0;
-+        if (active_android_device && active_android_device->data_fd >= 0)
++        if (data_fd >= 0)
 +        {
-+            pfd[1].fd = active_android_device->data_fd;
++            pfd[1].fd = data_fd;
 +            pfd[1].events = POLLIN;
 +            pfd[1].revents = 0;
 +            nfds = 2;
@@ -516,31 +594,54 @@ index 0000000..1111111
 +        if (pfd[0].revents)
 +        {
 +            if (read(android_control_pipe[0], &ctrl, 1) <= 0) ctrl = 'q';
++            if (ctrl == 'q') break;
 +        }
-+        if (nfds == 2 && pfd[1].revents && active_android_device)
++        if (nfds == 2 && pfd[1].revents)
 +        {
 +            BYTE hdr[2];
 +            BYTE pkt[4096];
 +            uint16_t pkt_len;
-+            if (read_exact(active_android_device->data_fd, hdr, sizeof(hdr)) != 0)
++            if (read_exact(data_fd, hdr, sizeof(hdr)) != 0 ||
++                (pkt_len = (uint16_t)hdr[0] | ((uint16_t)hdr[1] << 8)) == 0 ||
++                pkt_len > sizeof(pkt) ||
++                read_exact(data_fd, pkt, pkt_len) != 0)
 +            {
-+                close(active_android_device->data_fd);
-+                active_android_device->data_fd = -1;
-+                bus_event_queue_device_removed(&android_event_queue, &active_android_device->unix_device);
++                pthread_mutex_lock(&android_bus_lock);
++                dev = active_android_device;
++                if (dev && dev->data_fd == data_fd)
++                {
++                    close(dev->data_fd);
++                    dev->data_fd = -1;
++                    bus_event_queue_device_removed(&android_event_queue, &dev->unix_device);
++                }
++                pthread_mutex_unlock(&android_bus_lock);
 +                continue;
 +            }
-+            pkt_len = (uint16_t)hdr[0] | ((uint16_t)hdr[1] << 8);
-+            if (pkt_len == 0 || pkt_len > sizeof(pkt) ||
-+                read_exact(active_android_device->data_fd, pkt, pkt_len) != 0)
-+            {
-+                close(active_android_device->data_fd);
-+                active_android_device->data_fd = -1;
-+                bus_event_queue_device_removed(&android_event_queue, &active_android_device->unix_device);
-+                continue;
-+            }
-+            bus_event_queue_input_report(&android_event_queue, &active_android_device->unix_device, pkt, pkt_len);
++            pthread_mutex_lock(&android_bus_lock);
++            dev = active_android_device;
++            if (dev)
++                bus_event_queue_input_report(&android_event_queue, &dev->unix_device, pkt, pkt_len);
++            pthread_mutex_unlock(&android_bus_lock);
 +        }
 +    }
++
++    pthread_mutex_lock(&android_bus_lock);
++    if (active_android_device)
++    {
++        pthread_mutex_lock(&active_android_device->lock);
++        if (active_android_device->data_fd >= 0)
++        {
++            close(active_android_device->data_fd);
++            active_android_device->data_fd = -1;
++        }
++        if (active_android_device->ctrl_fd >= 0)
++        {
++            close(active_android_device->ctrl_fd);
++            active_android_device->ctrl_fd = -1;
++        }
++        pthread_mutex_unlock(&active_android_device->lock);
++    }
++    pthread_mutex_unlock(&android_bus_lock);
 +
 +    bus_event_queue_destroy(&android_event_queue);
 +    if (android_control_pipe[0] >= 0) close(android_control_pipe[0]);
