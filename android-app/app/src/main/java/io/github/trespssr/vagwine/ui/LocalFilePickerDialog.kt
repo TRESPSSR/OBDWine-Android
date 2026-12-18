@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -58,20 +57,17 @@ import io.github.trespssr.vagwine.core.StorageRoot
 import java.io.File
 
 enum class LocalPickerKind(
-    val pickFolder: Boolean,
     val extensions: Set<String>?,
 ) {
-    INSTALLER_EXE(pickFolder = false, extensions = setOf("exe")),
-    LOADER_EXE(pickFolder = false, extensions = setOf("exe", "zip", "7z")),
-    APP_FOLDER(pickFolder = true, extensions = null),
-    RUNTIME_ARCHIVE(pickFolder = false, extensions = setOf("xz", "tar", "gz", "zst")),
-    WALLPAPER_IMAGE(pickFolder = false, extensions = setOf("jpg", "jpeg", "png", "webp")),
+    INSTALLER_EXE(extensions = setOf("exe")),
+    LOADER_EXE(extensions = setOf("exe", "zip", "7z")),
+    RUNTIME_ARCHIVE(extensions = setOf("xz", "tar", "gz", "zst")),
+    WALLPAPER_IMAGE(extensions = setOf("jpg", "jpeg", "png", "webp")),
 }
 
 private fun LocalPickerKind.titleRes(): Int = when (this) {
     LocalPickerKind.INSTALLER_EXE -> R.string.picker_title_installer
     LocalPickerKind.LOADER_EXE -> R.string.picker_title_helper
-    LocalPickerKind.APP_FOLDER -> R.string.picker_title_folder
     LocalPickerKind.RUNTIME_ARCHIVE -> R.string.picker_title_archive
     LocalPickerKind.WALLPAPER_IMAGE -> R.string.picker_title_wallpaper
 }
@@ -80,7 +76,6 @@ private fun LocalPickerKind.titleRes(): Int = when (this) {
 fun LocalFilePickerDialog(
     kind: LocalPickerKind,
     onFileSelected: (File) -> Unit,
-    onFolderSelected: (File) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -152,30 +147,20 @@ fun LocalFilePickerDialog(
     }
 
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
-    var containsKnownExe by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeDir?.absolutePath, showAllFiles, kind, refreshTick) {
         val dir = activeDir
         if (dir == null) {
             entries = emptyList()
-            containsKnownExe = false
             return@LaunchedEffect
         }
-        val (loadedEntries, hasExe) = withContext(Dispatchers.IO) {
-            val listed = LocalStoragePickerHelper.listEntries(
+        entries = withContext(Dispatchers.IO) {
+            LocalStoragePickerHelper.listEntries(
                 dir = dir,
                 allowedExtensions = kind.extensions,
                 showAllFiles = showAllFiles,
             )
-            val foundExe = if (kind.pickFolder) {
-                LocalStoragePickerHelper.folderContainsAppExe(dir)
-            } else {
-                false
-            }
-            listed to foundExe
         }
-        entries = loadedEntries
-        containsKnownExe = hasExe
     }
 
     Dialog(
@@ -305,7 +290,7 @@ fun LocalFilePickerDialog(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!kind.pickFolder && !kind.extensions.isNullOrEmpty()) {
+                    if (!kind.extensions.isNullOrEmpty()) {
                         FilterChip(
                             selected = showAllFiles,
                             onClick = { showAllFiles = !showAllFiles },
@@ -343,7 +328,7 @@ fun LocalFilePickerDialog(
                         ) {
                             items(entries, key = { it.absolutePath }) { entry ->
                                 val isDir = entry.isDirectory
-                                val clickable = isDir || !kind.pickFolder
+                                val clickable = true
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -400,43 +385,6 @@ fun LocalFilePickerDialog(
                                 }
                                 HorizontalDivider(thickness = 0.5.dp)
                             }
-                        }
-                    }
-                }
-
-                if (kind.pickFolder) {
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            if (containsKnownExe) {
-                                Text(
-                                    text = stringResource(R.string.picker_found_app_exe),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.picker_folder_hint),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Button(
-                            enabled = activeDir != null && activeDir.canRead(),
-                            onClick = {
-                                activeDir?.let(onFolderSelected)
-                            },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.picker_use_folder),
-                                maxLines = 1,
-                                softWrap = false,
-                            )
                         }
                     }
                 }

@@ -207,6 +207,12 @@ object NsisPackageExtractor {
             }
             cleanupUnusedDriverAndArchFiles(sourceRoot)
             WineRuntimeUtils.clearFtdiBackupMarkers(appDir)
+            WineRuntimeUtils.cleanInstalledAppFiles(
+                appDir = appDir,
+                keepHelpers = true,
+                onLog = onLog,
+                excludeNames = setOf(stageDir.name),
+            )
 
             mergeDirectoryContents(sourceRoot, appDir)
 

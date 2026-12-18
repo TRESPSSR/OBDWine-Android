@@ -744,8 +744,7 @@ object WineRuntimeUtils {
         return freed
     }
 
-    fun computeAppStorageBytes(context: Context): Long {
-        val root = context.filesDir
+    private fun directorySizeBytes(root: File): Long {
         if (!root.isDirectory) return 0L
         var total = 0L
         val stack = ArrayDeque<File>()
@@ -764,6 +763,107 @@ object WineRuntimeUtils {
         }
         return total
     }
+
+    private fun deleteTreeMeasuringBytes(entry: File): Long {
+        if (Files.isSymbolicLink(entry.toPath())) {
+            runCatching { Files.deleteIfExists(entry.toPath()) }
+            return 0L
+        }
+        if (entry.isFile) {
+            val len = entry.length()
+            return if (runCatching { entry.delete() }.getOrDefault(false)) len else 0L
+        }
+        if (!entry.isDirectory) return 0L
+        val size = directorySizeBytes(entry)
+        return if (runCatching { entry.deleteRecursively() }.getOrDefault(false)) size else 0L
+    }
+
+    private fun clearDirectoryContents(dir: File): Long {
+        if (!dir.isDirectory) return 0L
+        var freed = 0L
+        dir.listFiles()?.forEach { child ->
+            freed += deleteTreeMeasuringBytes(child)
+        }
+        return freed
+    }
+
+    fun cleanupCachesAndTemp(
+        context: Context,
+        wineDir: File,
+        prefixDir: File,
+        appDir: File,
+        onLog: (String) -> Unit,
+    ): Long {
+        var freed = 0L
+        val dirsToClear = listOf(
+            File(context.cacheDir, "vcds-installer"),
+            File(context.cacheDir, "vagwine-helper-stage"),
+            File(context.filesDir, "dl-cache"),
+            File(context.filesDir, "wine-tmp"),
+            File(context.filesDir, "fex-cache"),
+        )
+        for (dir in dirsToClear) {
+            freed += clearDirectoryContents(dir)
+        }
+        if (appDir.isDirectory) {
+            appDir.listFiles()?.forEach { child ->
+                if (child.name == ".vagwine-nsis-stage" ||
+                    (child.isFile && child.name.endsWith(".vagtmp", ignoreCase = true))
+                ) {
+                    freed += deleteTreeMeasuringBytes(child)
+                }
+            }
+        }
+        if (wineDir.isDirectory && prefixDir.isDirectory) {
+            freed += deduplicatePrefixDlls(wineDir, prefixDir, onLog).bytesSaved
+        }
+        val mb = freed / (1024 * 1024)
+        onLog("[storage] Cleaned caches and temporary files ($mb MB reclaimed)")
+        return freed
+    }
+
+    fun cleanInstalledAppFiles(
+        appDir: File,
+        keepHelpers: Boolean,
+        onLog: (String) -> Unit,
+        excludeNames: Set<String> = emptySet(),
+    ): Long {
+        if (!appDir.isDirectory) return 0L
+        val protectedExactLower = setOf(
+            "vcds.cfg",
+            "myautoscan.txt",
+            "debug",
+            "logs",
+            "scans",
+        )
+        val excludedLower = excludeNames.mapTo(HashSet()) { it.lowercase(Locale.US) }
+        var freed = 0L
+        appDir.listFiles()?.forEach { entry ->
+            val lower = entry.name.lowercase(Locale.US)
+            if (lower in excludedLower || lower in protectedExactLower) return@forEach
+            if (keepHelpers && entry.isDirectory && lower == "viiplusloader") return@forEach
+            if (keepHelpers && entry.isFile && isHelperExeName(entry.name)) return@forEach
+            if (entry.isDirectory && lower == "labels") {
+                entry.listFiles()?.forEach { sub ->
+                    if (sub.name.equals("User", ignoreCase = true)) return@forEach
+                    freed += deleteTreeMeasuringBytes(sub)
+                }
+                if (entry.listFiles().isNullOrEmpty()) {
+                    runCatching { entry.delete() }
+                }
+                return@forEach
+            }
+            freed += deleteTreeMeasuringBytes(entry)
+        }
+        if (freed > 0L) {
+            val action = if (keepHelpers) "Pruned stale app files before install" else "Removed installed app files (logs and config kept)"
+            onLog("[storage] $action (${freed / (1024 * 1024)} MB reclaimed)")
+        }
+        return freed
+    }
+
+    fun computeAppStorageBytes(context: Context): Long =
+        directorySizeBytes(context.filesDir) + directorySizeBytes(context.cacheDir)
 
     fun formatFileSize(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"

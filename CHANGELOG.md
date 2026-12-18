@@ -4,6 +4,24 @@ All notable changes to **VagWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0-alpha.11] - 2026-12-19
+
+### Added
+- **Settings storage cleanup controls:** Added **Clean Caches** (clears installer/helper staging caches, download cache, `wine-tmp`, `fex-cache`, and re-runs prefix DLL deduplication) and **Reset App Files** (removes installed executables/helpers with confirmation while preserving `Logs/`, `Scans/`, `Debug/`, `Labels/User/`, `VCDS.CFG`, and the Wine runtime).
+- **Responsive landscape layout:** Uses a left `NavigationRail` and tighter card spacing in landscape orientation to free vertical space on phones and Android head units.
+- Unit tests covering `WineRuntimeUtils.cleanInstalledAppFiles` in both reinstall (`keepHelpers = true`) and full reset (`keepHelpers = false`) modes.
+
+### Changed
+- Removed the **Import Existing Folder** install flow (`OpenDocumentTree` and built-in folder picker) to prevent copying stray installers or incomplete directories over `drive_c/Ross-Tech/VCDS`.
+- `NsisPackageExtractor` now prunes stale non-user app files before merging a validated 32-bit extraction (preserving helpers, `VIIPlusLoader/`, `Logs/`, `Scans/`, `Debug/`, `Labels/User/`, `VCDS.CFG`, and `MyAutoScan.txt`).
+- `VagWineSessionService` now removes staged installers under `cache/vcds-installer/` when extraction/launch finishes, and `computeAppStorageBytes` counts both `filesDir` and `cacheDir`.
+- Bumped `versionCode = 16` (`0.2.0-alpha.11`).
+
+### Fixed
+- **First-launch `:x11` ANR deadlock:** `EmbeddedX11Service` now waits for `CmdEntryPoint.Listener` (`onBroadcast` / `onBroadcastDelayed`) or a ready Unix `X0` socket before publishing `cmdEntryPoint` and `ACTION_X11_READY`, preventing `EmbeddedX11Activity` from calling `Renderer::setCursorWindow()` concurrently with `Renderer::init()`.
+- **Owned/module child windows staying behind the main window:** Restored `WM_TRANSIENT_FOR` stacking for Wine's `override_redirect` dialog/module windows in `vagwine_x11_zorder.c` while keeping the `InputOnly` (`hdr + 12`) check, multi-node cycle guard, and non-transient `newly_mapped_win` focus filter; newly mapped transients (`saw_map == 1`) are no longer blocked by the manual window-cycle cooldown.
+- **Grey status bar / cutout background strip:** Removed `Modifier.displayCutoutPadding()` from the outer `Scaffold` in `VagWineApp.kt` and synced the native Android window background drawable to Material You `colorScheme.surface` in `Theme.kt`.
+
 ## [0.2.0-alpha.10] - 2026-12-18
 
 ### Added

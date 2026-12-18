@@ -12,6 +12,7 @@ import android.util.Log
 import com.termux.x11.CmdEntryPoint
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dedicated `:x11` process host running `libXlorie.so` inside VagWine's own UID.
@@ -123,25 +124,86 @@ class EmbeddedX11Service : Service() {
                 if (stopping || EmbeddedX11Runtime.serverStarted || EmbeddedX11Runtime.cmdEntryPoint != null) {
                     return@post
                 }
+                val readyPublished = AtomicBoolean(false)
                 runCatching {
                     val entry = CmdEntryPoint()
+                    CmdEntryPoint.setListener(
+                        object : CmdEntryPoint.Listener {
+                            override fun onBroadcast() {
+                                mainHandler.post {
+                                    publishServerReady(entry, displayNumber, sockFile, readyPublished)
+                                }
+                            }
+
+                            override fun onBroadcastDelayed() {
+                                mainHandler.post {
+                                    publishServerReady(entry, displayNumber, sockFile, readyPublished)
+                                }
+                            }
+                        },
+                    )
                     val ok = entry.start(arrayOf(":$displayNumber", "-ac"))
                     if (ok) {
-                        EmbeddedX11Runtime.cmdEntryPoint = entry
-                        EmbeddedX11Runtime.activeDisplayNumber = displayNumber
-                        EmbeddedX11Runtime.serverStarted = true
-                        runCatching { NativeX11WindowGuard.start(sockFile.absolutePath) }
-                        Log.i(TAG, "Embedded Xlorie started on :$displayNumber (${sockFile.absolutePath})")
-                        sendBroadcast(
-                            Intent(EmbeddedX11Runtime.ACTION_X11_READY).setPackage(packageName),
-                        )
+                        // Wait for OsVendorInit() -> lorieStartRenderer() -> Renderer::init()
+                        // to finish before exposing cmdEntryPoint / ACTION_X11_READY so
+                        // EmbeddedX11Activity never races Renderer::setCursorWindow().
+                        scheduleReadyFallback(entry, displayNumber, sockFile, readyPublished)
                     } else {
                         Log.e(TAG, "CmdEntryPoint.start returned false")
+                        CmdEntryPoint.setListener(null)
                         EmbeddedX11Runtime.serverStartClaimed.set(false)
                     }
                 }.onFailure { err ->
                     Log.e(TAG, "CmdEntryPoint.start threw: ${err.message}", err)
+                    CmdEntryPoint.setListener(null)
                     EmbeddedX11Runtime.serverStartClaimed.set(false)
+                }
+            }
+        }
+    }
+
+    private fun publishServerReady(
+        entry: CmdEntryPoint,
+        displayNumber: Int,
+        sockFile: File,
+        readyPublished: AtomicBoolean,
+    ) {
+        if (stopping || !readyPublished.compareAndSet(false, true)) return
+        EmbeddedX11Runtime.cmdEntryPoint = entry
+        EmbeddedX11Runtime.activeDisplayNumber = displayNumber
+        EmbeddedX11Runtime.serverStarted = true
+        runCatching { NativeX11WindowGuard.start(sockFile.absolutePath) }
+        Log.i(TAG, "Embedded Xlorie ready on :$displayNumber (${sockFile.absolutePath})")
+        sendBroadcast(
+            Intent(EmbeddedX11Runtime.ACTION_X11_READY).setPackage(packageName),
+        )
+    }
+
+    private fun scheduleReadyFallback(
+        entry: CmdEntryPoint,
+        displayNumber: Int,
+        sockFile: File,
+        readyPublished: AtomicBoolean,
+    ) {
+        workerExecutor.execute {
+            var socketAliveAtMs = 0L
+            repeat(100) {
+                if (stopping || readyPublished.get()) return@execute
+                val now = System.currentTimeMillis()
+                if (sockFile.exists() && PrebuiltLorieX11Host.isUnixSocketAlive(sockFile)) {
+                    if (socketAliveAtMs == 0L) {
+                        socketAliveAtMs = now
+                    } else if (now - socketAliveAtMs >= 150L) {
+                        mainHandler.post {
+                            publishServerReady(entry, displayNumber, sockFile, readyPublished)
+                        }
+                        return@execute
+                    }
+                }
+                try {
+                    Thread.sleep(50L)
+                } catch (_: InterruptedException) {
+                    return@execute
                 }
             }
         }
@@ -150,6 +212,7 @@ class EmbeddedX11Service : Service() {
     private fun stopEmbeddedServer() {
         stopping = true
         val displayNum = EmbeddedX11Runtime.activeDisplayNumber
+        CmdEntryPoint.setListener(null)
         EmbeddedX11Runtime.serverStarted = false
         EmbeddedX11Runtime.serverStartClaimed.set(false)
         EmbeddedX11Runtime.cmdEntryPoint = null

@@ -8,8 +8,15 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.PlayArrow
@@ -22,7 +29,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -36,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -87,17 +98,6 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         if (wasQuickCancel) {
             LogRepository.append("ui", "System picker closed immediately; opening built-in file browser")
             activeLocalPicker = kind
-        }
-    }
-
-    val folderPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            pendingSafKind = null
-            viewModel.importAppFolder(uri)
-        } else {
-            handleSafOpenCancel(LocalPickerKind.APP_FOLDER)
         }
     }
 
@@ -175,11 +175,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     }
 
     fun launchPicker(kind: LocalPickerKind) {
-        val safAction = if (kind == LocalPickerKind.APP_FOLDER) {
-            Intent.ACTION_OPEN_DOCUMENT_TREE
-        } else {
-            Intent.ACTION_OPEN_DOCUMENT
-        }
+        val safAction = Intent.ACTION_OPEN_DOCUMENT
         val mime = if (kind == LocalPickerKind.WALLPAPER_IMAGE) "image/*" else "*/*"
         val safAvailable = LocalStoragePickerHelper.isSafActionAvailable(context, safAction, mime)
         if (settings.useBuiltInFilePicker || !safAvailable) {
@@ -193,7 +189,6 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         safLaunchedAtMs = SystemClock.elapsedRealtime()
         try {
             when (kind) {
-                LocalPickerKind.APP_FOLDER -> folderPicker.launch(null)
                 LocalPickerKind.INSTALLER_EXE -> installerPicker.launch(arrayOf("*/*"))
                 LocalPickerKind.LOADER_EXE -> loaderPicker.launch(arrayOf("*/*"))
                 LocalPickerKind.RUNTIME_ARCHIVE -> tarballPicker.launch(arrayOf("*/*"))
@@ -251,138 +246,210 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         if (path.isNotBlank()) viewModel.installFromLocalExe(path)
     }
 
-    Scaffold(
-        modifier = Modifier.displayCutoutPadding(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        fontWeight = FontWeight.Medium,
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                ),
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+
+    val tabContent: @Composable () -> Unit = {
+        when (tab) {
+            0 -> LauncherScreen(
+                settings = settings,
+                cables = cables,
+                session = session,
+                updateState = updateState,
+                dismissedUpdateTag = dismissedUpdateTag,
+                onOpenUpdateUrl = ::openUrl,
+                onDismissUpdate = viewModel::dismissUpdateBanner,
+                onRefresh = viewModel::refreshEnvironment,
+                onGrantUsbPermission = viewModel::requestUsbPermissions,
+                onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
+                onSelectMode = viewModel::setLaunchMode,
+                onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
+                onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
+                onConvertTo32Bit = onSwitch32Bit,
+                onLaunch = { viewModel.launchSession(context) },
+                onOpenDisplay = { PrebuiltLorieX11Host.bringToForeground(context) },
+                onKill = viewModel::killSession,
             )
-        },
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    icon = {
-                        Icon(
-                            imageVector = if (tab == 0) Icons.Filled.PlayArrow else Icons.Outlined.PlayArrow,
-                            contentDescription = stringResource(R.string.nav_home),
-                        )
-                    },
-                    label = { Text(stringResource(R.string.nav_home)) },
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = {
-                        Icon(
-                            imageVector = if (tab == 1) Icons.Filled.Settings else Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.nav_settings),
-                        )
-                    },
-                    label = { Text(stringResource(R.string.nav_settings)) },
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    icon = {
-                        Icon(
-                            imageVector = if (tab == 2) Icons.Filled.Build else Icons.Outlined.Build,
-                            contentDescription = stringResource(R.string.nav_logs),
-                        )
-                    },
-                    label = { Text(stringResource(R.string.nav_logs)) },
-                )
+            1 -> SettingsScreen(
+                settings = settings,
+                session = session,
+                hasCustomWallpaper = hasCustomWallpaper,
+                updateState = updateState,
+                onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                onOpenUpdateUrl = ::openUrl,
+                onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
+                onSelectLocaleMode = viewModel::setLocaleMode,
+                onSelectGeometry = viewModel::setGeometryPreset,
+                onSelectWallpaperMode = { mode ->
+                    if (mode == WallpaperMode.CUSTOM && !hasCustomWallpaper) {
+                        launchPicker(LocalPickerKind.WALLPAPER_IMAGE)
+                    } else {
+                        viewModel.setWallpaperMode(mode)
+                    }
+                },
+                onPickCustomWallpaper = { launchPicker(LocalPickerKind.WALLPAPER_IMAGE) },
+                onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
+                onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
+                onConvertTo32Bit = onSwitch32Bit,
+                onCleanupCaches = viewModel::cleanupStorageCaches,
+                onResetAppFiles = viewModel::cleanInstalledAppFiles,
+                onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
+                onToggleBuiltInFilePicker = viewModel::setUseBuiltInFilePicker,
+                onToggleAllowNet = viewModel::setAllowNet,
+                onToggleCheckUpdates = viewModel::setCheckUpdatesOnStartup,
+                onRequestIgnoreBatteryOptimizations = {
+                    val pkgUri = Uri.parse("package:${context.packageName}")
+                    val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)
+                    val started = runCatching {
+                        context.startActivity(directIntent)
+                        true
+                    }.getOrDefault(false)
+                    if (!started) {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        }
+                    }
+                },
+                onImportRootfsTarball = { launchPicker(LocalPickerKind.RUNTIME_ARCHIVE) },
+            )
+            else -> DiagnosticsScreen(
+                logLines = logLines,
+                session = session,
+                sandboxRoot = remember { viewModel.filesSandboxRoot() },
+                resolveQuickFolder = viewModel::resolveQuickFolder,
+                onRunProbe = viewModel::runProbe,
+                onShareLog = viewModel::shareSessionLog,
+                onExportLog = { launchSaveLog() },
+                onClearLog = viewModel::clearLogs,
+                onShareFile = viewModel::shareFile,
+                onSaveFile = { file -> launchSaveBrowserFile(file) },
+                onDeleteFile = viewModel::deleteReportFile,
+            )
+        }
+    }
+
+    if (isLandscape) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    windowInsets = WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Vertical + WindowInsetsSides.Start,
+                    ),
+                ) {
+                    NavigationRailItem(
+                        selected = tab == 0,
+                        onClick = { tab = 0 },
+                        icon = {
+                            Icon(
+                                imageVector = if (tab == 0) Icons.Filled.PlayArrow else Icons.Outlined.PlayArrow,
+                                contentDescription = stringResource(R.string.nav_home),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_home)) },
+                    )
+                    NavigationRailItem(
+                        selected = tab == 1,
+                        onClick = { tab = 1 },
+                        icon = {
+                            Icon(
+                                imageVector = if (tab == 1) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                contentDescription = stringResource(R.string.nav_settings),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_settings)) },
+                    )
+                    NavigationRailItem(
+                        selected = tab == 2,
+                        onClick = { tab = 2 },
+                        icon = {
+                            Icon(
+                                imageVector = if (tab == 2) Icons.Filled.Build else Icons.Outlined.Build,
+                                contentDescription = stringResource(R.string.nav_logs),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_logs)) },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Vertical + WindowInsetsSides.End,
+                            ),
+                        ),
+                ) {
+                    tabContent()
+                }
             }
-        },
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
-            when (tab) {
-                0 -> LauncherScreen(
-                    settings = settings,
-                    cables = cables,
-                    session = session,
-                    updateState = updateState,
-                    dismissedUpdateTag = dismissedUpdateTag,
-                    onOpenUpdateUrl = ::openUrl,
-                    onDismissUpdate = viewModel::dismissUpdateBanner,
-                    onRefresh = viewModel::refreshEnvironment,
-                    onGrantUsbPermission = viewModel::requestUsbPermissions,
-                    onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
-                    onSelectMode = viewModel::setLaunchMode,
-                    onPickAppFolder = { launchPicker(LocalPickerKind.APP_FOLDER) },
-                    onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
-                    onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
-                    onConvertTo32Bit = onSwitch32Bit,
-                    onLaunch = { viewModel.launchSession(context) },
-                    onOpenDisplay = { PrebuiltLorieX11Host.bringToForeground(context) },
-                    onKill = viewModel::killSession,
-                )
-                1 -> SettingsScreen(
-                    settings = settings,
-                    session = session,
-                    hasCustomWallpaper = hasCustomWallpaper,
-                    updateState = updateState,
-                    onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
-                    onOpenUpdateUrl = ::openUrl,
-                    onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
-                    onSelectLocaleMode = viewModel::setLocaleMode,
-                    onSelectGeometry = viewModel::setGeometryPreset,
-                    onSelectWallpaperMode = { mode ->
-                        if (mode == WallpaperMode.CUSTOM && !hasCustomWallpaper) {
-                            launchPicker(LocalPickerKind.WALLPAPER_IMAGE)
-                        } else {
-                            viewModel.setWallpaperMode(mode)
-                        }
+        }
+    } else {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            fontWeight = FontWeight.Medium,
+                        )
                     },
-                    onPickCustomWallpaper = { launchPicker(LocalPickerKind.WALLPAPER_IMAGE) },
-                    onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
-                    onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
-                    onPickAppFolder = { launchPicker(LocalPickerKind.APP_FOLDER) },
-                    onConvertTo32Bit = onSwitch32Bit,
-                    onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
-                    onToggleBuiltInFilePicker = viewModel::setUseBuiltInFilePicker,
-                    onToggleAllowNet = viewModel::setAllowNet,
-                    onToggleCheckUpdates = viewModel::setCheckUpdatesOnStartup,
-                    onRequestIgnoreBatteryOptimizations = {
-                        val pkgUri = Uri.parse("package:${context.packageName}")
-                        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)
-                        val started = runCatching {
-                            context.startActivity(directIntent)
-                            true
-                        }.getOrDefault(false)
-                        if (!started) {
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                            }
-                        }
-                    },
-                    onImportRootfsTarball = { launchPicker(LocalPickerKind.RUNTIME_ARCHIVE) },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
                 )
-                else -> DiagnosticsScreen(
-                    logLines = logLines,
-                    session = session,
-                    sandboxRoot = remember { viewModel.filesSandboxRoot() },
-                    resolveQuickFolder = viewModel::resolveQuickFolder,
-                    onRunProbe = viewModel::runProbe,
-                    onShareLog = viewModel::shareSessionLog,
-                    onExportLog = { launchSaveLog() },
-                    onClearLog = viewModel::clearLogs,
-                    onShareFile = viewModel::shareFile,
-                    onSaveFile = { file -> launchSaveBrowserFile(file) },
-                    onDeleteFile = viewModel::deleteReportFile,
-                )
+            },
+            bottomBar = {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    NavigationBarItem(
+                        selected = tab == 0,
+                        onClick = { tab = 0 },
+                        icon = {
+                            Icon(
+                                imageVector = if (tab == 0) Icons.Filled.PlayArrow else Icons.Outlined.PlayArrow,
+                                contentDescription = stringResource(R.string.nav_home),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_home)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1,
+                        onClick = { tab = 1 },
+                        icon = {
+                            Icon(
+                                imageVector = if (tab == 1) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                contentDescription = stringResource(R.string.nav_settings),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_settings)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == 2,
+                        onClick = { tab = 2 },
+                        icon = {
+                            Icon(
+                                imageVector = if (tab == 2) Icons.Filled.Build else Icons.Outlined.Build,
+                                contentDescription = stringResource(R.string.nav_logs),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_logs)) },
+                    )
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                tabContent()
             }
         }
     }
@@ -398,12 +465,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     LocalPickerKind.LOADER_EXE -> viewModel.importLoaderFile(uri)
                     LocalPickerKind.RUNTIME_ARCHIVE -> viewModel.importRootfsTarball(uri)
                     LocalPickerKind.WALLPAPER_IMAGE -> viewModel.importCustomWallpaper(uri)
-                    LocalPickerKind.APP_FOLDER -> Unit
                 }
-            },
-            onFolderSelected = { dir ->
-                activeLocalPicker = null
-                viewModel.importAppFolderFromDir(dir)
             },
             onDismiss = { activeLocalPicker = null },
         )

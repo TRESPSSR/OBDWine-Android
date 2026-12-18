@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -75,12 +76,13 @@ fun DiagnosticsScreen(
     onDeleteFile: (File) -> Boolean,
 ) {
     var modeTab by rememberSaveable { mutableIntStateOf(0) }
+    val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = if (isLandscape) 12.dp else 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

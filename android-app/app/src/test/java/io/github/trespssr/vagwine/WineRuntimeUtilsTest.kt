@@ -293,6 +293,87 @@ class WineRuntimeUtilsTest {
     }
 
     @Test
+    fun cleanInstalledAppFilesPreservesUserDataAndOptionalHelpers() {
+        val appDir = tempFolder.newFolder("vcds-app")
+        File(appDir, "VCDS.exe").writeBytes(ByteArray(128))
+        File(appDir, "VCDS.exeL").writeBytes(ByteArray(128))
+        File(appDir, "VCDS-RUS-Installer.exe").writeBytes(ByteArray(256))
+        File(appDir, "VCDSLoader.exe").writeBytes(ByteArray(64))
+        File(appDir, "VIIPlusLoader/vii.bin").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(32))
+        }
+        File(appDir, "VCDS.CFG").writeText("cfg=1")
+        File(appDir, "MyAutoScan.txt").writeText("scan=1")
+        File(appDir, "Logs/log1.txt").apply {
+            parentFile?.mkdirs()
+            writeText("log")
+        }
+        File(appDir, "Debug/dbg1.txt").apply {
+            parentFile?.mkdirs()
+            writeText("dbg")
+        }
+        File(appDir, "Scans/scan1.txt").apply {
+            parentFile?.mkdirs()
+            writeText("scan")
+        }
+        File(appDir, "Labels/stock.clb").apply {
+            parentFile?.mkdirs()
+            writeText("stock")
+        }
+        File(appDir, "Labels/User/custom.lbl").apply {
+            parentFile?.mkdirs()
+            writeText("user")
+        }
+        File(appDir, ".vagwine-nsis-stage/keep.tmp").apply {
+            parentFile?.mkdirs()
+            writeText("stage")
+        }
+
+        // Reinstall mode: keep helpers and excluded stage dir.
+        val prunedBytes = WineRuntimeUtils.cleanInstalledAppFiles(
+            appDir = appDir,
+            keepHelpers = true,
+            onLog = {},
+            excludeNames = setOf(".vagwine-nsis-stage"),
+        )
+        assertTrue(prunedBytes >= 512L)
+        assertFalse(File(appDir, "VCDS.exe").exists())
+        assertFalse(File(appDir, "VCDS.exeL").exists())
+        assertFalse(File(appDir, "VCDS-RUS-Installer.exe").exists())
+        assertFalse(File(appDir, "Labels/stock.clb").exists())
+        assertTrue(File(appDir, "VCDSLoader.exe").isFile)
+        assertTrue(File(appDir, "VIIPlusLoader/vii.bin").isFile)
+        assertTrue(File(appDir, ".vagwine-nsis-stage/keep.tmp").isFile)
+        assertTrue(File(appDir, "Labels/User/custom.lbl").isFile)
+        assertTrue(File(appDir, "VCDS.CFG").isFile)
+        assertTrue(File(appDir, "MyAutoScan.txt").isFile)
+        assertTrue(File(appDir, "Logs/log1.txt").isFile)
+        assertTrue(File(appDir, "Debug/dbg1.txt").isFile)
+        assertTrue(File(appDir, "Scans/scan1.txt").isFile)
+
+        // Full reset mode: also remove helpers while preserving user data.
+        File(appDir, "VCDS.exe").writeBytes(ByteArray(64))
+        File(appDir, "Labels/other.lbl").writeText("other")
+        val resetBytes = WineRuntimeUtils.cleanInstalledAppFiles(
+            appDir = appDir,
+            keepHelpers = false,
+            onLog = {},
+        )
+        assertTrue(resetBytes >= 160L)
+        assertFalse(File(appDir, "VCDS.exe").exists())
+        assertFalse(File(appDir, "VCDSLoader.exe").exists())
+        assertFalse(File(appDir, "VIIPlusLoader").exists())
+        assertFalse(File(appDir, "Labels/other.lbl").exists())
+        assertTrue(File(appDir, "Labels/User/custom.lbl").isFile)
+        assertTrue(File(appDir, "VCDS.CFG").isFile)
+        assertTrue(File(appDir, "MyAutoScan.txt").isFile)
+        assertTrue(File(appDir, "Logs/log1.txt").isFile)
+        assertTrue(File(appDir, "Debug/dbg1.txt").isFile)
+        assertTrue(File(appDir, "Scans/scan1.txt").isFile)
+    }
+
+    @Test
     fun formatFileSizeFormatsUnitsConsistently() {
         assertEquals("0 B", WineRuntimeUtils.formatFileSize(0L))
         assertEquals("512 B", WineRuntimeUtils.formatFileSize(512L))

@@ -5,7 +5,6 @@ import java.io.File
 import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -57,20 +56,6 @@ class LocalStoragePickerHelperTest {
     fun listEntries_nonExistentDirReturnsEmptyList() {
         val missing = File(tempDir, "does-not-exist")
         assertTrue(LocalStoragePickerHelper.listEntries(missing, setOf("exe"), showAllFiles = false).isEmpty())
-    }
-
-    @Test
-    fun folderContainsAppExe_detectsKnownAppBinaries() {
-        val emptyDir = File(tempDir, "empty").apply { mkdirs() }
-        File(emptyDir, "readme.txt").writeText("hi")
-        File(emptyDir, "rt-usb.dll").writeText("dll")
-        assertFalse(LocalStoragePickerHelper.folderContainsAppExe(emptyDir))
-
-        for (name in listOf("VCDS.exe", "vcds.exel", "VCDS-32.exe", "VCDSLoader.exe", "VIIPlusLoader.exe")) {
-            val sub = File(tempDir, "dir_$name").apply { mkdirs() }
-            File(sub, name).writeText("bin")
-            assertTrue("Expected $name to match", LocalStoragePickerHelper.folderContainsAppExe(sub))
-        }
     }
 
     @Test

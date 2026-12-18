@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.system.Os
-import androidx.documentfile.provider.DocumentFile
 import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
 import java.io.FileInputStream
@@ -16,74 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class AppFileImporter {
-    suspend fun importAppFolder(
-        context: Context,
-        treeUri: Uri,
-        settings: AppSettings,
-        onLog: (String) -> Unit,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: run {
-            onLog("Unable to open selected folder URI")
-            return@withContext false
-        }
-
-        val engine = RuntimeEngineRegistry.forSettings(settings)
-        val destDir = engine.appDir(context, settings).apply { mkdirs() }
-        WineRuntimeUtils.clearFtdiBackupMarkers(destDir)
-        try {
-            val fileCount = copyDocTreeNonRoot(context, rootDoc, destDir)
-            if (fileCount == 0) {
-                onLog("Selected folder is empty")
-                false
-            } else {
-                onLog("Imported $fileCount file(s) from ${rootDoc.name ?: "VCDS"} into ${destDir.absolutePath}")
-                true
-            }
-        } catch (t: Throwable) {
-            onLog("Import failed: ${t.message}")
-            false
-        }
-    }
-
-    suspend fun importAppFolderFromDir(
-        context: Context,
-        sourceDir: File,
-        settings: AppSettings,
-        onLog: (String) -> Unit,
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (!sourceDir.exists() || !sourceDir.isDirectory || !sourceDir.canRead()) {
-            onLog("Cannot read folder: ${sourceDir.absolutePath}")
-            return@withContext false
-        }
-        val engine = RuntimeEngineRegistry.forSettings(settings)
-        val destDir = engine.appDir(context, settings).apply { mkdirs() }
-        WineRuntimeUtils.clearFtdiBackupMarkers(destDir)
-
-        val srcCanon = runCatching { sourceDir.canonicalPath }.getOrDefault(sourceDir.absolutePath)
-        val dstCanon = runCatching { destDir.canonicalPath }.getOrDefault(destDir.absolutePath)
-        if (srcCanon == dstCanon ||
-            dstCanon.startsWith("$srcCanon/") ||
-            srcCanon.startsWith("$dstCanon/")
-        ) {
-            onLog("Source folder overlaps destination app directory")
-            return@withContext false
-        }
-
-        try {
-            val fileCount = copyLocalTree(sourceDir, destDir)
-            if (fileCount == 0) {
-                onLog("Selected folder is empty")
-                false
-            } else {
-                onLog("Imported $fileCount file(s) from ${sourceDir.name} into ${destDir.absolutePath}")
-                true
-            }
-        } catch (t: Throwable) {
-            onLog("Import failed: ${t.message}")
-            false
-        }
-    }
-
     private fun isValidEntryName(rawName: String): Boolean =
         rawName.isNotBlank() &&
             rawName != "." &&
@@ -122,47 +53,6 @@ class AppFileImporter {
                 val tmpFile = File(dstDir, ".$rawName.vagtmp")
                 try {
                     child.inputStream().use { input ->
-                        tmpFile.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    if (!tmpFile.renameTo(outFile)) {
-                        tmpFile.copyTo(outFile, overwrite = true)
-                        tmpFile.delete()
-                    }
-                    if (rawName.lowercase(Locale.US).endsWith(".exe")) {
-                        runCatching { Os.chmod(outFile.absolutePath, 0b111_101_101) }
-                    }
-                    count++
-                } finally {
-                    if (tmpFile.exists()) tmpFile.delete()
-                }
-            }
-        }
-        return count
-    }
-
-    private fun copyDocTreeNonRoot(
-        context: Context,
-        doc: DocumentFile,
-        dstDir: File,
-        relPrefix: String = "",
-    ): Int {
-        dstDir.mkdirs()
-        var count = 0
-        for (child in doc.listFiles()) {
-            val rawName = child.name ?: continue
-            if (!isValidEntryName(rawName)) continue
-            val relPath = if (relPrefix.isEmpty()) rawName else "$relPrefix/$rawName"
-            if (child.isDirectory) {
-                count += copyDocTreeNonRoot(context, child, File(dstDir, rawName), relPath)
-            } else if (child.isFile) {
-                val outFile = File(dstDir, rawName)
-                if (outFile.exists() && isProtectedUserDataRelPath(relPath)) {
-                    continue
-                }
-                val tmpFile = File(dstDir, ".$rawName.vagtmp")
-                try {
-                    val stream = context.contentResolver.openInputStream(child.uri) ?: continue
-                    stream.use { input ->
                         tmpFile.outputStream().use { output -> input.copyTo(output) }
                     }
                     if (!tmpFile.renameTo(outFile)) {

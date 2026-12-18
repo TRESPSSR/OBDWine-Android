@@ -14,6 +14,7 @@ import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.core.AppFileImporter
 import io.github.trespssr.vagwine.core.AppFilesBrowser
 import io.github.trespssr.vagwine.core.AppUpdateChecker
+import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
 import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.QuickFolder
@@ -21,6 +22,7 @@ import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.UpdateCheckState
 import io.github.trespssr.vagwine.core.WallpaperManager
+import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableInfo
@@ -249,48 +251,51 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         VagWineSessionService.updateStatusError(message)
     }
 
-    fun importAppFolder(treeUri: Uri) {
+    fun cleanupStorageCaches() {
+        if (sessionState.value.isBusy) return
         if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             try {
-                runCatching {
-                    importer.importAppFolder(
-                        context = appContext,
-                        treeUri = treeUri,
-                        settings = s,
-                        onLog = { LogRepository.append("import", it) },
-                    )
-                }.onSuccess { ok ->
-                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
-                }.onFailure { err ->
-                    LogRepository.append("import", "Folder import error: ${err.message}")
-                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
-                }
+                val engine = RuntimeEngineRegistry.forSettings(s)
+                val freed = WineRuntimeUtils.cleanupCachesAndTemp(
+                    context = appContext,
+                    wineDir = BionicRuntimeBootstrapper.wineDir(appContext, s),
+                    prefixDir = engine.winePrefixDir(appContext, s),
+                    appDir = engine.appDir(appContext, s),
+                    onLog = { LogRepository.append("storage", it) },
+                )
+                VagWineSessionService.refreshStatusNow(appContext, s)
+                val mb = freed / (1024 * 1024)
+                VagWineSessionService.updateStatusMessage("Cleaned caches ($mb MB reclaimed)")
+            } catch (err: Throwable) {
+                LogRepository.append("storage", "Cache cleanup error: ${err.message}")
+                VagWineSessionService.updateStatusError("Cache cleanup failed — check Logs")
             } finally {
                 importInProgress.set(false)
             }
         }
     }
 
-    fun importAppFolderFromDir(sourceDir: File) {
+    fun cleanInstalledAppFiles() {
+        if (sessionState.value.isBusy) return
         if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             try {
-                runCatching {
-                    importer.importAppFolderFromDir(
-                        context = appContext,
-                        sourceDir = sourceDir,
-                        settings = s,
-                        onLog = { LogRepository.append("import", it) },
-                    )
-                }.onSuccess { ok ->
-                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
-                }.onFailure { err ->
-                    LogRepository.append("import", "Folder import error: ${err.message}")
-                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
-                }
+                val engine = RuntimeEngineRegistry.forSettings(s)
+                val appDir = engine.appDir(appContext, s)
+                val freed = WineRuntimeUtils.cleanInstalledAppFiles(
+                    appDir = appDir,
+                    keepHelpers = false,
+                    onLog = { LogRepository.append("storage", it) },
+                )
+                VagWineSessionService.refreshStatusNow(appContext, s)
+                val mb = freed / (1024 * 1024)
+                VagWineSessionService.updateStatusMessage("App files reset ($mb MB reclaimed)")
+            } catch (err: Throwable) {
+                LogRepository.append("storage", "App reset error: ${err.message}")
+                VagWineSessionService.updateStatusError("App reset failed — check Logs")
             } finally {
                 importInProgress.set(false)
             }

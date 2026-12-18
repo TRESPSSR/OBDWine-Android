@@ -1,6 +1,6 @@
 # VagWine
 
-> ⚠️ **STATUS: ALPHA (`v0.2.0-alpha.10`)** — Active field-testing build. No guarantees. Expect UI rough edges and incomplete support on untested USB adapters or phone kernels.
+> ⚠️ **STATUS: ALPHA (`v0.2.0-alpha.11`)** — Active field-testing build. No guarantees. Expect UI rough edges and incomplete support on untested USB adapters or phone kernels.
 
 **VagWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
 
@@ -89,7 +89,7 @@
 3. Allow **"Install from Unknown Sources"** if Android prompts.
 4. Open VagWine and run the two one-time setup steps on Home:
    - **Step 1:** Tap **Install Runtime Engine**.
-   - **Step 2:** Tap **Install App (.exe)** to pick your Windows installer (or **Import Existing Folder**), add a helper `.exe` if your adapter requires one, connect your USB-OTG cable, and tap **Launch**.
+   - **Step 2:** Tap **Install App (.exe)** to pick your Windows installer, add a helper `.exe` if your adapter requires one, connect your USB-OTG cable, and tap **Launch**.
 
 ### Build from Source
 

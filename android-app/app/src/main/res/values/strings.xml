@@ -45,8 +45,8 @@
 
     <!-- Step 2: Diagnostic Software -->
     <string name="step2_title">2. Diagnostic Software</string>
-    <string name="step2_locked_hint">Complete Step 1 (Runtime Engine) before installing or importing software.</string>
-    <string name="step2_empty_hint">No diagnostic software installed yet. Pick an installer .exe or import an existing folder.</string>
+    <string name="step2_locked_hint">Complete Step 1 (Runtime Engine) before installing software.</string>
+    <string name="step2_empty_hint">No diagnostic software installed yet. Pick an installer .exe to install.</string>
     <string name="step2_installed_summary">Installed: %1$s</string>
     <string name="step2_bin_primary_exe">Main EXE (%1$s)</string>
     <string name="step2_bin_backup_exe">Backup EXE (%1$s)</string>
@@ -57,7 +57,6 @@
     <string name="step2_switch_32bit">Switch to 32-bit Binary</string>
     <string name="step2_install_exe">Install App (.exe)</string>
     <string name="step2_add_helper">Add Helper (.exe)</string>
-    <string name="step2_import_folder">Import Existing Folder</string>
 
     <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Allow USB Access</string>
@@ -79,7 +78,7 @@
     <!-- Guided Instructions -->
     <string name="guide_title">Step-by-Step Guide</string>
     <string name="guide_step1">1. Tap Install Runtime Engine in Step 1.</string>
-    <string name="guide_step2">2. In Step 2, pick your installer .exe or import an existing folder.</string>
+    <string name="guide_step2">2. In Step 2, pick your installer .exe.</string>
     <string name="guide_step3">3. If your cable requires a loader (VCDSLoader / VIIPlusLoader), add it with Add Helper (.exe).</string>
     <string name="guide_step4">4. Plug the USB cable into your phone first and allow access, then connect to the car (ignition ON) and tap Launch.</string>
     <string name="guide_step5">5. Russian (RUS) builds are detected automatically. You can override text encoding in Settings -&gt; Advanced.</string>
@@ -141,6 +140,12 @@
 
     <string name="settings_software_engine_title">Software &amp; Engine</string>
     <string name="settings_storage_used">Storage used: %1$d MB</string>
+    <string name="settings_clean_caches">Clean Caches</string>
+    <string name="settings_reset_app_files">Reset App Files</string>
+    <string name="settings_reset_app_dialog_title">Reset App Files?</string>
+    <string name="settings_reset_app_dialog_body">Removes installed app executables and helpers so you can reinstall cleanly. Your Logs, Scans, Debug files, Labels/User, VCDS.CFG, and runtime engine are kept.</string>
+    <string name="settings_reset_app_dialog_confirm">Reset</string>
+    <string name="action_cancel">Cancel</string>
     <string name="settings_runtime_ready">Runtime (%1$s) is installed.</string>
     <string name="settings_runtime_missing">Runtime (%1$s) is not installed.</string>
     <string name="settings_runtime_repair">Repair Engine</string>
@@ -229,14 +234,10 @@
     <string name="settings_builtin_picker_desc">Use on Android head units where the system file picker is missing or closes right away.</string>
     <string name="picker_title_installer">Choose Installer (.exe)</string>
     <string name="picker_title_helper">Choose Helper (.exe / archive)</string>
-    <string name="picker_title_folder">Choose App Folder</string>
     <string name="picker_title_archive">Choose Runtime Archive</string>
     <string name="picker_title_wallpaper">Choose Background Image</string>
     <string name="picker_storage_perm_hint">Allow storage access to browse Downloads, Internal storage, and USB drives.</string>
     <string name="picker_grant_storage">Allow Access</string>
     <string name="picker_all_files">All files</string>
     <string name="picker_empty_dir">No matching items in this folder.</string>
-    <string name="picker_found_app_exe">App .exe found in this folder</string>
-    <string name="picker_folder_hint">Open the folder containing VCDS.exe, then tap Use This Folder.</string>
-    <string name="picker_use_folder">Use This Folder</string>
 </resources>

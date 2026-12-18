@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,7 +85,6 @@ fun LauncherScreen(
     onGrantUsbPermission: () -> Unit,
     onBootstrapRuntime: () -> Unit,
     onSelectMode: (LaunchMode) -> Unit,
-    onPickAppFolder: () -> Unit,
     onPickInstallerExe: () -> Unit,
     onPickLoaderExe: () -> Unit,
     onConvertTo32Bit: () -> Unit,
@@ -104,6 +104,7 @@ fun LauncherScreen(
         settings.launchMode == LaunchMode.SERIAL_HELPER ||
         effectiveMode == LaunchMode.SERIAL_HELPER
 
+    val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val needs32BitWarning = install.primaryExeIs64Bit &&
         (install.hasSerialHelper || install.hasHidHelper || settings.launchMode != LaunchMode.DIRECT_EXE)
 
@@ -111,8 +112,8 @@ fun LauncherScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = if (isLandscape) 12.dp else 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp),
     ) {
         // Update available banner
         val availableUpdate = (updateState as? UpdateCheckState.UpdateAvailable)
@@ -192,7 +193,6 @@ fun LauncherScreen(
                 onBootstrapRuntime = onBootstrapRuntime,
                 onPickInstallerExe = onPickInstallerExe,
                 onPickLoaderExe = onPickLoaderExe,
-                onPickAppFolder = onPickAppFolder,
                 onConvertTo32Bit = onConvertTo32Bit,
             )
         } else {
@@ -549,7 +549,6 @@ private fun SetupWorkflowView(
     onBootstrapRuntime: () -> Unit,
     onPickInstallerExe: () -> Unit,
     onPickLoaderExe: () -> Unit,
-    onPickAppFolder: () -> Unit,
     onConvertTo32Bit: () -> Unit,
 ) {
     val install = session.installSummary
@@ -687,13 +686,6 @@ private fun SetupWorkflowView(
                 ) {
                     Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
                 }
-            }
-            OutlinedButton(
-                onClick = onPickAppFolder,
-                enabled = canEditFiles,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.step2_import_folder), maxLines = 1, softWrap = false)
             }
         }
     }

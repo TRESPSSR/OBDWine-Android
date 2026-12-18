@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,6 +41,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -72,8 +74,9 @@ fun SettingsScreen(
     onPickCustomWallpaper: () -> Unit,
     onPickInstallerExe: () -> Unit,
     onPickLoaderExe: () -> Unit,
-    onPickAppFolder: () -> Unit,
     onConvertTo32Bit: () -> Unit,
+    onCleanupCaches: () -> Unit,
+    onResetAppFiles: () -> Unit,
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onToggleBuiltInFilePicker: (Boolean) -> Unit,
     onToggleAllowNet: (Boolean) -> Unit,
@@ -98,6 +101,8 @@ fun SettingsScreen(
     }
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    var showResetAppDialog by rememberSaveable { mutableStateOf(false) }
+    val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val install = session.installSummary
     val runtimeReady = session.nonRootRuntimeReady
     val bootstrapping = session.bootstrapProgress != null
@@ -109,8 +114,8 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = if (isLandscape) 12.dp else 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp),
     ) {
         // Display, Wallpaper & Network
         Card(
@@ -236,6 +241,26 @@ fun SettingsScreen(
                     )
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onCleanupCaches,
+                        enabled = !session.isBusy && !bootstrapping,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.settings_clean_caches), maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = { showResetAppDialog = true },
+                        enabled = canEditFiles && install.hasAnyExecutable,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.settings_reset_app_files), maxLines = 1, softWrap = false)
+                    }
+                }
+
                 if (needs32BitWarning && install.bundledInstallerPath.isNotBlank()) {
                     Button(
                         onClick = onConvertTo32Bit,
@@ -264,13 +289,6 @@ fun SettingsScreen(
                     ) {
                         Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
                     }
-                }
-                OutlinedButton(
-                    onClick = onPickAppFolder,
-                    enabled = canEditFiles,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.step2_import_folder), maxLines = 1, softWrap = false)
                 }
 
                 HorizontalDivider()
@@ -602,6 +620,32 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (showResetAppDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetAppDialog = false },
+            title = { Text(stringResource(R.string.settings_reset_app_dialog_title)) },
+            text = { Text(stringResource(R.string.settings_reset_app_dialog_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetAppDialog = false
+                        onResetAppFiles()
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_reset_app_dialog_confirm),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetAppDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 

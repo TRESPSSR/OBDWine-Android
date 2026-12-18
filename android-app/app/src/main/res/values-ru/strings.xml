@@ -45,8 +45,8 @@
 
     <!-- Step 2: Diagnostic Software -->
     <string name="step2_title">2. Диагностическая программа</string>
-    <string name="step2_locked_hint">Сначала выполните шаг 1 (установите движок запуска), затем добавьте программу.</string>
-    <string name="step2_empty_hint">Файлы программы не найдены. Выберите установщик .exe или импортируйте готовую папку.</string>
+    <string name="step2_locked_hint">Сначала выполните шаг 1 (установите движок запуска), затем установите программу.</string>
+    <string name="step2_empty_hint">Файлы программы не найдены. Выберите установщик .exe.</string>
     <string name="step2_installed_summary">Установлено: %1$s</string>
     <string name="step2_bin_primary_exe">Основной EXE (%1$s)</string>
     <string name="step2_bin_backup_exe">Резервный EXE (%1$s)</string>
@@ -57,7 +57,6 @@
     <string name="step2_switch_32bit">Переключить на 32-бит</string>
     <string name="step2_install_exe">Установить (.exe)</string>
     <string name="step2_add_helper">Добавить загрузчик</string>
-    <string name="step2_import_folder">Импорт готовой папки</string>
 
     <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Разрешить USB</string>
@@ -79,7 +78,7 @@
     <!-- Guided Instructions -->
     <string name="guide_title">Пошаговая инструкция</string>
     <string name="guide_step1">1. Нажмите «Установить движок» на шаге 1.</string>
-    <string name="guide_step2">2. На шаге 2 выберите установщик .exe или импортируйте готовую папку.</string>
+    <string name="guide_step2">2. На шаге 2 выберите установщик .exe.</string>
     <string name="guide_step3">3. Если вашему кабелю нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
     <string name="guide_step4">4. Сначала подключите кабель к телефону и разрешите доступ, затем подключите к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
     <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить в Настройки -&gt; Расширенные.</string>
@@ -141,6 +140,12 @@
 
     <string name="settings_software_engine_title">Программа и движок</string>
     <string name="settings_storage_used">Занято памяти: %1$d МБ</string>
+    <string name="settings_clean_caches">Очистить кэш</string>
+    <string name="settings_reset_app_files">Сбросить файлы ПО</string>
+    <string name="settings_reset_app_dialog_title">Сбросить файлы программы?</string>
+    <string name="settings_reset_app_dialog_body">Удалит установленные исполняемые файлы программы и загрузчики для чистой переустановки. Папки Logs, Scans, Debug, Labels/User, файл VCDS.CFG и движок запуска сохранятся.</string>
+    <string name="settings_reset_app_dialog_confirm">Сбросить</string>
+    <string name="action_cancel">Отмена</string>
     <string name="settings_runtime_ready">Движок (%1$s) установлен.</string>
     <string name="settings_runtime_missing">Движок (%1$s) не установлен.</string>
     <string name="settings_runtime_repair">Переустановить</string>
@@ -229,14 +234,10 @@
     <string name="settings_builtin_picker_desc">Для магнитол Android, где системный выбор файлов не работает или сразу закрывается.</string>
     <string name="picker_title_installer">Выберите установщик (.exe)</string>
     <string name="picker_title_helper">Выберите загрузчик (.exe / архив)</string>
-    <string name="picker_title_folder">Выберите папку программы</string>
     <string name="picker_title_archive">Выберите архив движка</string>
     <string name="picker_title_wallpaper">Выберите фон</string>
     <string name="picker_storage_perm_hint">Разрешите доступ к памяти, чтобы открыть Загрузки, внутреннюю память и флешки USB.</string>
     <string name="picker_grant_storage">Разрешить</string>
     <string name="picker_all_files">Все файлы</string>
     <string name="picker_empty_dir">В этой папке нет подходящих файлов.</string>
-    <string name="picker_found_app_exe">Найден .exe программы в этой папке</string>
-    <string name="picker_folder_hint">Откройте папку с VCDS.exe и нажмите «Выбрать эту папку».</string>
-    <string name="picker_use_folder">Выбрать эту папку</string>
 </resources>

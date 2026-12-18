@@ -14,14 +14,6 @@ data class StorageRoot(
 )
 
 object LocalStoragePickerHelper {
-    private val KNOWN_APP_EXE_NAMES = setOf(
-        "vcds.exe",
-        "vcds.exel",
-        "vcds-32.exe",
-        "vcdsloader.exe",
-        "viiplusloader.exe",
-    )
-
     private val SKIPPED_STORAGE_NAMES = setOf(
         "emulated",
         "self",
@@ -146,13 +138,6 @@ object LocalStoragePickerHelper {
         dirs.sortWith(cmp)
         files.sortWith(cmp)
         return dirs + files
-    }
-
-    fun folderContainsAppExe(dir: File): Boolean {
-        val children = dir.listFiles() ?: return false
-        return children.any { child ->
-            child.isFile && child.name.lowercase(Locale.US) in KNOWN_APP_EXE_NAMES
-        }
     }
 
     fun isSafActionAvailable(

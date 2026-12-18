@@ -627,7 +627,7 @@ static int enforce_transient_stacking(
     }
 
     int suppress_transient = 0;
-    if (newly_mapped_win == 0u && max_depth > 0) {
+    if (newly_mapped_win == 0u && !log_stack && max_depth > 0) {
         pthread_mutex_lock(&g_guard_mu);
         suppress_transient = (monotonic_ms() < g_cycle_suppress_until_ms) ? 1 : 0;
         pthread_mutex_unlock(&g_guard_mu);
@@ -639,13 +639,13 @@ static int enforce_transient_stacking(
             uint32_t tier[MAX_TREE_CHILDREN];
             int tier_count = 0;
             for (int i = 0; i < vc; i++) {
-                if (viewable[i].depth == d && viewable[i].override_redirect == 0u) {
+                if (viewable[i].depth == d) {
                     tier[tier_count++] = viewable[i].win;
                 }
             }
             for (int k = 0; k < tier_count; k++) {
                 int idx = find_viewable_index(viewable, vc, tier[k]);
-                if (idx < 0 || viewable[idx].override_redirect != 0u) continue;
+                if (idx < 0) continue;
                 uint32_t owner_win = viewable[idx].transient_for;
                 int owner_idx = find_viewable_index(viewable, vc, owner_win);
                 if (owner_idx >= 0 && idx < owner_idx) {

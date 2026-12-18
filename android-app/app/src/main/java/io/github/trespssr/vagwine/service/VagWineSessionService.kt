@@ -414,6 +414,7 @@ class VagWineSessionService : Service() {
             withContext(NonCancellable) {
                 teardownMutex.withLock {
                     if (sessionGen.get() == gen) {
+                        cleanupStagedInstallerIfCached(installerHostPath)
                         unregisterUsbHotplugReceiver()
                         stopUsbBridges()
                         publishUsbBanner(emptyList())
@@ -429,6 +430,25 @@ class VagWineSessionService : Service() {
                         activeJob = null
                         stopServiceIfCurrent(gen)
                     }
+                }
+            }
+        }
+    }
+
+    private fun cleanupStagedInstallerIfCached(installerHostPath: String?) {
+        val installerCacheDir = File(cacheDir, "vcds-installer")
+        runCatching {
+            val cacheCanon = installerCacheDir.canonicalPath
+            if (!installerHostPath.isNullOrBlank()) {
+                val target = File(installerHostPath)
+                val targetCanon = target.canonicalPath
+                if (targetCanon == cacheCanon || targetCanon.startsWith(cacheCanon + File.separator)) {
+                    target.delete()
+                }
+            }
+            if (installerCacheDir.isDirectory) {
+                installerCacheDir.listFiles()?.forEach { child ->
+                    if (child.isDirectory) child.deleteRecursively() else child.delete()
                 }
             }
         }
@@ -808,6 +828,16 @@ class VagWineSessionService : Service() {
             _sessionState.update {
                 it.copy(
                     status = SessionStatus.ERROR,
+                    activeMode = null,
+                    statusMessage = message,
+                )
+            }
+        }
+
+        fun updateStatusMessage(message: String) {
+            _sessionState.update {
+                it.copy(
+                    status = SessionStatus.IDLE,
                     activeMode = null,
                     statusMessage = message,
                 )

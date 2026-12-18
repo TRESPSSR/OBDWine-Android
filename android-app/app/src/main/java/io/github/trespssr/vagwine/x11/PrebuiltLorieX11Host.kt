@@ -230,7 +230,7 @@ object PrebuiltLorieX11Host : X11Host {
         }
     }
 
-    private fun isUnixSocketAlive(sockFile: File): Boolean = runCatching {
+    internal fun isUnixSocketAlive(sockFile: File): Boolean = runCatching {
         android.net.LocalSocket().use { socket ->
             socket.connect(
                 android.net.LocalSocketAddress(
