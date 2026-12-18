@@ -123,7 +123,9 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
             val s = _settings.value
             val engine = RuntimeEngineRegistry.forSettings(s)
             try {
-                VagWineSessionService.updateBootstrapProgress("Starting runtime download...")
+                VagWineSessionService.updateBootstrapProgress(
+                    if (BuildConfig.BUNDLED_RUNTIME) "Starting offline runtime setup..." else "Starting runtime download...",
+                )
                 val ok = engine.bootstrapFromNetwork(
                     context = appContext,
                     settings = s,

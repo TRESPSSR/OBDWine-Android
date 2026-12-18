@@ -62,6 +62,10 @@ android {
         }
     }
 
+    androidResources {
+        noCompress += "xz"
+    }
+
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("persistent")

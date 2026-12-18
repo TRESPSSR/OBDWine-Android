@@ -179,10 +179,103 @@ jobs:
           curl -fsSL --retry 5 -o /tmp/runtime.sha256 "$BASE/vagwine-11.18-bionic-arm64ec.tar.xz.sha256"
           (cd android-app/app/src/full/assets/runtime && sha256sum -c /tmp/runtime.sha256)
 
-      - name: Build offline full release APK
+      - name: Build lean and offline full release APKs
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
         working-directory: android-app
-        run: ./gradlew :app:assembleFullRelease
+        run: ./gradlew :app:assembleLeanRelease :app:assembleFullRelease
+
+      - name: Verify 16 KB alignment and assets on release APKs
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, struct, zipfile
+
+          expected_runtime = open("/tmp/runtime.sha256", "r", encoding="utf-8").read().strip().split()[0].lower()
+          apks = [
+              ("android-app/app/build/outputs/apk/lean/release/app-lean-release.apk", False),
+              ("android-app/app/build/outputs/apk/full/release/app-full-release.apk", True),
+          ]
+          required_assets = [
+              "assets/shims/win32/rt-usb.dll",
+              "assets/shims/win64/rtus64.dll",
+              "assets/xkb/rules/evdev",
+              "lib/arm64-v8a/libXlorie.so",
+          ]
+          runtime_asset = "assets/runtime/vagwine-11.18-bionic-arm64ec.tar.xz"
+
+          for apk_path, expect_runtime in apks:
+              with zipfile.ZipFile(apk_path, "r") as zf, open(apk_path, "rb") as raw:
+                  all_names = set(zf.namelist())
+                  for asset in required_assets:
+                      if asset not in all_names:
+                          raise SystemExit(f"{apk_path}: missing required asset/lib: {asset}")
+                  forbidden = [n for n in all_names if n.startswith(("assets/shims/x86_64/", "assets/shims/aarch64/", "assets/shims/locales/"))]
+                  if forbidden:
+                      raise SystemExit(f"{apk_path}: unexpected legacy glibc shims: {forbidden[:5]}")
+                  if expect_runtime:
+                      if runtime_asset not in all_names:
+                          raise SystemExit(f"{apk_path}: missing {runtime_asset}")
+                      rt_info = zf.getinfo(runtime_asset)
+                      if rt_info.compress_type != zipfile.ZIP_STORED:
+                          raise SystemExit(f"{apk_path}: {runtime_asset} compress_type={rt_info.compress_type}, expected ZIP_STORED (0)")
+                      h = hashlib.sha256()
+                      with zf.open(runtime_asset, "r") as f:
+                          while chunk := f.read(1024 * 1024):
+                              h.update(chunk)
+                      actual_runtime = h.hexdigest().lower()
+                      if actual_runtime != expected_runtime:
+                          raise SystemExit(f"{apk_path}: {runtime_asset} SHA-256 {actual_runtime} != {expected_runtime}")
+                      print(f"OK {apk_path}: bundled runtime STORED size={rt_info.file_size} sha256={actual_runtime}")
+                  else:
+                      if runtime_asset in all_names:
+                          raise SystemExit(f"{apk_path}: lean APK unexpectedly contains {runtime_asset}")
+
+                  libs = [info for info in zf.infolist() if info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")]
+                  if not libs:
+                      raise SystemExit(f"{apk_path}: no arm64-v8a .so files found")
+                  for info in libs:
+                      if info.compress_type != zipfile.ZIP_STORED:
+                          raise SystemExit(f"{apk_path} {info.filename}: expected ZIP_STORED (0), got {info.compress_type}")
+                      raw.seek(info.header_offset)
+                      sig, _ver, _flags, _comp, _mtime, _mdate, _crc, _csize, _usize, fname_len, extra_len = struct.unpack("<IHHHHHIIIHH", raw.read(30))
+                      if sig != 0x04034B50:
+                          raise SystemExit(f"{apk_path} {info.filename}: bad local header {sig:#x}")
+                      data_offset = info.header_offset + 30 + fname_len + extra_len
+                      if data_offset % 16384 != 0:
+                          raise SystemExit(f"{apk_path} {info.filename}: data_offset {data_offset:#x} is not 16 KB aligned")
+                      elf = zf.read(info.filename)
+                      if elf[:4] != b"\x7fELF" or elf[4] != 2:
+                          raise SystemExit(f"{apk_path} {info.filename}: not a valid ELF64 binary")
+                      e_phoff = struct.unpack_from("<Q", elf, 32)[0]
+                      e_phentsize, e_phnum = struct.unpack_from("<HH", elf, 54)
+                      loads, relros = [], []
+                      for i in range(e_phnum):
+                          off = e_phoff + i * e_phentsize
+                          p_type, _p_flags, p_offset, p_vaddr, _p_paddr, _p_filesz, p_memsz, p_align = struct.unpack_from("<IIQQQQQQ", elf, off)
+                          if p_type == 1:
+                              if p_align < 16384:
+                                  raise SystemExit(f"{apk_path} {info.filename}: PT_LOAD p_align={p_align:#x} < 0x4000")
+                              if (p_offset % 16384) != (p_vaddr % 16384):
+                                  raise SystemExit(f"{apk_path} {info.filename}: PT_LOAD offset/vaddr mod 16k mismatch")
+                              loads.append((p_vaddr, p_vaddr + p_memsz))
+                          elif p_type == 0x6474E552:
+                              relros.append((p_vaddr, p_vaddr + p_memsz))
+                      for r_start, r_end in relros:
+                          if not any(l_start <= r_start and r_end <= l_end for l_start, l_end in loads):
+                              raise SystemExit(f"{apk_path} {info.filename}: PT_GNU_RELRO exceeds PT_LOAD")
+                          relro_page_end = (r_end + 16383) & ~16383
+                          for l_start, l_end in loads:
+                              if l_end > r_end and l_start < relro_page_end:
+                                  raise SystemExit(f"{apk_path} {info.filename}: PT_GNU_RELRO shares 16 KB page with LOAD")
+                  print(f"OK {apk_path}: {len(libs)} native lib(s) 16 KB verified")
+          PY
+
+      - name: Upload lean release APK artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vagwine-lean-release-apk
+          path: android-app/app/build/outputs/apk/lean/release/app-lean-release.apk
 
       - name: Upload full release APK artifact
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
