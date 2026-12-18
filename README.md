@@ -1,82 +1,112 @@
 # VagWine
 
-> ⚠️ **STATUS: ALPHA / EXPERIMENTAL (`v0.2.0-alpha.1`)** — Active testing build. No guarantees. Expect bugs, vehicle communication quirks, and broken USB passthrough on untested adapters.
+> ⚠️ **STATUS: ALPHA (`v0.2.0-alpha.9`)** — Active field-testing build. No guarantees. Expect UI rough edges and incomplete support on untested USB adapters or phone kernels.
 
-**VagWine** is an open-source standalone Android ARM64 compatibility runner (`Native Bionic ARM64EC Wine 11.18` + `FEXCore` / `WowBox64`) with embedded X11 (`libXlorie.so`) and non-root USB-OTG bridges for running Windows VAG diagnostic tools on an Android phone or head unit. It does not bundle proprietary executables, installers, label files (`.lbl`/`.clb`), or ODX/ROD data; you supply your own Windows files.
+**VagWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
 
 ---
 
-## Verified Capabilities & Status
+## Disclaimer & Safety
+
+- **Independent software:** This project is not affiliated with, endorsed by, or connected to **Ross-Tech, LLC** or **Volkswagen AG**. `"VCDS"`, `"VAG-COM"`, `"HEX-V2"`, and `"HEX-NET"` are registered trademarks of Ross-Tech, LLC.
+- **No proprietary files included:** VagWine contains no Windows diagnostic executables, installers, fault-code databases, label files (`.lbl`/`.clb`), or ODX/ROD data. You must supply your own licensed Windows software.
+- **ECU write risk:** ⚠️ Writing coding, adaptations, security access commands, or basic settings over a userspace USB bridge can corrupt module memory or leave an ECU inoperable. Keep vehicle battery voltage stable (`> 12.5 V`), never unplug the cable during writes, and back up original coding before changing anything. **Use at your own risk.**
+
+---
+
+## Architecture
+
+```
++-------------------------------------------------------------------+
+| VagWine APK (single UID, Android 8.0+ / API 26, arm64-v8a)        |
+|                                                                   |
+|  Kotlin UI (Material You)  <-->  VagWineSessionService (USB FGS)  |
+|        |                                   |                      |
+|        v                                   v                      |
+|  Embedded X11 (:x11)              Non-Root USB-OTG Bridges        |
+|  - libXlorie.so + XKB             - FTDI D2XX -> 127.0.0.1 TCP    |
+|  - Touch / Trackpad               - USB-Serial -> JNI PTY (COM1)  |
+|  - Window switcher / drag         - USB-HID -> Unix socket        |
+|        ^                                   ^                      |
+|        | (UNIX X0 socket)                  | (PE shim / winebus)  |
+|        +-----------------+-----------------+                      |
+|                          |                                        |
+|  Native Android Bionic Wine 11.18 (NDK API 28, no Debian rootfs)  |
+|  - ARM64 Bionic Unix .so modules (incl. patched winebus.so)       |
+|  - Patched FEXCore PE translators (libwow64fex / libarm64ecfex)   |
+|  - Win32/Win64 PE D2XX shims (rt-usb.dll / rtus64.dll)            |
+|  - Native ARM64 7zz (32-bit NSIS extraction)                      |
++-------------------------------------------------------------------+
+```
+
+- **Single-layer Bionic Wine `11.18`:** Wine's Unix libraries are compiled directly against Android's Bionic NDK (API 28) instead of running an x86_64 glibc Wine build inside a Debian chroot or PRoot. That removes rootfs maintenance and avoids Android seccomp `SIGSYS` (`exit 159`) crashes seen on MediaTek, Xiaomi, and Huawei kernels. Wine stays pinned to `11.18` to preserve `hidclass.sys` multi-part Security Access framing without later UI hangs.
+- **Patched FEXCore (`fex-patches/`):** Only Windows PE x86/x64 instructions are translated via `libwow64fex.dll` (32-bit) and `libarm64ecfex.dll` (64-bit). Includes `#DE` integer divide-by-zero forwarding (`EXCEPTION_INT_DIVIDE_BY_ZERO`) for Win32 SEH dispatch and nonfatal config fallback.
+- **Embedded X11 (`libXlorie.so`):** Runs in a `:x11` process inside the same app UID alongside the foreground service, exposing a Unix `X0` socket to Wine with touch/trackpad switching, right-click, window switcher, hold-drag positioning, virtual keyboard, and pinch-zoom reset.
+- **Direct USB-OTG passthrough (`UsbManager`):** Avoids `/dev/hidraw*` and `/dev/ttyUSB*` SELinux denials via three userspace bridges:
+  - **FTDI D2XX bridge (`FtdiD2xxBroker` + `rt-usb.dll` / `rtus64.dll`):** Bridges `0403:FA20/FA23/FA24/FA25/FA30` bulk endpoints over `127.0.0.1` TCP with 64 KB RX prefetch and bulk IN draining.
+  - **USB-Serial PTY bridge (`FtdiPtyUsbTransport` + `libvagwine_pty.so`):** Bridges VCP serial adapters via `usb-serial-for-android` (`3.12.0`) and a JNI pseudo-terminal mapped to Wine `COM1` with baud, parity, stop-bit, DTR, and RTS forwarding.
+  - **USB-HID bridge (`HidBrokerUsbTransport` + `wine-bionic-patches/`):** Bridges HID report descriptors and 64-byte interrupt IN/OUT transfers over `$TMPDIR/vcds-hid.sock` directly into native Bionic `winebus.so`.
+
+---
+
+## Status & Hardware Support
 
 ### Working
-- **Single-APK Embedded X11 (`libXlorie.so` + `:x11` service):** Renders desktop windows directly inside the app via `EmbeddedX11Activity` (`Touch` / `Trackpad` toggle, right-click, on-screen keyboard, pinch-zoom reset, live USB banner pill). No external Termux:X11 app installation is needed (`Termux:X11` remains selectable only as an optional fallback).
-- **Native Android Bionic ARM64EC Wine `11.18` (`BionicArm64ecEngine`):** Single-layer NDK API 28 runtime (`arm64-v8a`) with zero Debian rootfs, zero PRoot, and zero root access required. Wine `11.18` avoids `<=11.12` `hidclass.sys` Security Access (`0xFFFFFF91`) errors and `>=11.21` config UI freezes.
-- **Patched `FEXCore` (Default) + Optional `WowBox64` Fallback:**
-  - Bundles `libwow64fex.dll` (32-bit x86), `libarm64ecfex.dll` (64-bit x86_64), and `wowbox64.dll` (`fex-patches/` adds Win32 `#DE` divide-by-zero exception forwarding and nonfatal app-config handling).
-  - Verified live on Pixel 8 Pro launching `VCDSLoader.exe` and `VCDS.exe` (`25.3.2 RUS`, `23.3.1`, `22.3.1`) under `FEXCore`; loader launches automatically select `FEXCore` even if `WowBox64` is toggled in Settings.
-- **Fast Native NSIS Extraction (`bin/7zz`):** Bundles native Android Bionic ARM64 `7zz` (`24.09`) inside the Wine runtime bundle to extract split (`VCDS-32.exe`) and single-arch (`VCDS.exe`) 32-bit NSIS installers directly into `drive_c` without running the Windows GUI installer.
-- **USB-OTG FTDI D2XX Bridge (`FtdiD2xxBroker` + `rt-usb.dll` / `rtus64.dll`):** Bridges `0403:FA24`, `0403:FA20`, `0403:FA23`, `0403:FA25`, and `0403:FA30` over Android `UsbManager` -> loopback TCP with 64 KB client RX prefetch and bulk USB IN draining.
-  - **Vehicle-tested on an Audi Q5 (`8R`) with `0403:FA24` (`HEX-USB+CAN` v1.96):** `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), individual ECUs (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`.
-- **Russian / Cyrillic Support (`CP1251` / `ru_RU.UTF-8`):** Guided EN + RU interface (`values-ru/strings.xml`), automatic Russian build detection (`Code-RUS.dat`, `Labels/RUS`, `*-RUS.rod`), and Wine registry synchronization (`ACP=1251`, `OEMCP=866`, `Language=0419`, Cyrillic `FontSubstitutes`) synced cleanly before `wineserver` startup.
-- **In-App Files & Reports Browser + 6-Stage System Check:** Browse, view, share, save, or delete files inside `Logs`, `Debug`, `Scans`, `App Folder`, `Drive C`, and `App Logs`; includes a 6-stage self-test verifying Wine `11.18`, `7zz`, FEXCore/WowBox64 WoW64, `VCDS_BLOCK_ROSSTECH=1` DNS sinkhole, PE entry parser, `X0` socket, and USB transport.
+- **Android 8.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~22.5 MB` lean APK + `~82 MB` SHA-256-verified runtime archive, or `~105 MB` offline full APK), Material You dynamic theme, EN/RU interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
+- **Fast 32-bit installer unpack (`bin/7zz`):** Extracts 32-bit Windows files directly into `drive_c` without running the Windows GUI setup wizard.
+- **FTDI D2XX cable `0403:FA24` (HEX-USB+CAN):** Vehicle-tested on an Audi Q5 (`8R`) — `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), individual ECU modules (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`. Saving diagnostic logs/scans inside the prefix works and is viewable in the app.
 
 ### Experimental / `[Untested]`
-- **Auto-Scan over `0403:FA24` `[Pending vehicle re-test]`:** 64 KB RX prefetch, bulk IN drain, and non-blocking buffered log I/O are included for CAN Gateway TP2.0 Installation List stalls and await live vehicle verification.
-- **FTDI VCP Serial Bridge (`FtdiPtyUsbTransport`) `[Untested]`:** Maps `0403:6001` via `usb-serial-for-android` (`3.12.0`) + JNI PTY (`libvagwine_pty.so`) to Wine `COM1` with baud/line-coding/DTR/RTS forwarding. Not tested on live vehicles.
-- **STM32 USB HID Bridge (`HidBrokerUsbTransport` + native `winebus.so` `bus_android_usb.c`) `[Untested]`:** Connects `$TMPDIR/vcds-hid.sock` directly from Android `UsbManager` to Wine `11.18` `winebus.so` (`0483:A0CB`, `0483:A00F`, USB HID class `0x03`, 64-byte interrupt reports). Tested with loopback HID probe; untested on physical STM32 cables and vehicles.
+- **Auto-Scan over `0403:FA24` `[Pending vehicle re-test]`:** 64 KB RX prefetch, bulk IN drain, and non-blocking log writes are included to address CAN Gateway TP2.0 stalls during full Auto-Scan and await live vehicle verification.
+- **Other FTDI D2XX PIDs (`0403:FA20`, `0403:FA23`, `0403:FA25`, `0403:FA30`) `[Untested]`**
+- **VCP USB-Serial adapters (`COM1`) `[Untested]`:** FTDI `0403:6001` / `6010` / `6014` / `6015`, WCH `CH340/CH341/CH9102` (`1A86:7523`, `5523`, `55D4`), Silicon Labs `CP210x/CP2105` (`10C4:EA60`, `EA70`).
+- **USB-HID adapters (`0483:A0CB`, `0483:A00F`, `0483:5750`, `0403:FA2E`, USB HID class `0x03`) `[Untested on vehicles]`:** Verified with loopback HID probing and USB keepalive handling; not yet field-tested on a live car or physical STM32 adapter.
+- **Genuine signed binaries with unsigned D2XX shim `[Untested]`:** Unmodified signed Windows executables that check Authenticode (`WinVerifyTrust`) on `RT-USB.dll` may reject the unsigned bridge DLL over D2XX.
 
-### Not Implemented
-- **Native Diagnostic Protocols:** None. VagWine does not implement KWP1281, KWP2000, ISO 9141-2, TP2.0, UDS, or CAN in Kotlin or C. All diagnostic protocols execute inside the user-supplied Windows binary under Wine.
+### Not Included
+- **Native diagnostic protocols:** VagWine does not implement KWP1281, KWP2000, ISO 9141-2, TP2.0, UDS, or CAN in Kotlin or C. All vehicle protocol logic runs inside the user-supplied Windows software under Wine.
 
 ---
 
-## Hardware & OS Requirements
+## Requirements & Setup Notes
 
-- **Device:** 64-bit ARM (`arm64-v8a`) Android phone or head unit running **Android 8.0+ (API 26)** (`targetSdk = 28`, tested on Pixel 8 Pro / Android 14–16).
-- **Root:** Not required.
-- **USB-OTG Cable:** USB-C OTG adapter connected to one of:
-  - **FTDI D2XX cables:** `0403:FA24` (live-tested on Audi Q5 `8R` single ECUs), plus `0403:FA20`, `0403:FA23`, `0403:FA25`, `0403:FA30` (`[Untested]`).
-  - **FTDI VCP cables:** `0403:6001` (`COM1`, `[Untested]`).
-  - **STM32 USB HID cables:** `0483:A0CB`, `0483:A00F` (`[Untested]`).
-- **Plug Order (`0403:FA24` / FTDI):** Plug the USB cable into the Android device **first**, accept the Android USB permission dialog inside VagWine, and **then** connect to the vehicle OBD-II port (ignition ON).
+- **Phone / Head Unit:** 64-bit ARM (`arm64-v8a`), Android 8.0+ (`minSdk = 26`, `targetSdk = 28`). Tested live on Google Pixel 8 Pro (Android 14–16). Root is not required.
+- **Cable plug order (FTDI adapters):** Plug the USB-OTG adapter into the phone first and accept Android's USB permission dialog, then connect to the vehicle OBD-II socket (ignition ON).
+- **OEM background & OTG notes:**
+  - **Android head units (FYT/Teyes/TS10) / Xiaomi / Huawei:** Set VagWine battery usage to **Unrestricted** (and allow Autostart / pop-up windows where applicable) so the system does not freeze background USB or X11 sessions.
+  - **OnePlus / OPPO:** Enable **OTG Connection** in system settings and disable battery optimization to prevent the OS from turning off USB OTG after 10 minutes.
 
 ---
 
 ## Installation
 
-### Option A: Pre-Built APK
+### Pre-Built APK
 1. Download an APK from **[GitHub Releases](https://github.com/TRESPSSR/VagWine-Android/releases)**:
-   - **Lean APK (`app-lean-debug.apk`):** Small single APK (~15 MB) with embedded `libXlorie.so`; downloads and SHA-256-verifies `vagwine-11.18-bionic-arm64ec.tar.xz` on Step 1.
-   - **Full Offline APK (`app-full-release.apk`):** Bundles the Wine `11.18` + `FEXCore` + `7zz` runtime inside the APK for offline garage/head-unit installs.
-   - CI builds use a persistent signing keystore configuration so updates install in-place without wiping your Wine prefix.
-2. Allow **"Install from Unknown Sources"** if Android prompts.
-3. Open VagWine and follow Steps 1–4 (`Install Runtime Engine` -> `Install App (.exe)` / `Add Helper (.exe)` -> `Allow USB Access` -> `Launch`).
+   - **Lean APK (`~22.5 MB`):** Smaller download; fetches and SHA-256-verifies the `~82 MB` Wine `11.18` runtime archive from GitHub Releases on first setup.
+   - **Full APK (`~105 MB`):** Bundles the Wine `11.18` + FEXCore + `7zz` archive inside the APK for completely offline installs.
+2. **Upgrading from `0.1.0-alpha.1` or `0.1.0-alpha.2`:** Uninstall the older `0.1.0` app once before installing `0.2.0` (earlier builds lacked a persistent signing key). Starting with `0.2.0`, CI builds use a persistent signing configuration so future updates install in-place and preserve your prefix, and the built-in update checker notifies you when a new version is posted.
+3. Allow **"Install from Unknown Sources"** if Android prompts.
+4. Open VagWine and run the two one-time setup steps on Home:
+   - **Step 1:** Tap **Install Runtime Engine**.
+   - **Step 2:** Tap **Install App (.exe)** to pick your Windows installer (or **Import Existing Folder**), add a helper `.exe` if your adapter requires one, connect your USB-OTG cable, and tap **Launch**.
 
-### Option B: Build from Source
+### Build from Source
 
-Requires Android SDK Platform 35, NDK, `mingw-w64` (`i686-w64-mingw32-gcc`, `x86_64-w64-mingw32-gcc`), `bison`, `ninja`, and `xkb-data` (see [android-apk.yml](.github/workflows/android-apk.yml)):
+Requires Android SDK Platform 35, Android NDK, `mingw-w64` (`i686-w64-mingw32-gcc`, `x86_64-w64-mingw32-gcc`), `bison`, `ninja`, and `xkb-data` (see [android-apk.yml](.github/workflows/android-apk.yml)):
 
 ```bash
 git clone https://github.com/TRESPSSR/VagWine-Android.git
 cd VagWine-Android
-./scripts/build-xlorie.sh                  # Builds embedded arm64-v8a libXlorie.so + XKB assets
-./android-app/native-shims/build-shims.sh  # Cross-compiles rt-usb.dll and rtus64.dll PE shims
+./scripts/build-xlorie.sh                  # Builds embedded arm64-v8a libXlorie.so + XKB data
+./android-app/native-shims/build-shims.sh  # Cross-compiles rt-usb.dll and rtus64.dll
 cd android-app
-./gradlew :app:testLeanDebugUnitTest :app:assembleLeanDebug
+./gradlew :app:testLeanDebugUnitTest :app:lintLeanDebug :app:assembleLeanDebug
 ```
 
-The Wine `11.18` Bionic ARM64EC + patched `FEXCore` + `7zz` runtime tarball is built by [build-wine-bionic-arm64ec.yml](.github/workflows/build-wine-bionic-arm64ec.yml) from pinned upstream Wine `wine-11.18`, [wine-bionic-patches/](wine-bionic-patches/), and [fex-patches/](fex-patches/).
+The Wine `11.18` Bionic ARM64EC + FEXCore + `7zz` bundle is built by [build-wine-bionic-arm64ec.yml](.github/workflows/build-wine-bionic-arm64ec.yml) from upstream `wine-11.18`, [wine-bionic-patches/](wine-bionic-patches/), and [fex-patches/](fex-patches/).
 
 ---
 
-## Disclaimer & Legal
+## Contributing
 
-- **Trademarks:** This project is independent open-source software. It is not affiliated with, endorsed by, or connected to **Ross-Tech, LLC** or **Volkswagen AG**. `"VCDS"`, `"VAG-COM"`, `"HEX-V2"`, and `"HEX-NET"` are registered trademarks of Ross-Tech, LLC.
-- **ECU Safety Warning:** ⚠️ Writing coding, adaptations, security access commands, or basic settings to vehicle control modules over an emulated USB bridge can corrupt EEPROM/flash or permanently brick ECUs. Maintain stable battery voltage (`>12.5 V`), never unplug USB cables during writes, and back up original coding before making changes. **Use entirely at your own risk.**
-- **Proprietary Files:** No copyrighted diagnostic executables, label files (`.lbl`/`.clb`), or ODX/ROD data are included in this repository.
-
----
-
-## Contributing & Status
-
-Pull requests and vehicle/cable field test reports (attach `Logs -> Share` session logs) are welcome via GitHub Issues and PRs.
+Vehicle/adapter test logs (`Logs -> Share`), bug reports, and pull requests are welcome via GitHub Issues and PRs.

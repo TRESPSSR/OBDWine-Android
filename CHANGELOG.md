@@ -4,61 +4,45 @@ All notable changes to **VagWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0-alpha.1] - 2026-12-17
+## [0.2.0-alpha.9] - 2026-12-18
 
 ### Added
-- **Single-APK Embedded X11 (`libXlorie.so` + `EmbeddedX11Service` + `EmbeddedX11Activity`):** Bundles compiled `arm64-v8a` `libXlorie.so` and XKB keyboard assets so GUI windows display directly inside VagWine (`:x11` process tied to the foreground session notification) with touch/trackpad toggle, right-click, virtual keyboard, pinch-zoom reset, and live USB status banner. External `Termux:X11` is no longer required.
-- **Patched `FEXCore` (`fex-patches/`) as Default ARM64EC CPU Translator:**
-  - `01-div-by-zero-exception.patch` traps integer `DIV`/`IDIV` divide-by-zero faults (`FAULT_SIGFPE` -> `EXCEPTION_INT_DIVIDE_BY_ZERO`) in `libwow64fex.dll` / `libarm64ecfex.dll`, fixing `VCDSLoader.exe` ("Hooking failed (5)") and protected loader SEH dispatch.
-  - `02-appconfig-nonfatal.patch` prevents nonfatal FEX config load failures from aborting process startup.
-  - Makes `FEXCore` the default translator in `AppSettings`/`SettingsStore` and automatically selects `FEXCore` when launching `VCDSLoader.exe` or `VIIPlusLoader.exe`.
-- **Bundled Native Bionic `bin/7zz` (`24.09`):** Compiled into `vagwine-11.18-bionic-arm64ec.tar.xz` for Android NDK API 28 with 16 KB page alignment; restores fast 32-bit NSIS extraction (`VCDS-32.exe` and single-arch `VCDS.exe`) inside `NsisPackageExtractor` (`60s` list / `180s` extract) with zero Debian rootfs.
-- **In-App Files & Reports Browser (`AppFilesBrowser`):** Adds the **Files & Reports** tab under Diagnostics to browse, inspect, share, save, or delete files inside `Logs`, `Debug`, `Scans`, `App Folder`, `Drive C`, and `App Logs`.
-- **Persistent Keystore Signing & Lean / Full Flavors:** Configures `persistent` signing and adds `lean` (network runtime download with SHA-256 verification) and `full` (offline bundled runtime) product flavors in Gradle and `android-apk.yml`.
+- **Single-APK Embedded X11 (`libXlorie.so` + `:x11` service):** Bundles `arm64-v8a` `libXlorie.so` and XKB keymap data so Windows GUIs display inside `EmbeddedX11Activity` tied to the foreground session notification. Includes a collapsible toolbar (`Touch` / `Trackpad` toggle with calibrated pointer sensitivity, hold-drag window positioning, right-click, virtual keyboard, window switcher for modal dialogs behind main windows, pinch-zoom reset, and studio/custom backdrop wallpapers). No external X11 app is needed.
+- **Native Android Bionic ARM64EC Wine `11.18` + Patched FEXCore:** Replaces Debian Bookworm glibc/PRoot/Box64 with Wine `11.18` Unix `.so` libraries compiled for Android NDK API 28, eliminating glibc seccomp `SIGSYS` (`exit 159`) crashes on MediaTek/Xiaomi/Huawei kernels.
+  - Bundles `libwow64fex.dll` (32-bit x86) and `libarm64ecfex.dll` (64-bit x86_64) with `fex-patches/` (`01-div-by-zero-exception.patch` for `#DE` exception forwarding and `02-appconfig-nonfatal.patch`).
+  - Integrates a native ARM64 Bionic USB-HID backend in `winebus.so` (`02-winebus-android-hid.patch`) reading from `$TMPDIR/vcds-hid.sock` without root or `LD_PRELOAD`.
+- **Bundled Native ARM64 `bin/7zz` (`24.09`):** Extracts split (`VCDS-32.exe`) and single-arch (`VCDS.exe`) 32-bit NSIS installers directly inside the app directory without opening the GUI installer.
+- **In-App Files & Reports Browser:** Added **Files & Reports** under Logs to open, share, save, or delete files inside `Logs`, `Debug`, `Scans`, `App Folder`, `Drive C`, and `App Logs`.
+- **In-App Update Checker & Persistent Signing:** Checks GitHub Releases (ignoring runtime-asset tags) automatically every 24h and manually in Settings (`App & Updates`), showing an inline download/release-notes banner when a newer version is published. Configures persistent keystore signing plus `lean` and `full` offline build flavors.
+- **Material You UI & Cable-Aware Setup UX:** Adopts Android 12+ dynamic colors with neutral tonal fallback and edge-to-edge layout, splits one-time setup from the daily launch dashboard, prompts on Home when an attached USB cable or selected mode expects an unadded helper `.exe`, and simplifies EN/RU copy.
 
 ### Fixed
-- **Wine Prefix Locale Ordering (`BionicArm64ecEngine`):** Synchronizes `system.reg` (`ACP=1251`, Cyrillic `FontSubstitutes`) and `user.reg` **before** launching `wineserver -p3` linger so `VCDS` Russian UI strings read the active codepage on first launch.
-- **`Os.link` Android SELinux `EACCES` Fallback:** Falls back cleanly to file copy (`copyTo(..., overwrite = true)`) when Android's `untrusted_app` domain rejects `link()` inside `app_data_file` during tarball extraction or temporary `VCDS.exeL` -> `VCDS.exe` staging.
-- **Tarball Upgrade `wineboot -u` Sync (`BionicRuntimeBootstrapper`):** Runs `wineboot -u` with `mscoree,mshtml=,winemenubuilder.exe=d` whenever `share/wine/wine.inf` is newer than `wine-prefix/.update-timestamp`.
-- **X11 Lifecycle & Stale Socket Handling:** Cancels pending `EmbeddedX11Service` delayed exit when restarting quickly; checks live socket reachability in `PrebuiltLorieX11Host` and waits up to 500 ms on teardown; cleans stale `wine-tmp/server-*` dirs in `killWineserver()` and hardens `stopAllProcesses()` with `/proc/<pid>/exe` matching (`WineRuntimeUtils.isWineProcessCmdline`).
-- **False `W_XOR_X_126` & Stage 6 Probe Timing:** Ignores benign `winemenubuilder.exe: Permission denied` stderr lines when `exitCode == 0` in `ExitCodeClassifier`; keeps Stage 6 `cmd.exe` alive briefly with `ping -n 2 127.0.0.1` so `winebus.so` completes USB HID handshake before exiting.
+- **USB & OEM Compatibility Hardening:** Added active USB OTG keepalive and OEM battery/autostart hints for OnePlus/OPPO (10-minute OTG shutoff), Xiaomi/Huawei, and Android head units; hardened FTDI D2XX loopback reconnection, `NativePty` file descriptor lifecycle, and HID broker socket cleanup.
+- **X11 Surface & Lifecycle Races:** Cloned in-process `Surface` parcels before cross-process binder submission, deduplicated cursor binds so the cursor remains visible on launch, guarded `EmbeddedX11Service` against rapid double-start, and fixed `IntentReceiverLeaked` races in `VagWineSessionService`.
+- **False Clean-Exit Display Error Banner:** Scoped `ExitCodeClassifier` to current-session logs, tagged headless bootstrap/prefix initialization output (`[prefix-init]`), and suppressed error banners when sessions exit cleanly (`code 0`).
+- **Wine Prefix Storage & Locale Ordering:** Added Wine prefix DLL symlink deduplication (reclaiming ~600+ MB on device), synced `CP1251` / `0419` registry values before `wineserver` startup for Russian builds, fell back cleanly from `Os.link` `EACCES` on Android `app_data_file`, and triggered `wineboot -u` on runtime tarball updates.
 
 ### Removed
-- **Legacy Debian/Glibc Runtime (`LegacyGlibcEngine`, `DirectGlibcRuntime`, `NonRootRuntimeBootstrapper`, `GlibcSeccompPatcher`, `FtdiD2xxTransport`):** Removed all Debian Bookworm rootfs bootstrapping, `box64-android` ELF seccomp patching, `x86_64`/`aarch64` C shims (`libvagwine_arm64_compat.so`, `libvagwine_net_filter.so`, `libandroid_hidraw_shim.so`, `hidraw_probe`), and glibc `ru_RU.utf8` asset bloat. Only `win32/rt-usb.dll` and `win64/rtus64.dll` PE shims remain.
+- **Legacy Debian / PRoot / External X11 / Shizuku Dependencies:** Removed Debian Bookworm rootfs bootstrapping, `GlibcSeccompPatcher`, glibc `ru_RU.utf8` asset bloat, `x86_64`/`aarch64` `LD_PRELOAD` shims (`libvagwine_arm64_compat.so`, `libvagwine_net_filter.so`, `libandroid_hidraw_shim.so`, `hidraw_probe`), `Termux:X11` external dependency, and Shizuku helper code.
+
+### Upgrade Notes
+- Users upgrading from `0.1.0-alpha.1` or `0.1.0-alpha.2` must uninstall the older APK once because `0.2.0` introduces a persistent signing key. Subsequent updates install in-place without losing your Wine prefix.
 
 ## [0.1.0-alpha.2] - 2026-12-16
 
 ### Added
-- **Russian / Cyrillic (`ru_RU.UTF-8` / CP1251) support:**
-  - Compiles and bundles Bookworm glibc `ru_RU.utf8` locale data into APK assets (`assets/shims/locales/ru_RU.utf8`), extracts them to `rootfs/usr/lib/locale`, and remaps `/usr/lib/locale` and `gconv` lookups in `libvagwine_arm64_compat.so` / `libandroid_hidraw_shim.so`.
-  - Adds `WineLocaleManager` and **App Language / Encoding** (`Auto`, `Western (CP1252)`, `Russian (CP1251)`) in Settings to sync Wine `ACP=1251`, `OEMCP=866`, `MACCP=10007`, `Language=0419`, and Cyrillic `FontSubstitutes` automatically for localized Russian builds (`Code-RUS.dat`, `Labels/RUS`, `*-RUS.rod`).
-- **Single-arch 32-bit NSIS extraction:** Supports single-binary 32-bit NSIS installers (`VCDS.exe` in addition to `VCDS-32.exe`), excludes `UnInstall.exe.nsis`, and clears stale primary binaries before extracting.
-- **On-device multi-version check:** Verified launching and cable recognition across multiple diagnostic software versions including Russian Cyrillic builds on Pixel 8 Pro.
+- Russian / Cyrillic (`ru_RU.UTF-8` / `CP1251`) support (`WineLocaleManager` and **App Language / Encoding** in Settings) with automatic detection for localized Russian builds (`Code-RUS.dat`, `Labels/RUS`, `*-RUS.rod`).
+- Single-arch 32-bit NSIS extraction (`VCDS.exe` in addition to `VCDS-32.exe`) with stale binary cleanup.
 
 ### Removed
-- Removed the unused root chroot runtime (`RootShell`, `ChrootScriptBuilder`, `RootSysfsUsbTransport`, `ExecutionBackend.ROOT_CHROOT`, and rootfs path/repair settings) to keep maintenance focused on the non-root Direct Glibc backend.
+- Removed the unused KernelSU root chroot backend to focus maintenance on non-root execution.
 
 ## [0.1.0-alpha.1] - 2026-12-16
 
 ### Added
-- Initial Android application release (**VagWine-Android**, `io.github.trespssr.vagwine`, `versionCode = 1`, `versionName = "0.1.0-alpha.1"`).
-- Non-root Direct Glibc runtime bootstrapper (`arm64-v8a`) running Debian Bookworm slim libraries, `box64-android` (ARM64 Dynarec + Box32), and pinned Kron4ek Wine `11.18-staging-amd64-wow64` (`15f312effe798838d4877a37126509618b3f98759744b37aeda0c6f55875d99a`).
-- Native `LD_PRELOAD` C shims compiled via Debian ARM64 cross-toolchain:
-  - `libvagwine_net_filter.so` to block upstream update domain lookups inside the container unless disabled.
-  - `libvagwine_arm64_compat.so` for Android 16 KB page-size / seccomp compatibility.
-  - `libandroid_hidraw_shim.so` and `hidraw_probe` to bridge Android `UsbDeviceConnection` HID transfers to Wine.
-- Cross-compiled MinGW Win32/Win64 PE D2XX shims (`rt-usb.dll`, `rtus64.dll`, 87 ordinals) paired with `FtdiD2xxBroker` over Android `UsbManager` -> loopback TCP for `0403:FA24`, `0403:FA20`, `0403:FA23`, `0403:FA25`, and `0403:FA30`, including 64 KB client RX prefetch and bulk USB IN draining. Live-tested on an Audi Q5 (`8R`) with `0403:FA24` (`Options -> USB -> Test`, `01-Engine`, `09-Cent. Elect.`, `17-Instruments`, Live Measuring Values, `VC-Scope`, and `LCode`).
-- JNI PTY serial bridge (`libvagwine_pty.so` + `FtdiPtyUsbTransport` using `usb-serial-for-android:3.12.0`) mapping `0403:6001` (and VCP serial fallback) to Wine `COM1` with termios baud, line-coding, DTR, and RTS forwarding `[Untested on vehicle ECUs]`.
-- Non-root HID broker (`HidBrokerUsbTransport`) over a local Unix socket for `0483:A0CB`, `0483:A00F`, and generic USB HID class `0x03` interfaces `[Untested on vehicle ECUs]`.
-- Optional root sysfs backend (`RootSysfsUsbTransport`) supporting Debian ARM64 chroot mounts, `ftdi_sio` `new_id` binding, and `/dev/hidraw*` passthrough `[Untested on vehicle ECUs]`, with root-mode `EACCES`, XKB, and process stream fixes.
-- PE32/PE32+ entry-point page parser computing `BOX64_NODYNAREC` ranges for protected loader executables, `BOX64_DYNAREC_CALLRET=0` default for Win32 SEH stability, plus SAF folder import and NSIS archive extraction.
-- Foreground session service (`VagWineSessionService`), 6-stage headless self-test probe, async buffered diagnostic log writer/exporter (`LogRepository`), and optional Shizuku phantom-process helper.
-- GitHub Actions workflow (`android-apk.yml`) running `shellcheck`, cross-compiled C/MinGW shim builds, unit tests, lint, 16 KB ELF alignment checks, and debug APK builds.
+- Initial Android release (`io.github.trespssr.vagwine`, `versionCode = 1`).
+- Non-root FTDI D2XX bridge (`rt-usb.dll`, `rtus64.dll` -> `FtdiD2xxBroker`, vehicle-tested on an Audi Q5 `8R` with `0403:FA24`), JNI PTY serial bridge (`COM1`), USB-HID broker, PE entry-point parser, foreground session service, 6-stage system check, and GitHub Actions CI (`android-apk.yml`).
 
 ### Known Issues
-- **No native diagnostic protocols:** KWP1281, KWP2000, ISO 9141-2, TP2.0, UDS, and CAN are not implemented natively in Kotlin/C; Windows diagnostic binaries execute under Box64 + Wine 11.18 WoW64.
-- **Auto-Scan over `0403:FA24` awaiting live vehicle re-test:** 64 KB RX prefetch + bulk drain + async logging fixes were added for CAN Gateway TP2.0 timeouts and have not yet been re-tested on the car.
-- **Other USB bridges unverified on live vehicles `[Untested]`:** FTDI VCP serial (`0403:6001` -> `COM1`), STM32 HID (`0483:A0CB` / `A00F`), non-`FA24` FTDI PIDs, and Root Sysfs mode remain untested against physical car ECUs.
-- **Embedded X11 view incomplete `[WIP]`:** `EmbeddedX11Service`, `EmbeddedX11Activity`, and `PrebuiltLorieX11Host` are stubs without a bundled `libXlorie.so`; launching the GUI requires the external `com.termux.x11` (Termux:X11) APK installed alongside VagWine-Android.
-- **Optional PRoot backend incomplete `[WIP]`:** `proot` binary is not bundled in the APK; only Direct Glibc (non-root) and KernelSU chroot (root) runtimes are functional.
-- **Non-Play target SDK constraint & debug signing:** `targetSdk` is pinned to `28` with `extractNativeLibs="true"` so non-root `execve()` inside the app data directory works on Android 12–16 without W^X blocking; CI builds use an ephemeral debug keystore.
+- **No native diagnostic protocols:** All diagnostic protocols run inside user-supplied Windows binaries under Wine.
+- **`0.1.0` Linux/glibc seccomp limit:** Older `0.1.0` releases used a Debian glibc container that exited with code `159` (`SIGSYS`) on Xiaomi/Huawei/MediaTek kernels (superseded by Native Bionic Wine in `0.2.0`).
