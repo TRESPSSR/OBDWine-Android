@@ -321,30 +321,6 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun importAppFolderFromDir(sourceDir: File) {
-        if (!importInProgress.compareAndSet(false, true)) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val s = _settings.value
-            try {
-                runCatching {
-                    importer.importAppFolderFromDir(
-                        context = appContext,
-                        sourceDir = sourceDir,
-                        settings = s,
-                        onLog = { LogRepository.append("import", it) },
-                    )
-                }.onSuccess { ok ->
-                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
-                }.onFailure { err ->
-                    LogRepository.append("import", "Folder import error: ${err.message}")
-                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
-                }
-            } finally {
-                importInProgress.set(false)
-            }
-        }
-    }
-
     fun importLoaderFile(fileUri: Uri) {
         if (!importInProgress.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -363,30 +339,6 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 }.onFailure { err ->
                     LogRepository.append("import", "Helper import error: ${err.message}")
                     VagWineSessionService.updateStatusError("Helper import failed — check Logs")
-                }
-            } finally {
-                importInProgress.set(false)
-            }
-        }
-    }
-
-    fun importAppFolderFromDir(sourceDir: File) {
-        if (!importInProgress.compareAndSet(false, true)) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val s = _settings.value
-            try {
-                runCatching {
-                    importer.importAppFolderFromDir(
-                        context = appContext,
-                        sourceDir = sourceDir,
-                        settings = s,
-                        onLog = { LogRepository.append("import", it) },
-                    )
-                }.onSuccess { ok ->
-                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
-                }.onFailure { err ->
-                    LogRepository.append("import", "Folder import error: ${err.message}")
-                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
                 }
             } finally {
                 importInProgress.set(false)
@@ -420,30 +372,6 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 }.onFailure { err ->
                     LogRepository.append("rootfs", "Archive import error: ${err.message}")
                     VagWineSessionService.updateStatusError("Backup import failed — check Logs")
-                }
-            } finally {
-                importInProgress.set(false)
-            }
-        }
-    }
-
-    fun importAppFolderFromDir(sourceDir: File) {
-        if (!importInProgress.compareAndSet(false, true)) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val s = _settings.value
-            try {
-                runCatching {
-                    importer.importAppFolderFromDir(
-                        context = appContext,
-                        sourceDir = sourceDir,
-                        settings = s,
-                        onLog = { LogRepository.append("import", it) },
-                    )
-                }.onSuccess { ok ->
-                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
-                }.onFailure { err ->
-                    LogRepository.append("import", "Folder import error: ${err.message}")
-                    VagWineSessionService.updateStatusError("Folder import failed — check Logs")
                 }
             } finally {
                 importInProgress.set(false)
