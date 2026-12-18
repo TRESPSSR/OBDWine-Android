@@ -195,7 +195,7 @@ class WineRuntimeUtilsTest {
         )
         assertTrue(
             WineRuntimeUtils.isWineProcessCmdline(
-                cmdline = "C:\\windows\\system32\\services.exe $prefix",
+                cmdline = "C:\\Ross-Tech\\VCDS\\VCDS.exe $prefix",
                 exePath = "/system/bin/app_process64",
                 wineDirPath = wineDir,
                 prefixDirPath = prefix,

@@ -22,6 +22,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Moved local file browser listing, wallpaper checks, and X11 server setup/cleanup onto IO/worker executors (`Dispatchers.IO` / `workerExecutor`) and fixed idle `LogRepository` polling.
 - Removed unused `OfflineHostFilter.kt`, unused WOWBox64 packaging, unused `NODYNAREC` launch wiring, write-only `SessionState` fields, and `.rar` picker / `7zz` UnRAR support.
 
+### Fixed
+- Fixed tar extraction path-traversal sanitization in `WineRuntimeUtils.extractTarStream` so `../` prefixes are never stripped as leading `.` characters.
+
 ## [0.2.0-alpha.9] - 2026-12-18
 
 ### Added

@@ -12,19 +12,20 @@ class FtdiProbeTableTest {
     @Test
     fun matchesAllRossTechAndStandardFtdiIds() {
         val expectedIds = listOf(
-            0x0403 to 0xFA24,
-            0x0403 to 0xFA20,
-            0x0403 to 0xFA30,
-            0x0403 to 0x6001,
+            (0x0403 to 0xFA24) to LaunchMode.SERIAL_HELPER,
+            (0x0403 to 0xFA20) to LaunchMode.SERIAL_HELPER,
+            (0x0403 to 0xFA30) to LaunchMode.SERIAL_HELPER,
+            (0x0403 to 0x6001) to LaunchMode.DIRECT_EXE,
         )
-        for ((vid, pid) in expectedIds) {
+        for ((vidPid, expectedMode) in expectedIds) {
+            val (vid, pid) = vidPid
             assertTrue(
                 "Expected FTDI match for %04x:%04x".format(vid, pid),
                 FtdiPtyUsbTransport.matchesCustomFtdiPid(vid, pid),
             )
             assertTrue(
-                "Expected CableCatalog FTDI serial mode for %04x:%04x".format(vid, pid),
-                CableCatalog.lookup(vid, pid)?.mode == LaunchMode.SERIAL_HELPER,
+                "Expected CableCatalog mode $expectedMode for %04x:%04x".format(vid, pid),
+                CableCatalog.lookup(vid, pid)?.mode == expectedMode,
             )
         }
         val standardFtdiPids = FtdiSerialDriver.getSupportedDevices()[0x0403]?.toSet().orEmpty()

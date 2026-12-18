@@ -426,7 +426,10 @@ object WineRuntimeUtils {
             if (rawName.startsWith("/")) {
                 throw SecurityException("Blocked absolute archive path: ${entry.name}")
             }
-            var relPath = rawName.trimStart('.', '/')
+            var relPath = rawName
+            while (relPath.startsWith("./")) {
+                relPath = relPath.removePrefix("./")
+            }
             if (stripComponents > 0 && relPath.isNotEmpty()) {
                 val parts = relPath.split('/').filter { it.isNotEmpty() }
                 relPath = if (parts.size <= stripComponents) {
@@ -485,11 +488,14 @@ object WineRuntimeUtils {
                     if (rawLink.startsWith("/")) {
                         throw SecurityException("Blocked absolute hardlink target: ${entry.name}")
                     }
+                    val trimmedLink = generateSequence(rawLink) {
+                        if (it.startsWith("./")) it.removePrefix("./") else null
+                    }.last()
                     val linkRel = if (stripComponents > 0) {
-                        val parts = rawLink.trimStart('.', '/').split('/').filter { it.isNotEmpty() }
+                        val parts = trimmedLink.split('/').filter { it.isNotEmpty() }
                         if (parts.size <= stripComponents) "" else parts.drop(stripComponents).joinToString("/")
                     } else {
-                        rawLink.trimStart('.', '/')
+                        trimmedLink
                     }
                     val normLink = if (linkRel.isNotEmpty()) Paths.get(linkRel).normalize() else null
                     if (normLink != null && (normLink.isAbsolute || normLink.startsWith(".."))) {
