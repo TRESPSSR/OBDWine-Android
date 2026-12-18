@@ -14,7 +14,7 @@ android {
         // targetSdk 28 allows execve() from writable app data / nativeLibraryDir without W^X EACCES.
         @Suppress("ExpiredTargetSdkVersion")
         targetSdk = 28
-        versionCode = 10
+        versionCode = 11
         versionName = "0.2.0-alpha.7"
 
         ndk {

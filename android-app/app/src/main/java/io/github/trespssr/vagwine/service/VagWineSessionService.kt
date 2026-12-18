@@ -83,11 +83,16 @@ class VagWineSessionService : Service() {
     private var hidTransport: HidBrokerUsbTransport? = null
     @Volatile
     private var usbHotplugReceiver: BroadcastReceiver? = null
+    private val receiverLock = Any()
+    @Volatile
+    private var serviceDestroyed = false
+    private var latestStartId: Int = 0
     private val sessionGen = AtomicLong(0L)
     private val userRequestedStop = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
+        serviceDestroyed = false
         LogRepository.init(this)
         createNotificationChannel()
     }
@@ -95,6 +100,7 @@ class VagWineSessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         when (intent?.action) {
             ACTION_KILL_SESSION -> handleKillSession()
             ACTION_RUN_PROBE -> handleRunProbe()
@@ -105,7 +111,7 @@ class VagWineSessionService : Service() {
                     startForegroundSession("VagWine service idle")
                     releaseWakeLock()
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopSelfResult(startId)
                 }
             }
         }
@@ -320,26 +326,7 @@ class VagWineSessionService : Service() {
             EmbeddedX11Runtime.persistGeometryPreset(this, settings.geometryPreset)
             EmbeddedX11Runtime.persistWallpaperConfig(this, settings.wallpaperMode)
             publishUsbBanner(usbDevices)
-            unregisterUsbHotplugReceiver()
-            usbHotplugReceiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    val action = intent?.action ?: return
-                    if (action != UsbManager.ACTION_USB_DEVICE_ATTACHED &&
-                        action != UsbManager.ACTION_USB_DEVICE_DETACHED
-                    ) {
-                        return
-                    }
-                    serviceScope.launch {
-                        handleUsbHotplugEvent(action, settings)
-                    }
-                }
-            }.also { receiver ->
-                val filter = IntentFilter().apply {
-                    addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-                    addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-                }
-                ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
-            }
+            registerUsbHotplugReceiver(gen, settings)
             runCatching { x11Host.bringToForeground(this) }
 
             val outcome = engine.launchTargetApp(
@@ -406,9 +393,7 @@ class VagWineSessionService : Service() {
                     )
                     refreshStatusNow(this@VagWineSessionService, settings)
                     activeJob = null
-                    releaseWakeLock()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopServiceIfCurrent(gen)
                 }
             }
         }
@@ -478,9 +463,7 @@ class VagWineSessionService : Service() {
                     if (sessionGen.get() == gen) {
                         refreshStatusNow(this@VagWineSessionService, settings)
                         activeJob = null
-                        releaseWakeLock()
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        stopServiceIfCurrent(gen)
                     }
                 }
             }
@@ -530,9 +513,7 @@ class VagWineSessionService : Service() {
                     )
                 }
                 refreshStatusNow(this@VagWineSessionService, settings)
-                releaseWakeLock()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopServiceIfCurrent(killGen)
             }
         }
     }
@@ -627,10 +608,52 @@ class VagWineSessionService : Service() {
         )
     }
 
-    private fun unregisterUsbHotplugReceiver() {
+    private suspend fun stopServiceIfCurrent(expectedGen: Long) {
+        withContext(Dispatchers.Main.immediate) {
+            if (sessionGen.get() == expectedGen) {
+                releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelfResult(latestStartId)
+            }
+        }
+    }
+
+    private fun registerUsbHotplugReceiver(gen: Long, settings: AppSettings) {
+        synchronized(receiverLock) {
+            if (serviceDestroyed || sessionGen.get() != gen) return
+            unregisterUsbHotplugReceiverLocked()
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val action = intent?.action ?: return
+                    if (action != UsbManager.ACTION_USB_DEVICE_ATTACHED &&
+                        action != UsbManager.ACTION_USB_DEVICE_DETACHED
+                    ) {
+                        return
+                    }
+                    serviceScope.launch {
+                        handleUsbHotplugEvent(action, settings)
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            }
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            usbHotplugReceiver = receiver
+        }
+    }
+
+    private fun unregisterUsbHotplugReceiverLocked() {
         val receiver = usbHotplugReceiver ?: return
         usbHotplugReceiver = null
         runCatching { unregisterReceiver(receiver) }
+    }
+
+    private fun unregisterUsbHotplugReceiver() {
+        synchronized(receiverLock) {
+            unregisterUsbHotplugReceiverLocked()
+        }
     }
 
     private fun stopUsbBridges() {
@@ -687,7 +710,10 @@ class VagWineSessionService : Service() {
     }
 
     override fun onDestroy() {
-        unregisterUsbHotplugReceiver()
+        synchronized(receiverLock) {
+            serviceDestroyed = true
+            unregisterUsbHotplugReceiverLocked()
+        }
         stopUsbBridges()
         releaseWakeLock()
         serviceScope.cancel()
