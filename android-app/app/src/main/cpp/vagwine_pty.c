@@ -267,6 +267,10 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWrite(
     int total = 0;
     while (total < length) {
         ssize_t n = write(fd, bytes + total, (size_t)(length - total));
+        if (n == 0) {
+            if (total == 0) total = -EIO;
+            break;
+        }
         if (n < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -280,12 +284,12 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWrite(
                 struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
                 int pr = poll(&pfd, 1, rem);
                 if (pr < 0 && errno != EINTR) {
-                    total = -errno;
+                    if (total == 0) total = -errno;
                     break;
                 }
                 continue;
             }
-            total = -errno;
+            if (total == 0) total = -errno;
             break;
         }
         total += (int)n;

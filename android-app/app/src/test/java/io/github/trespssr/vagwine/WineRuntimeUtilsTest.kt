@@ -1,48 +1,311 @@
 package io.github.trespssr.vagwine
 
 import io.github.trespssr.vagwine.core.WineRuntimeUtils
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.file.Files
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class WineRuntimeUtilsTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     @Test
     fun recognizesHelperExeVariantsAndExcludesMainOrInstallerExes() {
         assertTrue(WineRuntimeUtils.isHelperExeName("VCDSLoader.exe"))
-        assertTrue(WineRuntimeUtils.isHelperExeName("VCDSLoader_X2.exe"))
-        assertTrue(WineRuntimeUtils.isHelperExeName("VCDSLoader_v9.2.exe"))
-        assertTrue(WineRuntimeUtils.isHelperExeName("VIIPlusLoader_08.exe"))
+        assertTrue(WineRuntimeUtils.isHelperExeName("vcdsloader_v9.2.EXE"))
+        assertTrue(WineRuntimeUtils.isHelperExeName("VIIPlusLoader-08.024.06.exe"))
+        assertTrue(WineRuntimeUtils.isHelperExeName("Loader.exe"))
+
         assertFalse(WineRuntimeUtils.isHelperExeName("VCDS.exe"))
-        assertFalse(WineRuntimeUtils.isHelperExeName("VCDS.exeL"))
-        assertFalse(WineRuntimeUtils.isHelperExeName("VCDS-Release-24.5.0-Installer.exe"))
-        assertFalse(WineRuntimeUtils.isHelperExeName("uninstall.exe"))
+        assertFalse(WineRuntimeUtils.isHelperExeName("VCDS-RUS.exe"))
+        assertFalse(WineRuntimeUtils.isHelperExeName("VCDS-Release-23.3.1-Installer.exe"))
+        assertFalse(WineRuntimeUtils.isHelperExeName("uninst.exe"))
     }
 
     @Test
     fun resolvesSerialAndHidHelperExeVariants() {
-        val root = Files.createTempDirectory("vagwine-helper-test").toFile()
-        try {
-            val prefixDir = File(root, "prefix")
-            val appDir = File(prefixDir, "drive_c/Ross-Tech/VCDS").apply { mkdirs() }
-            File(appDir, "VCDS-Release-24.5.0-Installer.exe").writeText("inst")
-            File(appDir, "VCDS.exe").writeText("main")
-            assertNull(WineRuntimeUtils.findSerialHelperExe(appDir))
+        val root = tempFolder.newFolder("resolve-helper")
+        val prefix = File(root, "prefix")
+        val appDir = File(prefix, "drive_c/Ross-Tech/VCDS").apply { mkdirs() }
 
-            val loaderX2 = File(appDir, "VCDSLoader_X2.exe").apply { writeText("x2") }
-            assertEquals(loaderX2.name, WineRuntimeUtils.findSerialHelperExe(appDir)?.name)
+        val loader = File(appDir, "VCDSLoader_23.exe").apply { writeText("loader") }
+        val hidHelper = File(appDir, "VIIPlusLoader_2025.exe").apply { writeText("vii") }
 
-            val viiDir = File(prefixDir, "drive_c/Program Files (x86)/VIIPlusLoader").apply { mkdirs() }
-            val viiVariant = File(viiDir, "VIIPlusLoader_08.exe").apply { writeText("vii") }
-            assertEquals(viiVariant.name, WineRuntimeUtils.findHidHelperExe(prefixDir, appDir)?.name)
+        assertEquals(loader.absolutePath, WineRuntimeUtils.findSerialHelperExe(appDir)?.absolutePath)
+        assertEquals(hidHelper.absolutePath, WineRuntimeUtils.findHidHelperExe(prefix, appDir)?.absolutePath)
 
-            val exact = File(appDir, "VCDSLoader.exe").apply { writeText("exact") }
-            assertEquals(exact.name, WineRuntimeUtils.findSerialHelperExe(appDir)?.name)
-        } finally {
-            root.deleteRecursively()
+        val unrelatedDir = tempFolder.newFolder("empty-dir")
+        assertNull(WineRuntimeUtils.findSerialHelperExe(unrelatedDir))
+    }
+
+    @Test
+    fun writeBytesAtomicallyIfChangedPreservesOpenFileAndSkipsIdentical() {
+        val dir = tempFolder.newFolder("atomic-write")
+        val target = File(dir, "sample.dll")
+        val initial = byteArrayOf(1, 2, 3, 4)
+
+        assertTrue(WineRuntimeUtils.writeBytesAtomicallyIfChanged(target, initial, executable = true))
+        assertArrayEquals(initial, target.readBytes())
+        assertTrue(target.canExecute())
+
+        assertFalse(WineRuntimeUtils.writeBytesAtomicallyIfChanged(target, initial, executable = true))
+
+        val updated = byteArrayOf(5, 6, 7, 8, 9)
+        assertTrue(WineRuntimeUtils.writeBytesAtomicallyIfChanged(target, updated, executable = false))
+        assertArrayEquals(updated, target.readBytes())
+    }
+
+    @Test
+    fun isWinePrefixReadyRequiresFullSystemRegAndKernel32() {
+        val prefix = tempFolder.newFolder("wine-prefix")
+        assertFalse(WineRuntimeUtils.isWinePrefixReady(prefix))
+
+        val systemReg = File(prefix, "system.reg")
+        systemReg.writeText("short")
+        val k32 = File(prefix, "drive_c/windows/system32/kernel32.dll").apply {
+            parentFile?.mkdirs()
+            writeText("pe64")
         }
+        val wowK32 = File(prefix, "drive_c/windows/syswow64/kernel32.dll").apply {
+            parentFile?.mkdirs()
+            writeText("pe32")
+        }
+        assertFalse(WineRuntimeUtils.isWinePrefixReady(prefix))
+
+        systemReg.writeText("x".repeat(4096))
+        assertTrue(k32.isFile && wowK32.isFile)
+        assertTrue(WineRuntimeUtils.isWinePrefixReady(prefix))
+    }
+
+    @Test
+    fun ensureDosDevicesLinksCreatesAndKeepsDriveSymlinksIdempotently() {
+        val prefix = tempFolder.newFolder("dosdevices-prefix")
+        WineRuntimeUtils.ensureDosDevicesLinks(prefix)
+
+        val driveC = File(prefix, "dosdevices/c:").toPath()
+        val driveZ = File(prefix, "dosdevices/z:").toPath()
+        assertTrue(Files.isSymbolicLink(driveC))
+        assertTrue(Files.isSymbolicLink(driveZ))
+        assertEquals("../drive_c", Files.readSymbolicLink(driveC).toString())
+        assertEquals("/", Files.readSymbolicLink(driveZ).toString())
+
+        WineRuntimeUtils.ensureDosDevicesLinks(prefix)
+        assertEquals("../drive_c", Files.readSymbolicLink(driveC).toString())
+        assertEquals("/", Files.readSymbolicLink(driveZ).toString())
+    }
+
+    @Test
+    fun extractTarArchiveHandlesFilesSymlinksAndHardlinksSafely() {
+        val srcArchive = tempFolder.newFile("sample.tar.gz")
+        val destDir = tempFolder.newFolder("extract-safe")
+
+        FileOutputStream(srcArchive).use { fos ->
+            GzipCompressorOutputStream(fos).use { gz ->
+                TarArchiveOutputStream(gz).use { tos ->
+                    val payload = "hello-wine".toByteArray()
+                    val fileEntry = TarArchiveEntry("bin/tool.sh").apply { size = payload.size.toLong() }
+                    tos.putArchiveEntry(fileEntry)
+                    tos.write(payload)
+                    tos.closeArchiveEntry()
+
+                    val symEntry = TarArchiveEntry("bin/tool-sym", TarArchiveEntry.LF_SYMLINK).apply {
+                        linkName = "tool.sh"
+                    }
+                    tos.putArchiveEntry(symEntry)
+                    tos.closeArchiveEntry()
+
+                    val hardEntry = TarArchiveEntry("bin/tool-hard", TarArchiveEntry.LF_LINK).apply {
+                        linkName = "bin/tool.sh"
+                    }
+                    tos.putArchiveEntry(hardEntry)
+                    tos.closeArchiveEntry()
+                }
+            }
+        }
+
+        WineRuntimeUtils.extractTarArchive(srcArchive, destDir)
+
+        val extracted = File(destDir, "bin/tool.sh")
+        assertTrue(extracted.isFile)
+        assertEquals("hello-wine", extracted.readText())
+        assertTrue(Files.isSymbolicLink(File(destDir, "bin/tool-sym").toPath()))
+        assertEquals("hello-wine", File(destDir, "bin/tool-hard").readText())
+    }
+
+    @Test
+    fun extractTarInputStreamRejectsTraversalAndEscapingSymlinks() {
+        val destA = tempFolder.newFolder("extract-traversal")
+        val traversalTar = buildTarBytes { tos ->
+            val data = "bad".toByteArray()
+            val entry = TarArchiveEntry("../escape.txt").apply { size = data.size.toLong() }
+            tos.putArchiveEntry(entry)
+            tos.write(data)
+            tos.closeArchiveEntry()
+        }
+        try {
+            WineRuntimeUtils.extractTarInputStream(ByteArrayInputStream(traversalTar), "evil.tar", destA)
+            fail("Expected SecurityException for ../ traversal")
+        } catch (_: SecurityException) {
+            // expected
+        }
+
+        val destB = tempFolder.newFolder("extract-sym-escape")
+        val symEscapeTar = buildTarBytes { tos ->
+            val entry = TarArchiveEntry("sub/link", TarArchiveEntry.LF_SYMLINK).apply {
+                linkName = "../../outside"
+            }
+            tos.putArchiveEntry(entry)
+            tos.closeArchiveEntry()
+        }
+        try {
+            WineRuntimeUtils.extractTarInputStream(ByteArrayInputStream(symEscapeTar), "evil-sym.tar", destB)
+            fail("Expected SecurityException for escaping symlink")
+        } catch (_: SecurityException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun isWineProcessCmdlineMatchesOnlyWineProcessesAndNeverAppZygote() {
+        val wineDir = "/data/user/0/io.github.trespssr.vagwine/files/bionic-wine"
+        val prefix = "/data/user/0/io.github.trespssr.vagwine/files/wine-prefix"
+
+        assertTrue(
+            WineRuntimeUtils.isWineProcessCmdline(
+                cmdline = "$wineDir/bin/wine VCDS.exe",
+                exePath = "$wineDir/bin/wine",
+                wineDirPath = wineDir,
+                prefixDirPath = prefix,
+            ),
+        )
+        assertTrue(
+            WineRuntimeUtils.isWineProcessCmdline(
+                cmdline = "C:\\windows\\system32\\services.exe $prefix",
+                exePath = "/system/bin/app_process64",
+                wineDirPath = wineDir,
+                prefixDirPath = prefix,
+            ),
+        )
+        assertFalse(
+            WineRuntimeUtils.isWineProcessCmdline(
+                cmdline = "io.github.trespssr.vagwine:x11",
+                exePath = "/system/bin/app_process64",
+                wineDirPath = wineDir,
+                prefixDirPath = prefix,
+            ),
+        )
+    }
+
+    @Test
+    fun deduplicatePrefixDllsReplacesIdenticalDllsWithSymlinksAndPreservesModifiedFiles() {
+        val root = tempFolder.newFolder("dedup")
+        val wineDir = File(root, "wine")
+        val prefixDir = File(root, "prefix")
+
+        val peDir32 = File(wineDir, "lib/wine/i386-windows").apply { mkdirs() }
+        val syswow = File(prefixDir, "drive_c/windows/syswow64").apply { mkdirs() }
+
+        val sharedBytes = ByteArray(128) { (it and 0xFF).toByte() }
+        File(peDir32, "same.dll").writeBytes(sharedBytes)
+        File(syswow, "same.dll").writeBytes(sharedBytes)
+
+        File(peDir32, "modified.dll").writeBytes(byteArrayOf(1, 2, 3))
+        File(syswow, "modified.dll").writeBytes(byteArrayOf(9, 8, 7))
+
+        val stats = WineRuntimeUtils.deduplicatePrefixDlls(wineDir, prefixDir) {}
+        assertEquals(1, stats.linkedFiles)
+        assertTrue(stats.bytesSaved >= 128L)
+        assertTrue(Files.isSymbolicLink(File(syswow, "same.dll").toPath()))
+        assertFalse(Files.isSymbolicLink(File(syswow, "modified.dll").toPath()))
+    }
+
+    @Test
+    fun extractTarArchiveDetectsGzipByMagicBytesAndOverwritesDanglingSymlinkSafely() {
+        val archive = tempFolder.newFile("magic.bin")
+        val destDir = tempFolder.newFolder("extract-dangling")
+        File(destDir, "file.txt").apply {
+            val linkTarget = File(destDir, "missing-target")
+            Files.createSymbolicLink(toPath(), linkTarget.toPath())
+        }
+
+        FileOutputStream(archive).use { fos ->
+            GzipCompressorOutputStream(fos).use { gz ->
+                TarArchiveOutputStream(gz).use { tos ->
+                    val data = "fresh-content".toByteArray()
+                    val entry = TarArchiveEntry("file.txt").apply { size = data.size.toLong() }
+                    tos.putArchiveEntry(entry)
+                    tos.write(data)
+                    tos.closeArchiveEntry()
+                }
+            }
+        }
+
+        WineRuntimeUtils.extractTarArchive(archive, destDir)
+        val out = File(destDir, "file.txt")
+        assertFalse(Files.isSymbolicLink(out.toPath()))
+        assertEquals("fresh-content", out.readText())
+    }
+
+    @Test
+    fun stageAndRestoreFtdiDllOverrideHandlesOriginalBackupsAndMarkers() {
+        val root = tempFolder.newFolder("ftdi-stage")
+        val appDir = File(root, "app").apply { mkdirs() }
+        val shim = File(root, "shim.dll").apply { writeBytes("SHIM_DLL".toByteArray()) }
+        val original = File(appDir, "rt-usb.dll").apply { writeBytes("GENUINE_DLL".toByteArray()) }
+
+        val backups = mutableListOf<Pair<File, File>>()
+        WineRuntimeUtils.stageFtdiDllOverride(appDir, shim, "rt-usb.dll", backups) {}
+        assertEquals("SHIM_DLL", original.readText())
+        assertEquals("GENUINE_DLL", File(appDir, "rt-usb.dll.vagwine-orig").readText())
+        assertTrue(File(appDir, "rt-usb.dll.vagwine-staged").isFile)
+        assertNotEquals("GENUINE_DLL", original.readText())
+
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir) {}
+        assertEquals("GENUINE_DLL", original.readText())
+        assertFalse(File(appDir, "rt-usb.dll.vagwine-orig").exists())
+        assertFalse(File(appDir, "rt-usb.dll.vagwine-staged").exists())
+
+        // Also verify orphaned staged shim without original is deleted, and marker cleanup works
+        val orphanDll = File(appDir, "rtus64.dll").apply { writeText("ORPHAN_SHIM") }
+        val orphanMarker = File(appDir, "rtus64.dll.vagwine-staged").apply { writeText("1") }
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir) {}
+        assertFalse(orphanDll.exists())
+        assertFalse(orphanMarker.exists())
+
+        val leftoverMarker = File(appDir, "leftover.dll.vagwine-staged").apply { writeText("1") }
+        WineRuntimeUtils.clearFtdiBackupMarkers(appDir)
+        assertFalse(leftoverMarker.exists())
+    }
+
+    @Test
+    fun formatFileSizeFormatsUnitsConsistently() {
+        assertEquals("0 B", WineRuntimeUtils.formatFileSize(0L))
+        assertEquals("512 B", WineRuntimeUtils.formatFileSize(512L))
+        assertEquals("1.5 KB", WineRuntimeUtils.formatFileSize(1536L))
+        assertEquals("2.0 MB", WineRuntimeUtils.formatFileSize(2L * 1024L * 1024L))
+        assertEquals("1.25 GB", WineRuntimeUtils.formatFileSize((1.25 * 1024.0 * 1024.0 * 1024.0).toLong()))
+    }
+
+    private fun buildTarBytes(populate: (TarArchiveOutputStream) -> Unit): ByteArray {
+        val baos = ByteArrayOutputStream()
+        TarArchiveOutputStream(baos).use { tos ->
+            populate(tos)
+        }
+        return baos.toByteArray()
     }
 }

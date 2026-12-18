@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -50,7 +51,7 @@ import java.io.File
 @Composable
 fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     val context = LocalContext.current
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     val settings by viewModel.settings.collectAsState()
     val cables by viewModel.cables.collectAsState()
     val session by viewModel.sessionState.collectAsState()
@@ -251,6 +252,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     }
 
     Scaffold(
+        modifier = Modifier.displayCutoutPadding(),
         topBar = {
             TopAppBar(
                 title = {
@@ -352,6 +354,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
                     onToggleBuiltInFilePicker = viewModel::setUseBuiltInFilePicker,
                     onToggleAllowNet = viewModel::setAllowNet,
+                    onToggleCheckUpdates = viewModel::setCheckUpdatesOnStartup,
                     onRequestIgnoreBatteryOptimizations = {
                         val pkgUri = Uri.parse("package:${context.packageName}")
                         val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)

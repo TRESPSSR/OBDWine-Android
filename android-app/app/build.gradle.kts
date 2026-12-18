@@ -10,12 +10,12 @@ android {
 
     defaultConfig {
         applicationId = "io.github.trespssr.vagwine"
-        minSdk = 26
+        minSdk = 28
         // targetSdk 28 allows execve() from writable app data / nativeLibraryDir without W^X EACCES.
         @Suppress("ExpiredTargetSdkVersion")
         targetSdk = 28
-        versionCode = 14
-        versionName = "0.2.0-alpha.9"
+        versionCode = 15
+        versionName = "0.2.0-alpha.10"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -36,11 +36,41 @@ android {
 
     signingConfigs {
         create("persistent") {
-            val keystorePath = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
-            storeFile = if (keystorePath != null) file(keystorePath) else file("../signing/vagwine-ci-debug.keystore")
-            storePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
-            keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "vagwine"
-            keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
+            val envPath = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+                ?: System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+            val envStorePw = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+            val envAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+            val envKeyPw = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+            val anySet = listOf(envPath, envStorePw, envAlias, envKeyPw).any { it != null }
+            val allSet = listOf(envPath, envStorePw, envAlias, envKeyPw).all { it != null }
+            val requireReleaseKeystore =
+                project.findProperty("requireReleaseKeystore")?.toString()?.toBoolean() == true
+
+            if (anySet && !allSet) {
+                throw GradleException(
+                    "Partial KEYSTORE_* environment variables supplied; provide KEYSTORE_FILE/KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD together.",
+                )
+            }
+            if (requireReleaseKeystore && !allSet) {
+                throw GradleException(
+                    "Release keystore required (-PrequireReleaseKeystore=true) but KEYSTORE_* environment variables are unset.",
+                )
+            }
+            if (allSet) {
+                val ksFile = file(envPath!!)
+                if (!ksFile.isFile) {
+                    throw GradleException("Keystore file not found at: ${ksFile.absolutePath}")
+                }
+                storeFile = ksFile
+                storePassword = envStorePw
+                keyAlias = envAlias
+                keyPassword = envKeyPw
+            } else {
+                storeFile = file("../signing/vagwine-ci-debug.keystore")
+                storePassword = "vagwine-ci-debug"
+                keyAlias = "vagwine"
+                keyPassword = "vagwine-ci-debug"
+            }
         }
     }
 
@@ -124,7 +154,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.graphics.path)
@@ -135,6 +164,5 @@ dependencies {
     implementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}@aar")
 
     testImplementation(libs.junit)
-    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}")
 }

@@ -9,14 +9,12 @@ import org.junit.Test
 
 class ExitCodeClassifierTest {
     @Test
-    fun classifiesWxorXAndX11AndNoDynarec() {
+    fun classifiesWxorXAndX11() {
         val banners = ExitCodeClassifier.classify(
             exitCode = 126,
             recentLogLines = listOf("sh: wine: Permission denied", "XOpenDisplay failed"),
-            appliedNoDynarec = "0xea7c000-0xea7d000",
         )
         val codes = banners.map { it.code }.toSet()
-        assertTrue(codes.contains("NODYNAREC"))
         assertTrue(codes.contains("W_XOR_X_126"))
         assertTrue(codes.contains("X11_DISPLAY"))
         assertEquals(BannerSeverity.ERROR, banners.first { it.code == "W_XOR_X_126" }.severity)
@@ -75,7 +73,6 @@ class ExitCodeClassifierTest {
                 "wine: could not load kernel32.dll, status c0000135",
                 "Process received SIGKILL",
             ),
-            appliedNoDynarec = null,
         )
         assertTrue(banners.none { it.severity != BannerSeverity.INFO })
         assertTrue(banners.none { it.code == "X11_DISPLAY" || it.code == "WINE_PREFIX_53" || it.code == "SIGKILL_137" })
@@ -99,5 +96,37 @@ class ExitCodeClassifierTest {
             ),
         )
         assertEquals(BannerSeverity.ERROR, fromRealSession.single { it.code == "X11_DISPLAY" }.severity)
+    }
+
+    @Test
+    fun suppressesBannersWhenUserStoppedSession() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 137,
+            recentLogLines = listOf("Process received SIGKILL", "XOpenDisplay failed"),
+            userStopped = true,
+        )
+        assertTrue(banners.isEmpty())
+    }
+
+    @Test
+    fun classifiesTimeoutExit124AsError() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 124,
+            recentLogLines = listOf("probe step exited"),
+        )
+        val banner = banners.single { it.code == "TIMEOUT_124" }
+        assertEquals(BannerSeverity.ERROR, banner.severity)
+    }
+
+    @Test
+    fun ignoresBenignServiceDisplayFailures() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf(
+                "003c:err:winediag:nodrv_CreateWindow services.exe: Cannot open display :0",
+                "0044:err:winediag:nodrv_CreateWindow winedevice.exe: Cannot open display :0",
+            ),
+        )
+        assertTrue(banners.none { it.code == "X11_DISPLAY" })
     }
 }

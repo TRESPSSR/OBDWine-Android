@@ -68,6 +68,12 @@ class CableDetectorTest {
         assertEquals(CableType.STM32_HID, fa2e!!.type)
         assertEquals(LaunchMode.DIRECT_EXE, fa2e.mode)
 
+        val fa2f = CableCatalog.lookup(0x0403, 0xFA2F)
+        assertNotNull(fa2f)
+        assertEquals(CableType.STM32_HID, fa2f!!.type)
+        assertEquals(LaunchMode.DIRECT_EXE, fa2f.mode)
+        assertFalse(CableCatalog.isDirectFtdiD2xx(0x0403, 0xFA2F))
+
         val stm5750 = CableCatalog.lookup(0x0483, 0x5750)
         assertNotNull(stm5750)
         assertEquals(CableType.STM32_HID, stm5750!!.type)
@@ -84,20 +90,28 @@ class CableDetectorTest {
             transportSource = TransportSource.USB_MANAGER,
             recommendedMode = LaunchMode.SERIAL_HELPER,
             deviceNode = "/dev/bus/usb/001/003 (needs USB permission)",
+            needsPermission = true,
         )
-        val duplicate = first.copy(deviceNode = "/dev/bus/usb/001/004 (permitted)")
+        val duplicate = first.copy(
+            deviceNode = "/dev/bus/usb/001/004 (permitted)",
+            needsPermission = false,
+        )
         val detector = CableDetector(androidTransport = fakeTransport(listOf(first, duplicate)))
         val detected = detector.detectAll()
         assertEquals(1, detected.size)
         assertTrue(detected[0].deviceNode!!.contains("permitted"))
+        assertFalse(detected[0].needsPermission)
+        assertTrue(first.needsPermission)
     }
 
     @Test
-    fun mapsCh340Cp210xAndGenericFtdiSerialAdaptersWithoutD2xxShim() {
+    fun mapsCh340Cp210xAndGenericFtdiSerialAdaptersToDirectExeWithoutD2xxShim() {
         val genericSerialIds = listOf(
             0x1A86 to 0x7523, // CH340
             0x10C4 to 0xEA60, // CP210x
+            0x0403 to 0x6001, // FT232R
             0x0403 to 0x6010, // FT2232
+            0x0403 to 0x6011, // FT4232H
             0x0403 to 0x6014, // FT232H
             0x0403 to 0x6015, // FT231X
         )
@@ -105,7 +119,7 @@ class CableDetectorTest {
             val spec = CableCatalog.lookup(vid, pid)
             assertNotNull("Expected CableCatalog entry for %04x:%04x".format(vid, pid), spec)
             assertEquals(CableType.FTDI_SERIAL, spec!!.type)
-            assertEquals(LaunchMode.SERIAL_HELPER, spec.mode)
+            assertEquals(LaunchMode.DIRECT_EXE, spec.mode)
             assertFalse(CableCatalog.isDirectFtdiD2xx(vid, pid))
         }
     }

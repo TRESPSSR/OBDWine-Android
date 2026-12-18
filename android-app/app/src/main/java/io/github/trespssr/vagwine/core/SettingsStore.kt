@@ -36,6 +36,7 @@ class SettingsStore(context: Context) {
                 prefs.getString(KEY_LOCALE_MODE, AppLocaleMode.AUTO.id),
             ),
             useBuiltInFilePicker = prefs.getBoolean(KEY_USE_BUILTIN_PICKER, false),
+            checkUpdatesOnStartup = prefs.getBoolean(KEY_CHECK_UPDATES, true),
         )
     }
 
@@ -49,6 +50,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_DIAG_PRESET, settings.diagnosticPreset.id)
             .putString(KEY_LOCALE_MODE, settings.localeMode.id)
             .putBoolean(KEY_USE_BUILTIN_PICKER, settings.useBuiltInFilePicker)
+            .putBoolean(KEY_CHECK_UPDATES, settings.checkUpdatesOnStartup)
             .apply()
     }
 
@@ -77,5 +79,6 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         const val KEY_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
         const val KEY_USE_BUILTIN_PICKER = "use_builtin_file_picker"
+        const val KEY_CHECK_UPDATES = "check_updates_on_startup"
     }
 }

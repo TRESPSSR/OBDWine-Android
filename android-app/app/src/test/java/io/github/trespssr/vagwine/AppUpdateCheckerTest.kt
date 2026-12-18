@@ -128,4 +128,50 @@ class AppUpdateCheckerTest {
         assertNull(update.apkDownloadUrl)
         assertEquals("https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.1", update.releasePageUrl)
     }
+
+    @Test
+    fun stableBuildsSkipPrereleasesAndFullBuildsDoNotFallbackToLeanApk() {
+        val json = """
+            [
+              {
+                "tag_name": "v0.2.1-alpha.1",
+                "name": "Alpha",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.1-alpha.1",
+                "assets": [
+                  {
+                    "name": "VagWine-0.2.1-alpha.1-lean-release.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/VagWine-Android/releases/download/v0.2.1-alpha.1/VagWine-0.2.1-alpha.1-lean-release.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v0.2.1",
+                "name": "Stable Lean Only",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.1",
+                "assets": [
+                  {
+                    "name": "VagWine-0.2.1-lean-release.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/VagWine-Android/releases/download/v0.2.1/VagWine-0.2.1-lean-release.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        // Stable currentVersion defaults includePrereleases=false -> skips v0.2.1-alpha.1 and picks v0.2.1.
+        // bundledRuntime=true must NOT fall back to the -lean-release.apk asset.
+        val updateForFull = AppUpdateChecker.findNewerRelease(
+            releasesJson = json,
+            currentVersion = "0.2.0",
+            bundledRuntime = true,
+        )
+        assertNotNull(updateForFull)
+        assertEquals("v0.2.1", updateForFull!!.tagName)
+        assertNull(updateForFull.apkDownloadUrl)
+        assertNull(updateForFull.apkAssetName)
+    }
 }

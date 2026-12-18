@@ -11,6 +11,7 @@ import android.system.Os
 import android.util.Log
 import com.termux.x11.CmdEntryPoint
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Dedicated `:x11` process host running `libXlorie.so` inside VagWine's own UID.
@@ -20,6 +21,9 @@ import java.io.File
  */
 class EmbeddedX11Service : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val workerExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "x11-svc-worker")
+    }
     private val messenger = Messenger(
         Handler(Looper.getMainLooper()) { msg ->
             handleMessengerMessage(msg)
@@ -78,58 +82,67 @@ class EmbeddedX11Service : Service() {
             return
         }
 
-        val tmpDir = File(tmpDirPath).apply { mkdirs() }
-        val sockDir = File(tmpDir, ".X11-unix").apply { mkdirs() }
-        runCatching { Os.chmod(tmpDir.absolutePath, 0b111_111_111) }
-        runCatching { Os.chmod(sockDir.absolutePath, 0b111_111_111) }
-        runCatching { sockFile.delete() }
-        runCatching { File(tmpDir, ".X$displayNumber-lock").delete() }
-
-        val xkbDir = EmbeddedX11Runtime.resolveOrExtractXkbDir(this) { msg ->
-            Log.i(TAG, msg)
-        }
-        if (xkbDir == null) {
-            Log.e(TAG, "XKB data missing; Xlorie server cannot initialize keyboard layout")
-            EmbeddedX11Runtime.serverStartClaimed.set(false)
-            return
-        }
-
-        runCatching {
-            Os.setenv("TMPDIR", tmpDir.absolutePath, true)
-            Os.setenv("XKB_CONFIG_ROOT", xkbDir.absolutePath, true)
-            if (!customLibPath.isNullOrBlank() && File(customLibPath).isFile) {
-                System.load(customLibPath)
+        workerExecutor.execute {
+            if (stopping) {
+                EmbeddedX11Runtime.serverStartClaimed.set(false)
+                return@execute
             }
-            CmdEntryPoint.ensureLoaded()
-        }.onFailure { err ->
-            Log.e(TAG, "Failed to prepare Xlorie environment: ${err.message}", err)
-            EmbeddedX11Runtime.serverStartClaimed.set(false)
-            return
-        }
+            val tmpDir = File(tmpDirPath).apply { mkdirs() }
+            val sockDir = File(tmpDir, ".X11-unix").apply { mkdirs() }
+            runCatching { Os.chmod(tmpDir.absolutePath, 0b111_111_111) }
+            runCatching { Os.chmod(sockDir.absolutePath, 0b111_111_111) }
+            runCatching { sockFile.delete() }
+            runCatching { File(tmpDir, ".X$displayNumber-lock").delete() }
 
-        mainHandler.post {
-            if (stopping || EmbeddedX11Runtime.serverStarted || EmbeddedX11Runtime.cmdEntryPoint != null) {
-                return@post
+            val xkbDir = EmbeddedX11Runtime.resolveOrExtractXkbDir(this) { msg ->
+                Log.i(TAG, msg)
             }
+            if (xkbDir == null) {
+                Log.e(TAG, "XKB data missing; Xlorie server cannot initialize keyboard layout")
+                EmbeddedX11Runtime.serverStartClaimed.set(false)
+                return@execute
+            }
+
             runCatching {
-                val entry = CmdEntryPoint()
-                val ok = entry.start(arrayOf(":$displayNumber", "-ac"))
-                if (ok) {
-                    EmbeddedX11Runtime.cmdEntryPoint = entry
-                    EmbeddedX11Runtime.activeDisplayNumber = displayNumber
-                    EmbeddedX11Runtime.serverStarted = true
-                    runCatching { NativeX11WindowGuard.start(sockFile.absolutePath) }
-                    Log.i(TAG, "Embedded Xlorie started on :$displayNumber (${sockFile.absolutePath})")
-                    sendBroadcast(
-                        Intent(EmbeddedX11Runtime.ACTION_X11_READY).setPackage(packageName),
-                    )
-                } else {
-                    Log.e(TAG, "CmdEntryPoint.start returned false")
+                Os.setenv("TMPDIR", tmpDir.absolutePath, true)
+                Os.setenv("XKB_CONFIG_ROOT", xkbDir.absolutePath, true)
+                val validCustom = customLibPath?.takeIf { it.isNotBlank() && File(it).isFile }
+                CmdEntryPoint.ensureLoaded(validCustom)
+            }.onFailure { err ->
+                Log.e(TAG, "Failed to prepare Xlorie environment: ${err.message}", err)
+                EmbeddedX11Runtime.serverStartClaimed.set(false)
+                return@execute
+            }
+
+            if (stopping) {
+                EmbeddedX11Runtime.serverStartClaimed.set(false)
+                return@execute
+            }
+
+            mainHandler.post {
+                if (stopping || EmbeddedX11Runtime.serverStarted || EmbeddedX11Runtime.cmdEntryPoint != null) {
+                    return@post
+                }
+                runCatching {
+                    val entry = CmdEntryPoint()
+                    val ok = entry.start(arrayOf(":$displayNumber", "-ac"))
+                    if (ok) {
+                        EmbeddedX11Runtime.cmdEntryPoint = entry
+                        EmbeddedX11Runtime.activeDisplayNumber = displayNumber
+                        EmbeddedX11Runtime.serverStarted = true
+                        runCatching { NativeX11WindowGuard.start(sockFile.absolutePath) }
+                        Log.i(TAG, "Embedded Xlorie started on :$displayNumber (${sockFile.absolutePath})")
+                        sendBroadcast(
+                            Intent(EmbeddedX11Runtime.ACTION_X11_READY).setPackage(packageName),
+                        )
+                    } else {
+                        Log.e(TAG, "CmdEntryPoint.start returned false")
+                        EmbeddedX11Runtime.serverStartClaimed.set(false)
+                    }
+                }.onFailure { err ->
+                    Log.e(TAG, "CmdEntryPoint.start threw: ${err.message}", err)
                     EmbeddedX11Runtime.serverStartClaimed.set(false)
                 }
-            }.onFailure { err ->
-                Log.e(TAG, "CmdEntryPoint.start threw: ${err.message}", err)
-                EmbeddedX11Runtime.serverStartClaimed.set(false)
             }
         }
     }
@@ -137,15 +150,24 @@ class EmbeddedX11Service : Service() {
     private fun stopEmbeddedServer() {
         stopping = true
         val displayNum = EmbeddedX11Runtime.activeDisplayNumber
-        runCatching { NativeX11WindowGuard.stop() }
         EmbeddedX11Runtime.serverStarted = false
         EmbeddedX11Runtime.serverStartClaimed.set(false)
         EmbeddedX11Runtime.cmdEntryPoint = null
-        val tmpDir = File(cacheDir, "tmp")
-        runCatching { File(tmpDir, ".X11-unix/X$displayNum").delete() }
-        runCatching { File(tmpDir, ".X$displayNum-lock").delete() }
-        stopSelf()
-        mainHandler.postDelayed({ System.exit(0) }, 50L)
+        workerExecutor.execute {
+            runCatching { NativeX11WindowGuard.stop() }
+            val tmpDir = File(cacheDir, "tmp")
+            runCatching { File(tmpDir, ".X11-unix/X$displayNum").delete() }
+            runCatching { File(tmpDir, ".X$displayNum-lock").delete() }
+            mainHandler.post {
+                stopSelf()
+                mainHandler.postDelayed({ System.exit(0) }, 50L)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        workerExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     companion object {

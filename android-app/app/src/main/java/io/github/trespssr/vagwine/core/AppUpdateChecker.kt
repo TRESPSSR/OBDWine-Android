@@ -60,6 +60,15 @@ object AppUpdateChecker {
     const val RELEASES_API_URL =
         "https://api.github.com/repos/TRESPSSR/VagWine-Android/releases?per_page=15"
     const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val FAILURE_BACKOFF_MS = 15L * 60L * 1000L
+    private const val MAX_RESPONSE_BYTES = 512 * 1024
+
+    @Volatile
+    private var lastAttemptMs: Long = 0L
+    @Volatile
+    private var lastFailureMs: Long = 0L
+    @Volatile
+    private var cachedState: UpdateCheckState? = null
 
     private val SEMVER_REGEX =
         Regex("""^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$""")
@@ -91,6 +100,7 @@ object AppUpdateChecker {
         releasesJson: String,
         currentVersion: String,
         bundledRuntime: Boolean,
+        includePrereleases: Boolean = parseSemVer(currentVersion)?.preRelease?.isNotEmpty() == true,
     ): AppUpdateInfo? {
         val currentSemVer = parseSemVer(currentVersion) ?: return null
         val root = MiniJsonParser(releasesJson).parseValue() as? List<*> ?: return null
@@ -101,7 +111,10 @@ object AppUpdateChecker {
         for (item in root) {
             val obj = item as? Map<*, *> ?: continue
             if (obj["draft"] == true) continue
+            val isPrerelease = obj["prerelease"] == true
+            if (isPrerelease && !includePrereleases) continue
             val tagName = (obj["tag_name"] as? String)?.trim().orEmpty()
+            if (tagName.startsWith("runtime-", ignoreCase = true)) continue
             val candidateVersion = parseSemVer(tagName) ?: continue
             if (candidateVersion <= currentSemVer) continue
 
@@ -109,7 +122,6 @@ object AppUpdateChecker {
             if (!releasePageUrl.startsWith("https://github.com/")) continue
 
             val releaseTitle = (obj["name"] as? String)?.trim().orEmpty().ifEmpty { tagName }
-            val isPrerelease = obj["prerelease"] == true
             val selectedAsset = selectApkAsset(obj["assets"] as? List<*>, bundledRuntime)
 
             if (bestVersion == null || candidateVersion > bestVersion) {
@@ -145,17 +157,29 @@ object AppUpdateChecker {
         }
         if (apkAssets.isEmpty()) return null
         return if (bundledRuntime) {
-            apkAssets.firstOrNull { it.first.contains("full", ignoreCase = true) }
+            apkAssets.firstOrNull { it.first.contains("-full", ignoreCase = true) || it.first.contains("full-", ignoreCase = true) }
         } else {
-            apkAssets.firstOrNull { it.first.contains("lean", ignoreCase = true) }
+            apkAssets.firstOrNull { it.first.contains("-lean", ignoreCase = true) || it.first.contains("lean-", ignoreCase = true) }
                 ?: apkAssets.firstOrNull { !it.first.contains("full", ignoreCase = true) }
-        } ?: apkAssets.first()
+        }
     }
 
     suspend fun checkForUpdates(
         currentVersion: String,
         bundledRuntime: Boolean,
+        force: Boolean = false,
     ): UpdateCheckState = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val prev = cachedState
+        if (!force && prev != null) {
+            if (prev is UpdateCheckState.Failed && (now - lastFailureMs) < FAILURE_BACKOFF_MS) {
+                return@withContext prev
+            }
+            if (prev !is UpdateCheckState.Failed && (now - lastAttemptMs) < AUTO_CHECK_INTERVAL_MS) {
+                return@withContext prev
+            }
+        }
+        lastAttemptMs = now
         val conn = (URL(RELEASES_API_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8_000
@@ -167,20 +191,40 @@ object AppUpdateChecker {
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
-                return@withContext UpdateCheckState.Failed("HTTP $code")
+                lastFailureMs = now
+                return@withContext UpdateCheckState.Failed("HTTP $code").also { cachedState = it }
             }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val body = readCappedUtf8(conn)
             val newer = findNewerRelease(body, currentVersion, bundledRuntime)
-            if (newer != null) {
+            val state = if (newer != null) {
                 UpdateCheckState.UpdateAvailable(newer)
             } else {
                 UpdateCheckState.UpToDate(currentVersion)
             }
+            cachedState = state
+            state
         } catch (t: Throwable) {
+            lastFailureMs = now
             UpdateCheckState.Failed(t.message?.takeIf { it.isNotBlank() } ?: "Network error")
+                .also { cachedState = it }
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun readCappedUtf8(conn: HttpURLConnection): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        conn.inputStream.use { input ->
+            var total = 0
+            while (total < MAX_RESPONSE_BYTES) {
+                val n = input.read(buf, 0, minOf(buf.size, MAX_RESPONSE_BYTES - total))
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 }
 

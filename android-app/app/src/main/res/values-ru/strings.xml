@@ -83,6 +83,7 @@
     <string name="guide_step3">3. Если вашему кабелю нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
     <string name="guide_step4">4. Сначала подключите кабель к телефону и разрешите доступ, затем подключите к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
     <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить в Настройки -&gt; Расширенные.</string>
+    <string name="guide_safety_note">Важно: поддерживайте напряжение АКБ выше 12,5 В и не отключайте кабель во время кодирования или адаптации.</string>
 
     <!-- Enum labels & descriptions -->
     <string name="mode_auto_title">Авто</string>
@@ -136,7 +137,7 @@
     <string name="settings_wallpaper_custom_none">Изображение ещё не выбрано.</string>
     <string name="settings_wallpaper_choose">Выбрать фото</string>
     <string name="settings_allow_net_title">Разрешить проверку обновлений</string>
-    <string name="settings_allow_net_desc">По умолчанию заблокировано для защиты кабелей. Включайте только для оригинальных адаптеров.</string>
+    <string name="settings_allow_net_desc">По умолчанию блокирует домены обновлений Ross-Tech. Включайте только если вашему оригинальному адаптеру нужна сетевая проверка.</string>
 
     <string name="settings_software_engine_title">Программа и движок</string>
     <string name="settings_storage_used">Занято памяти: %1$d МБ</string>
@@ -204,6 +205,24 @@
     <string name="settings_update_checking">Проверка...</string>
     <string name="settings_update_up_to_date">Установлена последняя версия.</string>
     <string name="settings_update_failed">Ошибка проверки: %1$s</string>
+    <string name="settings_auto_updates_title">Проверять обновления при запуске</string>
+    <string name="settings_auto_updates_desc">Проверяет релизы на GitHub не чаще раза в 24 часа.</string>
+    <string name="settings_safety_title">Безопасность и право</string>
+    <string name="settings_safety_body">Независимая утилита с открытым исходным кодом (GNU GPLv3), не связанная с Ross-Tech, LLC или Volkswagen AG. Не содержит проприетарных программ и label-файлов. Запись кодировок и адаптаций может вывести ЭБУ из строя: следите за напряжением бортсети и сохраняйте исходную кодировку.</string>
+
+    <!-- Diagnostic Banners -->
+    <string name="banner_exec_blocked_title">Не удалось запустить среду Wine</string>
+    <string name="banner_exec_blocked_detail">Android заблокировал запуск бинарного файла движка. Переустановите APK или нажмите «Переустановить» в Настройках.</string>
+    <string name="banner_bg_killed_title">Android остановил сессию в фоне</string>
+    <string name="banner_bg_killed_detail">Система остановила фоновые процессы. Откройте Настройки -&gt; Расширенные -&gt; Разрешить фоновую работу.</string>
+    <string name="banner_clean_exit_title">Сессия завершена</string>
+    <string name="banner_clean_exit_detail">Сессия завершилась в штатном режиме.</string>
+    <string name="banner_timeout_title">Превышено время ожидания</string>
+    <string name="banner_timeout_detail">Проверка Wine или USB не ответила вовремя. Попробуйте нажать «Переустановить» в Настройках.</string>
+    <string name="banner_prefix_incomplete_title">Префикс Wine повреждён</string>
+    <string name="banner_prefix_incomplete_detail">В префиксе отсутствуют базовые системные файлы (kernel32.dll). Откройте Настройки и нажмите «Переустановить» без удаления ваших отчётов.</string>
+    <string name="banner_x11_failed_title">Не удалось подключиться к экрану</string>
+    <string name="banner_x11_failed_detail">Перезапустите встроенный экран с Главной и повторите запуск.</string>
 
     <!-- Built-in File & Folder Browser -->
     <string name="settings_builtin_picker_title">Встроенный выбор файлов</string>

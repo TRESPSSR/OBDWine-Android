@@ -15,6 +15,8 @@ import io.github.trespssr.vagwine.x11.X11Host
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.SecureRandom
+import java.util.Locale
 
 object SixStageProbeRunner {
     suspend fun runNonRootProbe(
@@ -103,15 +105,25 @@ object SixStageProbeRunner {
         stages += ProbeStageResult(3, "Offline Host Filter", s3Ok, s3Detail)
         onLog("[probe] Stage 3 (${if (s3Ok) "PASS" else "FAIL"}): $s3Detail")
 
-        // Stage 4: PE entry-page parser
+        // Stage 4: PE header / entry-point check
         val appDirFile = BionicArm64ecEngine.appDir(context, settings)
-        val realRange = WineRuntimeUtils.resolveNoDynarecForDir(appDirFile)
-        val syntheticRange = PeHeaderParser.parseEntryPage(syntheticPe32Sample())?.box64NoDynarecArg
-        val s4Ok = realRange != null || syntheticRange != null
-        val s4Detail = if (realRange != null) {
-            "Target entry page -> $realRange"
+        val realBinary = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exe")
+            ?: WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exeL")
+            ?: appDirFile.listFiles()?.firstOrNull {
+                it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !WineRuntimeUtils.isInstallerExeName(it.name)
+            }
+        val realPe = realBinary?.let { PeHeaderParser.parseEntryPage(it) }
+        val syntheticPe = PeHeaderParser.parseEntryPage(syntheticPe32Sample())
+        val s4Ok = realPe != null || syntheticPe != null
+        val s4Detail = if (realPe != null && realBinary != null) {
+            val bits = if (realPe.is64Bit) "64-bit" else "32-bit"
+            "${realBinary.name}: $bits entryVa=0x%x".format(Locale.US, realPe.entryVa)
         } else {
-            "Parser verified (synthetic PE32 -> $syntheticRange; install app to inspect binary)"
+            val bits = if (syntheticPe?.is64Bit == true) "64-bit" else "32-bit"
+            "PE parser OK (synthetic $bits entryVa=0x%x; install app to inspect binary)".format(
+                Locale.US,
+                syntheticPe?.entryVa ?: 0L,
+            )
         }
         stages += ProbeStageResult(4, "PE Binary Check", s4Ok, s4Detail)
         onLog("[probe] Stage 4 (${if (s4Ok) "PASS" else "FAIL"}): $s4Detail")
@@ -152,7 +164,7 @@ object SixStageProbeRunner {
         val hidTestSock = File(tmpDir, "vagwine-bionic-hid-probe.sock").absolutePath
         val hidBroker = HidBrokerUsbTransport()
         val ftdi = FtdiPtyUsbTransport()
-        val ftdiD2xx = FtdiD2xxBroker()
+        val ftdiD2xx = FtdiD2xxBroker(ByteArray(16).also { SecureRandom().nextBytes(it) })
         var s6Detail = "USB=$cableSummary"
         var s6Ok = false
 

@@ -62,6 +62,7 @@ data class AppSettings(
     val diagnosticPreset: DiagnosticPreset = DiagnosticPreset.NORMAL,
     val localeMode: AppLocaleMode = AppLocaleMode.AUTO,
     val useBuiltInFilePicker: Boolean = false,
+    val checkUpdatesOnStartup: Boolean = true,
 ) {
     fun effectiveBionicWineDir(context: Context): String = File(context.filesDir, "wine").absolutePath
     fun effectiveBionicPrefixDir(context: Context): String = File(context.filesDir, "wine-prefix").absolutePath

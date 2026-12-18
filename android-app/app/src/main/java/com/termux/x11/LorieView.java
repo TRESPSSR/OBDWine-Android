@@ -47,7 +47,7 @@ public class LorieView extends FrameLayout {
 
     public MainActivity activity;
 
-    private long mNativeContext = 0L;
+    private volatile long mNativeContext = 0L;
     private final Point framebufferSize = new Point(1024, 768);
     private boolean fixedResolution = true;
     private int lastNotifiedFbW = -1;
@@ -62,6 +62,15 @@ public class LorieView extends FrameLayout {
     private float inputSourceHeight = 768f;
     private int obscuredBottom = 0;
     private boolean clipboardSyncEnabled = true;
+    private volatile boolean paused = false;
+
+    public void setPaused(boolean paused) {
+        this.paused = paused;
+        Choreographer.getInstance().removeFrameCallback(cursorPlacer);
+        if (!paused && isAttachedToWindow() && mNativeContext != 0L) {
+            Choreographer.getInstance().postFrameCallback(cursorPlacer);
+        }
+    }
     private long lastClipboardTimestamp = 0L;
     private final ClipboardManager clipboard;
     private final InputMethodManager imm;
@@ -130,6 +139,7 @@ public class LorieView extends FrameLayout {
     private final Choreographer.FrameCallback cursorPlacer = new Choreographer.FrameCallback() {
         @Override
         public void doFrame(long frameTimeNanos) {
+            if (paused) return;
             placeCursor();
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -212,7 +222,9 @@ public class LorieView extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        Choreographer.getInstance().postFrameCallback(cursorPlacer);
+        if (!paused) {
+            Choreographer.getInstance().postFrameCallback(cursorPlacer);
+        }
     }
 
     @Override
@@ -394,9 +406,8 @@ public class LorieView extends FrameLayout {
         if (measuredW <= 0 || measuredH <= 0) return;
 
         if (!fixedResolution) {
-            int availH = Math.max(1, measuredH - obscuredBottom);
             int[] dims = io.github.trespssr.vagwine.x11.LorieSurfaceBridge
-                    .computeFullscreenFramebufferSize(measuredW, availH);
+                    .computeFullscreenFramebufferSize(measuredW, measuredH);
             framebufferSize.set(dims[0], dims[1]);
         }
         int fbW = Math.max(1, framebufferSize.x);
@@ -503,7 +514,20 @@ public class LorieView extends FrameLayout {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
-        if (code != KeyEvent.KEYCODE_UNKNOWN && code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if (code == KeyEvent.KEYCODE_BACK
+                || code == KeyEvent.KEYCODE_VOLUME_UP
+                || code == KeyEvent.KEYCODE_VOLUME_DOWN
+                || code == KeyEvent.KEYCODE_VOLUME_MUTE
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY
+                || code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                || code == KeyEvent.KEYCODE_MEDIA_NEXT
+                || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                || code == KeyEvent.KEYCODE_MEDIA_STOP
+                || code == KeyEvent.KEYCODE_HEADSETHOOK) {
+            return super.dispatchKeyEvent(event);
+        }
+        if (code != KeyEvent.KEYCODE_UNKNOWN) {
             boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
             if (down || event.getAction() == KeyEvent.ACTION_UP) {
                 if (event.getUnicodeChar() > 0 && down && event.getAction() == KeyEvent.ACTION_DOWN
@@ -549,22 +573,28 @@ public class LorieView extends FrameLayout {
 
     @SuppressWarnings("unused")
     void setClipboardText(String text) {
-        if (clipboard != null && text != null) {
-            clipboard.setPrimaryClip(ClipData.newPlainText("VagWine X11", text));
-            lastClipboardTimestamp = System.currentTimeMillis() + 150;
-        }
+        if (text == null) return;
+        MainActivity.handler.post(() -> {
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("VagWine X11", text));
+                lastClipboardTimestamp = System.currentTimeMillis() + 150;
+            }
+        });
     }
 
     @SuppressWarnings("unused")
     void requestClipboard() {
-        ClipDescription desc = clipboardSyncEnabled && clipboard != null ? clipboard.getPrimaryClipDescription() : null;
-        boolean isText = desc != null && (desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)
-                || desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML));
-        CharSequence clip = isText ? clipboard.getText() : null;
-        String text = clip != null ? clip.toString() : "";
-        if (mNativeContext != 0L) {
-            sendClipboardEvent(mNativeContext, text.getBytes(StandardCharsets.UTF_8));
-        }
+        MainActivity.handler.post(() -> {
+            ClipDescription desc = clipboardSyncEnabled && clipboard != null ? clipboard.getPrimaryClipDescription() : null;
+            boolean isText = desc != null && (desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)
+                    || desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML));
+            CharSequence clip = isText ? clipboard.getText() : null;
+            String text = clip != null ? clip.toString() : "";
+            long ctx = mNativeContext;
+            if (ctx != 0L) {
+                sendClipboardEvent(ctx, text.getBytes(StandardCharsets.UTF_8));
+            }
+        });
     }
 
     @SuppressWarnings("unused")

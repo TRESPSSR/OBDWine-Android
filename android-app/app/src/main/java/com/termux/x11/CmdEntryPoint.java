@@ -15,10 +15,18 @@ public class CmdEntryPoint extends Binder {
     private static volatile Listener listener = null;
 
     public static void ensureLoaded() {
+        ensureLoaded(null);
+    }
+
+    public static void ensureLoaded(String customLibPath) {
         if (!libraryLoaded) {
             synchronized (CmdEntryPoint.class) {
                 if (!libraryLoaded) {
-                    System.loadLibrary("Xlorie");
+                    if (customLibPath != null && !customLibPath.isEmpty()) {
+                        System.load(customLibPath);
+                    } else {
+                        System.loadLibrary("Xlorie");
+                    }
                     libraryLoaded = true;
                 }
             }

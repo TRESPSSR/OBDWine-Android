@@ -50,6 +50,9 @@ object FtdiD2xxProtocol {
     const val CMD_WRITE = 0x13
     const val CMD_READ_EE = 0x14
     const val CMD_WAIT_EVENT = 0x15
+    const val CMD_AUTH = 0x1A
+    const val CMD_GET_QUEUE_STATUS = 0x1B
+    const val CMD_SET_TIMEOUTS = 0x1C
 
     private val SUB_INT_ENCODE = intArrayOf(0, 3, 2, 4, 1, 5, 6, 7)
 

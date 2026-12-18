@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,7 +74,7 @@ fun DiagnosticsScreen(
     onSaveFile: (File) -> Unit,
     onDeleteFile: (File) -> Boolean,
 ) {
-    var modeTab by remember { mutableIntStateOf(0) }
+    var modeTab by rememberSaveable { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
@@ -118,6 +119,7 @@ fun DiagnosticsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SessionLogView(
     logLines: List<String>,
@@ -144,15 +146,15 @@ private fun SessionLogView(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Button(
                 onClick = onRunProbe,
                 enabled = !session.isBusy && session.nonRootRuntimeReady,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Text(stringResource(R.string.diag_run_check), maxLines = 1, softWrap = false)
             }
@@ -432,7 +434,7 @@ private fun FilesBrowserView(
         LaunchedEffect(file.absolutePath, refreshNonce) {
             previewLoading = true
             val (decoded, trunc) = withContext(Dispatchers.IO) {
-                AppFilesBrowser.readTextSmart(file)
+                AppFilesBrowser.readTextSmart(file, sandboxRoot = sandboxRoot)
             }
             previewText = decoded
             previewTruncated = trunc
@@ -518,6 +520,7 @@ private fun FilesBrowserView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FileEntryRow(
     entry: BrowserFileEntry,
@@ -563,9 +566,10 @@ private fun FileEntryRow(
                 )
             }
             if (!entry.isDirectory) {
-                Row(
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (entry.isViewableText) {
                         OutlinedButton(

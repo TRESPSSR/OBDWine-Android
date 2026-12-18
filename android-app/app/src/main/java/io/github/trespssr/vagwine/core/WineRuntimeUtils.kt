@@ -2,7 +2,6 @@ package io.github.trespssr.vagwine.core
 
 import android.content.Context
 import android.system.Os
-import io.github.trespssr.vagwine.model.LaunchMode
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.File
@@ -85,11 +84,17 @@ object WineRuntimeUtils {
         return variants.maxByOrNull { it.lastModified() }
     }
 
-    fun resolveNoDynarecForDir(vcdsDir: File): String? {
-        val vcdsBin = findCaseInsensitive(vcdsDir, "VCDS.exe")
-            ?: findCaseInsensitive(vcdsDir, "VCDS.exeL")
-            ?: return null
-        return PeHeaderParser.parseEntryPage(vcdsBin)?.box64NoDynarecArg
+    fun clearFtdiBackupMarkers(targetDir: File) {
+        if (!targetDir.isDirectory) return
+        targetDir.listFiles()?.forEach { file ->
+            if (file.isFile && (
+                    file.name.endsWith(".vagwine-orig", ignoreCase = true) ||
+                        file.name.endsWith(".vagwine-staged", ignoreCase = true)
+                    )
+            ) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     fun stageFtdiDllOverride(
@@ -106,11 +111,25 @@ object WineRuntimeUtils {
         val existing = findCaseInsensitive(targetDir, dllName)
         val targetFile = existing ?: File(targetDir, dllName)
         val backupFile = File(targetDir, "${targetFile.name}.vagwine-orig")
-        if (targetFile.isFile && !backupFile.exists()) {
-            targetFile.copyTo(backupFile, overwrite = false)
+        val markerFile = File(targetDir, "${targetFile.name}.vagwine-staged")
+        if (targetFile.isFile && !backupFile.exists() && !markerFile.exists()) {
+            val tmpBak = File(targetDir, ".${targetFile.name}.${System.nanoTime()}.bak.tmp")
+            try {
+                targetFile.copyTo(tmpBak, overwrite = true)
+                setFileMode(tmpBak, executable = true)
+                if (!tmpBak.renameTo(backupFile)) {
+                    if (!backupFile.exists()) {
+                        tmpBak.copyTo(backupFile, overwrite = false)
+                        setFileMode(backupFile, executable = true)
+                    }
+                    tmpBak.delete()
+                }
+            } finally {
+                if (tmpBak.exists()) tmpBak.delete()
+            }
         }
-        shimDll.copyTo(targetFile, overwrite = true)
-        setFileMode(targetFile, executable = true)
+        runCatching { markerFile.writeText("1", Charsets.UTF_8) }
+        writeBytesAtomicallyIfChanged(targetFile, shimDll.readBytes(), executable = true)
         backups += targetFile to backupFile
         onLog("[usb] Active FTDI D2XX shim -> ${targetFile.name}")
     }
@@ -127,11 +146,41 @@ object WineRuntimeUtils {
             val origName = backup.name.dropLast(".vagwine-orig".length)
             if (origName.isBlank()) continue
             val target = findCaseInsensitive(targetDir, origName) ?: File(targetDir, origName)
-            runCatching {
-                backup.copyTo(target, overwrite = true)
-                setFileMode(target, executable = true)
+            val marker = File(targetDir, "${origName}.vagwine-staged")
+            val restored = runCatching {
+                val tmp = File(targetDir, ".${origName}.${System.nanoTime()}.restore.tmp")
+                try {
+                    backup.copyTo(tmp, overwrite = true)
+                    setFileMode(tmp, executable = true)
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        setFileMode(target, executable = true)
+                        tmp.delete()
+                    }
+                    true
+                } finally {
+                    if (tmp.exists()) tmp.delete()
+                }
+            }.getOrDefault(false)
+            if (restored) {
                 backup.delete()
+                marker.delete()
                 onLog("[usb] Restored original $origName after interrupted session")
+            }
+        }
+
+        val orphanMarkers = targetDir.listFiles()?.filter {
+            it.isFile && it.name.endsWith(".vagwine-staged", ignoreCase = true)
+        }.orEmpty()
+        for (marker in orphanMarkers) {
+            val origName = marker.name.dropLast(".vagwine-staged".length)
+            if (origName.isBlank()) continue
+            val backup = File(targetDir, "${origName}.vagwine-orig")
+            if (!backup.exists()) {
+                val stagedTarget = findCaseInsensitive(targetDir, origName)
+                stagedTarget?.delete()
+                marker.delete()
+                onLog("[usb] Removed orphaned staged shim $origName")
             }
         }
     }
@@ -302,8 +351,20 @@ object WineRuntimeUtils {
         stripComponents: Int = 0,
         onProgress: ((String) -> Unit)? = null,
     ) {
+        FileInputStream(archiveFile).use { fis ->
+            extractTarInputStream(fis, archiveFile.name, destDir, stripComponents, onProgress)
+        }
+    }
+
+    fun extractTarInputStream(
+        rawInput: InputStream,
+        archiveNameHint: String,
+        destDir: File,
+        stripComponents: Int = 0,
+        onProgress: ((String) -> Unit)? = null,
+    ) {
         destDir.mkdirs()
-        BufferedInputStream(FileInputStream(archiveFile), 64 * 1024).use { rawBis ->
+        BufferedInputStream(rawInput, 64 * 1024).use { rawBis ->
             val header = ByteArray(6)
             rawBis.mark(header.size)
             var got = 0
@@ -334,11 +395,11 @@ object WineRuntimeUtils {
                 isXzMagic -> XZCompressorInputStream(rawBis)
                 isZstdMagic -> ZstdCompressorInputStream(rawBis)
                 isGzipMagic -> GzipCompressorInputStream(rawBis)
-                archiveFile.name.endsWith(".tar.xz", ignoreCase = true) ||
-                    archiveFile.name.endsWith(".txz", ignoreCase = true) -> XZCompressorInputStream(rawBis)
-                archiveFile.name.endsWith(".tar.zst", ignoreCase = true) -> ZstdCompressorInputStream(rawBis)
-                archiveFile.name.endsWith(".tar.gz", ignoreCase = true) ||
-                    archiveFile.name.endsWith(".tgz", ignoreCase = true) -> GzipCompressorInputStream(rawBis)
+                archiveNameHint.endsWith(".tar.xz", ignoreCase = true) ||
+                    archiveNameHint.endsWith(".txz", ignoreCase = true) -> XZCompressorInputStream(rawBis)
+                archiveNameHint.endsWith(".tar.zst", ignoreCase = true) -> ZstdCompressorInputStream(rawBis)
+                archiveNameHint.endsWith(".tar.gz", ignoreCase = true) ||
+                    archiveNameHint.endsWith(".tgz", ignoreCase = true) -> GzipCompressorInputStream(rawBis)
                 else -> rawBis
             }
             TarArchiveInputStream(decompressed).use { tais ->
@@ -353,14 +414,19 @@ object WineRuntimeUtils {
         stripComponents: Int,
         onProgress: ((String) -> Unit)? = null,
     ) {
-        val canonicalRoot = destDir.canonicalPath
+        val rootCanonFile = destDir.canonicalFile
+        val canonicalRoot = rootCanonFile.path
         val deferredLinks = ArrayList<Pair<File, String>>()
         val buf = ByteArray(DEFAULT_BUFFER_SIZE)
         var entryCount = 0
 
         var entry: TarArchiveEntry? = tais.nextEntry
         while (entry != null) {
-            var relPath = entry.name.trimStart('.', '/')
+            val rawName = entry.name.replace('\\', '/')
+            if (rawName.startsWith("/")) {
+                throw SecurityException("Blocked absolute archive path: ${entry.name}")
+            }
+            var relPath = rawName.trimStart('.', '/')
             if (stripComponents > 0 && relPath.isNotEmpty()) {
                 val parts = relPath.split('/').filter { it.isNotEmpty() }
                 relPath = if (parts.size <= stripComponents) {
@@ -373,10 +439,22 @@ object WineRuntimeUtils {
                 entry = tais.nextEntry
                 continue
             }
+            val normalizedRel = Paths.get(relPath).normalize()
+            if (normalizedRel.isAbsolute || normalizedRel.startsWith("..")) {
+                throw SecurityException("Blocked archive path traversal: ${entry.name}")
+            }
+            val cleanRel = normalizedRel.toString().replace('\\', '/')
+            if (cleanRel.isEmpty() || cleanRel == ".") {
+                entry = tais.nextEntry
+                continue
+            }
 
-            val outFile = File(destDir, relPath)
+            val outFile = File(rootCanonFile, cleanRel)
             val parentCanon = outFile.parentFile?.canonicalPath ?: canonicalRoot
-            if (parentCanon != canonicalRoot && !parentCanon.startsWith(canonicalRoot + File.separator)) {
+            val outCanon = outFile.canonicalPath
+            if ((parentCanon != canonicalRoot && !parentCanon.startsWith(canonicalRoot + File.separator)) ||
+                (outCanon != canonicalRoot && !outCanon.startsWith(canonicalRoot + File.separator))
+            ) {
                 throw SecurityException("Blocked archive path traversal: ${entry.name}")
             }
 
@@ -385,6 +463,14 @@ object WineRuntimeUtils {
                     outFile.mkdirs()
                 }
                 entry.isSymbolicLink -> {
+                    val linkTarget = entry.linkName
+                    if (linkTarget.startsWith("/") || linkTarget.startsWith("\\")) {
+                        throw SecurityException("Blocked absolute symlink target: ${entry.name} -> $linkTarget")
+                    }
+                    val targetCanon = File(outFile.parentFile ?: rootCanonFile, linkTarget).canonicalPath
+                    if (targetCanon != canonicalRoot && !targetCanon.startsWith(canonicalRoot + File.separator)) {
+                        throw SecurityException("Blocked symlink escape: ${entry.name} -> $linkTarget")
+                    }
                     outFile.parentFile?.mkdirs()
                     val outPath = outFile.toPath()
                     if (Files.isSymbolicLink(outPath)) {
@@ -392,17 +478,26 @@ object WineRuntimeUtils {
                     } else if (outFile.exists()) {
                         outFile.deleteRecursively()
                     }
-                    createSymlink(outFile, entry.linkName)
+                    createSymlink(outFile, linkTarget)
                 }
                 entry.isLink -> {
+                    val rawLink = entry.linkName.replace('\\', '/')
+                    if (rawLink.startsWith("/")) {
+                        throw SecurityException("Blocked absolute hardlink target: ${entry.name}")
+                    }
                     val linkRel = if (stripComponents > 0) {
-                        val parts = entry.linkName.trimStart('.', '/').split('/').filter { it.isNotEmpty() }
+                        val parts = rawLink.trimStart('.', '/').split('/').filter { it.isNotEmpty() }
                         if (parts.size <= stripComponents) "" else parts.drop(stripComponents).joinToString("/")
                     } else {
-                        entry.linkName.trimStart('.', '/')
+                        rawLink.trimStart('.', '/')
                     }
-                    if (linkRel.isNotEmpty()) {
-                        deferredLinks += outFile to linkRel
+                    val normLink = if (linkRel.isNotEmpty()) Paths.get(linkRel).normalize() else null
+                    if (normLink != null && (normLink.isAbsolute || normLink.startsWith(".."))) {
+                        throw SecurityException("Blocked hardlink traversal: ${entry.name}")
+                    }
+                    val cleanLink = normLink?.toString()?.replace('\\', '/') ?: ""
+                    if (cleanLink.isNotEmpty() && cleanLink != ".") {
+                        deferredLinks += outFile to cleanLink
                     }
                 }
                 entry.isFile -> {
@@ -418,9 +513,9 @@ object WineRuntimeUtils {
                     }
                     val mode = entry.mode and 0b111_111_111
                     val executable = (mode and 0b001_000_000) != 0 ||
-                        relPath.startsWith("bin/") ||
-                        relPath.endsWith(".so") ||
-                        relPath.contains(".so.")
+                        cleanRel.startsWith("bin/") ||
+                        cleanRel.endsWith(".so") ||
+                        cleanRel.contains(".so.")
                     setFileMode(outFile, executable)
                 }
             }
@@ -433,9 +528,12 @@ object WineRuntimeUtils {
         }
 
         for ((outFile, linkRel) in deferredLinks) {
-            val target = File(destDir, linkRel)
+            val target = File(rootCanonFile, linkRel)
             val targetCanon = target.canonicalPath
-            if (targetCanon != canonicalRoot && !targetCanon.startsWith(canonicalRoot + File.separator)) {
+            val outCanon = outFile.canonicalPath
+            if ((targetCanon != canonicalRoot && !targetCanon.startsWith(canonicalRoot + File.separator)) ||
+                (outCanon != canonicalRoot && !outCanon.startsWith(canonicalRoot + File.separator))
+            ) {
                 continue
             }
             if (!target.exists()) continue
@@ -661,6 +759,13 @@ object WineRuntimeUtils {
         return total
     }
 
-    fun isHelperLaunchMode(mode: LaunchMode): Boolean =
-        mode == LaunchMode.SERIAL_HELPER || mode == LaunchMode.HID_HELPER
+    fun formatFileSize(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+        val gb = mb / 1024.0
+        return String.format(Locale.US, "%.2f GB", gb)
+    }
 }

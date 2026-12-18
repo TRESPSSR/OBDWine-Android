@@ -46,6 +46,7 @@ class AndroidUsbManagerTransport(
                 } else {
                     "${device.deviceName} (needs USB permission)"
                 },
+                needsPermission = !manager.hasPermission(device),
             )
         }
     }
@@ -127,8 +128,9 @@ class AndroidUsbManagerTransport(
         }
 
         fun isHidDevice(device: UsbDevice, spec: io.github.trespssr.vagwine.core.CableSpec? = CableCatalog.lookup(device.vendorId, device.productId)): Boolean {
-            if (hasHidInterface(device) && !hasVendorBulkInterface(device)) return true
-            return spec?.type == CableType.STM32_HID
+            if (spec?.type == CableType.STM32_HID) return true
+            if (spec != null) return false
+            return hasCustomHidInterface(device) && !hasVendorBulkInterface(device)
         }
     }
 }

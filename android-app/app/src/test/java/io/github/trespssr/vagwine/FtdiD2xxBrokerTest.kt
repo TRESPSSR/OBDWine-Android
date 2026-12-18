@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -149,5 +150,32 @@ class FtdiD2xxBrokerTest {
         assertEquals(0, ring.count())
         val evAfterPurge = ring.consumeEvents()
         assertEquals(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS, evAfterPurge)
+    }
+
+    @Test
+    fun ringBufferTracksOverrunDropsAndWaitForSpaceBackpressure() {
+        val ring = FtdiRingBuffer(capacity = 16)
+        ring.append(ByteArray(12) { 1 })
+        assertEquals(4, ring.freeSpace())
+        assertFalse(ring.waitForSpace(needed = 8, timeoutMs = 30))
+
+        // Appending 10 bytes when only 4 are free drops 6 oldest bytes and tracks overrunDrops.
+        ring.append(ByteArray(10) { 2 })
+        assertEquals(6L, ring.overrunDrops.get())
+        assertEquals(16, ring.count())
+
+        assertEquals(0x1A, FtdiD2xxProtocol.CMD_AUTH)
+        assertEquals(0x1B, FtdiD2xxProtocol.CMD_GET_QUEUE_STATUS)
+        assertEquals(0x1C, FtdiD2xxProtocol.CMD_SET_TIMEOUTS)
+
+        val payload = byteArrayOf(0x11, 0x22, 0x33)
+        val resp = FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, payload)
+        val bb = ByteBuffer.wrap(resp).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(FtdiD2xxProtocol.MAGIC, bb.int)
+        assertEquals(FtdiD2xxProtocol.FT_OK, bb.int)
+        assertEquals(payload.size, bb.int)
+        val body = ByteArray(payload.size)
+        bb.get(body)
+        assertArrayEquals(payload, body)
     }
 }

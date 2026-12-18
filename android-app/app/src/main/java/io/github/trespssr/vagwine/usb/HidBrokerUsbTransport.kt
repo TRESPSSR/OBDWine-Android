@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class HidBrokerUsbTransport {
     private val lifecycleLock = Any()
+    private val usbIoLock = Any()
     private val running = AtomicBoolean(false)
     private val readerGen = AtomicInteger(0)
     private val keepaliveGen = AtomicInteger(0)
@@ -59,7 +60,7 @@ class HidBrokerUsbTransport {
     @Volatile
     private var manufacturerName: String = "Android USB"
     @Volatile
-    private var productName: String = "Ross-Tech HEX-V2"
+    private var productName: String = "USB HID Interface"
     @Volatile
     private var serialNumber: String = "0001"
     @Volatile
@@ -207,13 +208,15 @@ class HidBrokerUsbTransport {
             runCatching { req.close() }
         }
         activeRequests.clear()
-        hidInterface?.let { prevIntf -> runCatching { connection?.releaseInterface(prevIntf) } }
-        runCatching { connection?.close() }
-        currentDevice = null
-        hidInterface = null
-        epIn = null
-        epOut = null
-        connection = null
+        synchronized(usbIoLock) {
+            hidInterface?.let { prevIntf -> runCatching { connection?.releaseInterface(prevIntf) } }
+            runCatching { connection?.close() }
+            currentDevice = null
+            hidInterface = null
+            epIn = null
+            epOut = null
+            connection = null
+        }
     }
 
     private fun findInterruptEndpoints(intf: UsbInterface): Pair<UsbEndpoint?, UsbEndpoint?> {
@@ -427,7 +430,10 @@ class HidBrokerUsbTransport {
                 val idleMs = SystemClock.elapsedRealtime() - lastUsbActivityMs
                 if (idleMs >= 25_000L) {
                     val rc = runCatching {
-                        conn.controlTransfer(0x80, 0x00, 0, 0, statusBuf, statusBuf.size, 1000)
+                        synchronized(usbIoLock) {
+                            if (connection !== conn) -1
+                            else conn.controlTransfer(0x80, 0x00, 0, 0, statusBuf, statusBuf.size, 1000)
+                        }
                     }.getOrDefault(-1)
                     if (rc >= 0) {
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
@@ -580,21 +586,34 @@ class HidBrokerUsbTransport {
             return HidBrokerProtocol.encodeRpcResponse(-5) // EIO
         }
         if (usbDebug) onLog(HidBrokerProtocol.formatHexDump("HID OUT", payload))
-        val conn = connection ?: return HidBrokerProtocol.encodeRpcResponse(if (loopbackMode) len else -19)
-        val intf = hidInterface ?: return HidBrokerProtocol.encodeRpcResponse(-19)
-        lastUsbActivityMs = SystemClock.elapsedRealtime()
-        val outEndpoint = epOut
-        val sent = if (outEndpoint != null) {
-            var n = conn.bulkTransfer(outEndpoint, payload, payload.size, 1000)
-            if (n < 0 && running.get()) {
-                runCatching { Thread.sleep(10) }
-                n = conn.bulkTransfer(outEndpoint, payload, payload.size, 1000)
+        val sent = synchronized(usbIoLock) {
+            val conn = connection ?: return@synchronized if (loopbackMode) len else -19
+            val intf = hidInterface ?: return@synchronized -19
+            lastUsbActivityMs = SystemClock.elapsedRealtime()
+            val outEndpoint = epOut
+            if (outEndpoint != null) {
+                val maxPkt = outEndpoint.maxPacketSize.coerceAtLeast(1)
+                var totalSent = 0
+                while (totalSent < payload.size) {
+                    val chunk = minOf(payload.size - totalSent, maxPkt)
+                    var n = conn.bulkTransfer(outEndpoint, payload, totalSent, chunk, 1000)
+                    if (n < 0 && running.get()) {
+                        runCatching { Thread.sleep(10) }
+                        n = conn.bulkTransfer(outEndpoint, payload, totalSent, chunk, 1000)
+                    }
+                    if (n < 0) {
+                        return@synchronized if (totalSent > 0) totalSent else -5
+                    }
+                    totalSent += n
+                    if (n < chunk) break
+                }
+                totalSent
+            } else {
+                val reportId = UsbDescriptorHelper.normalizeControlOutReportId(payload, rdescMeta.usesReportIds)
+                conn.controlTransfer(0x21, 0x09, 0x0200 or reportId, intf.id, payload, payload.size, 1000)
             }
-            n
-        } else {
-            val reportId = UsbDescriptorHelper.normalizeControlOutReportId(payload, rdescMeta.usesReportIds)
-            conn.controlTransfer(0x21, 0x09, 0x0200 or reportId, intf.id, payload, payload.size, 1000)
         }
+        if (sent == -19) return HidBrokerProtocol.encodeRpcResponse(-19)
         return if (sent >= 0) {
             lastUsbActivityMs = SystemClock.elapsedRealtime()
             HidBrokerProtocol.encodeRpcResponse(sent)
@@ -615,19 +634,22 @@ class HidBrokerUsbTransport {
             return HidBrokerProtocol.encodeRpcResponse(-5)
         }
         if (usbDebug) onLog(HidBrokerProtocol.formatHexDump("HID FEAT OUT", payload))
-        val conn = connection ?: return HidBrokerProtocol.encodeRpcResponse(if (loopbackMode) len else -19)
-        val intf = hidInterface ?: return HidBrokerProtocol.encodeRpcResponse(-19)
         val (reportId, wirePayload) = UsbDescriptorHelper.normalizeFeatureOutPayload(payload, rdescMeta)
-        lastUsbActivityMs = SystemClock.elapsedRealtime()
-        val rc = conn.controlTransfer(
-            0x21,
-            0x09,
-            0x0300 or reportId,
-            intf.id,
-            wirePayload,
-            wirePayload.size,
-            1000,
-        )
+        val rc = synchronized(usbIoLock) {
+            val conn = connection ?: return@synchronized if (loopbackMode) len else -19
+            val intf = hidInterface ?: return@synchronized -19
+            lastUsbActivityMs = SystemClock.elapsedRealtime()
+            conn.controlTransfer(
+                0x21,
+                0x09,
+                0x0300 or reportId,
+                intf.id,
+                wirePayload,
+                wirePayload.size,
+                1000,
+            )
+        }
+        if (rc == -19) return HidBrokerProtocol.encodeRpcResponse(-19)
         if (rc >= 0) lastUsbActivityMs = SystemClock.elapsedRealtime()
         return HidBrokerProtocol.encodeRpcResponse(if (rc >= 0) rc else -5)
     }
@@ -644,15 +666,16 @@ class HidBrokerUsbTransport {
         }
         val reportId = if (rdescMeta.usesReportIds) (idBuf[0].toInt() and 0xFF) else 0
         val len = requestedLen.coerceIn(1, 4096)
-        val conn = connection ?: return if (loopbackMode) {
-            HidBrokerProtocol.encodeRpcResponse(len, ByteArray(len))
-        } else {
-            HidBrokerProtocol.encodeRpcResponse(-19)
-        }
-        val intf = hidInterface ?: return HidBrokerProtocol.encodeRpcResponse(-19)
         val buf = ByteArray(len).apply { this[0] = reportId.toByte() }
-        lastUsbActivityMs = SystemClock.elapsedRealtime()
-        val rc = conn.controlTransfer(0xA1, 0x01, 0x0300 or reportId, intf.id, buf, len, 1000)
+        val rc = synchronized(usbIoLock) {
+            if (loopbackMode && connection == null) return@synchronized -2
+            val conn = connection ?: return@synchronized -19
+            val intf = hidInterface ?: return@synchronized -19
+            lastUsbActivityMs = SystemClock.elapsedRealtime()
+            conn.controlTransfer(0xA1, 0x01, 0x0300 or reportId, intf.id, buf, len, 1000)
+        }
+        if (rc == -2) return HidBrokerProtocol.encodeRpcResponse(len, ByteArray(len))
+        if (rc == -19) return HidBrokerProtocol.encodeRpcResponse(-19)
         return if (rc >= 0) {
             lastUsbActivityMs = SystemClock.elapsedRealtime()
             val out = buf.copyOf(rc)
@@ -723,7 +746,7 @@ class HidBrokerUsbTransport {
                 it.interfaceClass == UsbConstants.USB_CLASS_HID && hasInterruptIn(it)
             } ?: interfaces.firstOrNull {
                 it.interfaceClass == UsbConstants.USB_CLASS_HID
-            } ?: interfaces.firstOrNull()
+            }
         }
     }
 }

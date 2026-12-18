@@ -1,6 +1,6 @@
 # VagWine
 
-> ⚠️ **STATUS: ALPHA (`v0.2.0-alpha.9`)** — Active field-testing build. No guarantees. Expect UI rough edges and incomplete support on untested USB adapters or phone kernels.
+> ⚠️ **STATUS: ALPHA (`v0.2.0-alpha.10`)** — Active field-testing build. No guarantees. Expect UI rough edges and incomplete support on untested USB adapters or phone kernels.
 
 **VagWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
 
@@ -18,7 +18,7 @@
 
 ```
 +-------------------------------------------------------------------+
-| VagWine APK (single UID, Android 8.0+ / API 26, arm64-v8a)        |
+| VagWine APK (single UID, Android 9.0+ / API 28, arm64-v8a)        |
 |                                                                   |
 |  Kotlin UI (Material You)  <-->  VagWineSessionService (USB FGS)  |
 |        |                                   |                      |
@@ -43,24 +43,25 @@
 - **Patched FEXCore (`fex-patches/`):** Only Windows PE x86/x64 instructions are translated via `libwow64fex.dll` (32-bit) and `libarm64ecfex.dll` (64-bit). Includes `#DE` integer divide-by-zero forwarding (`EXCEPTION_INT_DIVIDE_BY_ZERO`) for Win32 SEH dispatch and nonfatal config fallback.
 - **Embedded X11 (`libXlorie.so`):** Runs in a `:x11` process inside the same app UID alongside the foreground service, exposing a Unix `X0` socket to Wine with touch/trackpad switching, right-click, window switcher, hold-drag positioning, virtual keyboard, and pinch-zoom reset.
 - **Direct USB-OTG passthrough (`UsbManager`):** Avoids `/dev/hidraw*` and `/dev/ttyUSB*` SELinux denials via three userspace bridges:
-  - **FTDI D2XX bridge (`FtdiD2xxBroker` + `rt-usb.dll` / `rtus64.dll`):** Bridges `0403:FA20/FA23/FA24/FA25/FA30` bulk endpoints over `127.0.0.1` TCP with 64 KB RX prefetch and bulk IN draining.
-  - **USB-Serial PTY bridge (`FtdiPtyUsbTransport` + `libvagwine_pty.so`):** Bridges VCP serial adapters via `usb-serial-for-android` (`3.12.0`) and a JNI pseudo-terminal mapped to Wine `COM1` with baud, parity, stop-bit, DTR, and RTS forwarding.
-  - **USB-HID bridge (`HidBrokerUsbTransport` + `wine-bionic-patches/`):** Bridges HID report descriptors and 64-byte interrupt IN/OUT transfers over `$TMPDIR/vcds-hid.sock` directly into native Bionic `winebus.so`.
+  - **FTDI D2XX bridge (`FtdiD2xxBroker` + `rt-usb.dll` / `rtus64.dll`):** Bridges `0403:FA20/FA23/FA24/FA25/FA30` bulk endpoints over `127.0.0.1` TCP with 64 KB RX prefetch, bulk IN draining, per-session 128-bit auth token (`VAGWINE_FTDI_TOKEN`), and automatic backup/restore of original DLLs on teardown.
+  - **USB-Serial PTY bridge (`FtdiPtyUsbTransport` + `libvagwine_pty.so`):** Bridges VCP serial adapters via `usb-serial-for-android` (`3.12.0`) and a JNI pseudo-terminal mapped to Wine `COM1` with baud, parity, stop-bit, DTR, and RTS forwarding (defaults to **Direct EXE** launch mode).
+  - **USB-HID bridge (`HidBrokerUsbTransport` + `wine-bionic-patches/`):** Bridges HID report descriptors and 64-byte interrupt IN/OUT transfers over `$TMPDIR/vcds-hid.sock` directly into native Bionic `winebus.so` (single-device socket per Wine session; swapping HID adapters while running requires relaunching the session).
+- **Wine-level update DNS filter (`VCDS_BLOCK_ROSSTECH=1`):** Default offline filter sinkholes `ross-tech.com`, `*.ross-tech.com`, and `ross-tech.de` inside Wine `ws2_32` / `dnsapi` without modifying `/etc/hosts` (toggleable in Settings for genuine online use).
 
 ---
 
 ## Status & Hardware Support
 
 ### Working
-- **Android 8.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~22.5 MB` lean APK + `~82 MB` SHA-256-verified runtime archive, or `~105 MB` offline full APK), Material You dynamic theme, EN/RU interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
+- **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~22.5 MB` lean APK + `~82 MB` SHA-256-verified runtime archive, or `~105 MB` offline full APK), Material You dynamic theme, EN/RU interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
 - **Fast 32-bit installer unpack (`bin/7zz`):** Extracts 32-bit Windows files directly into `drive_c` without running the Windows GUI setup wizard.
 - **FTDI D2XX cable `0403:FA24` (HEX-USB+CAN):** Vehicle-tested on an Audi Q5 (`8R`) — `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), individual ECU modules (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`. Saving diagnostic logs/scans inside the prefix works and is viewable in the app.
 
 ### Experimental / `[Untested]`
 - **Auto-Scan over `0403:FA24` `[Pending vehicle re-test]`:** 64 KB RX prefetch, bulk IN drain, and non-blocking log writes are included to address CAN Gateway TP2.0 stalls during full Auto-Scan and await live vehicle verification.
 - **Other FTDI D2XX PIDs (`0403:FA20`, `0403:FA23`, `0403:FA25`, `0403:FA30`) `[Untested]`**
-- **VCP USB-Serial adapters (`COM1`) `[Untested]`:** FTDI `0403:6001` / `6010` / `6014` / `6015`, WCH `CH340/CH341/CH9102` (`1A86:7523`, `5523`, `55D4`), Silicon Labs `CP210x/CP2105` (`10C4:EA60`, `EA70`).
-- **USB-HID adapters (`0483:A0CB`, `0483:A00F`, `0483:5750`, `0403:FA2E`, USB HID class `0x03`) `[Untested on vehicles]`:** Verified with loopback HID probing and USB keepalive handling; not yet field-tested on a live car or physical STM32 adapter.
+- **VCP USB-Serial adapters (`COM1`) `[Untested]`:** FTDI `0403:6001` / `6010` / `6011` / `6014` / `6015`, WCH `CH340/CH341/CH9102` (`1A86:7523`, `5523`, `55D4`), Silicon Labs `CP210x/CP2105` (`10C4:EA60`, `EA70`).
+- **USB-HID adapters (`0483:A0CB`, `0483:A00F`, `0483:5750`, `0403:FA2E`, `0403:FA2F`, USB HID class `0x03`) `[Untested on vehicles]`:** Verified with loopback HID probing and USB keepalive handling; not yet field-tested on a live car or physical STM32 adapter.
 - **Genuine signed binaries with unsigned D2XX shim `[Untested]`:** Unmodified signed Windows executables that check Authenticode (`WinVerifyTrust`) on `RT-USB.dll` may reject the unsigned bridge DLL over D2XX.
 
 ### Not Included
@@ -70,7 +71,7 @@
 
 ## Requirements & Setup Notes
 
-- **Phone / Head Unit:** 64-bit ARM (`arm64-v8a`), Android 8.0+ (`minSdk = 26`, `targetSdk = 28`). Tested live on Google Pixel 8 Pro (Android 14–16). Root is not required.
+- **Phone / Head Unit:** 64-bit ARM (`arm64-v8a`), Android 9.0+ (`minSdk = 28`, `targetSdk = 28`). Tested live on Google Pixel 8 Pro (Android 14–16). Root is not required.
 - **Cable plug order (FTDI adapters):** Plug the USB-OTG adapter into the phone first and accept Android's USB permission dialog, then connect to the vehicle OBD-II socket (ignition ON).
 - **OEM background & OTG notes:**
   - **Android head units (FYT/Teyes/TS10) / Xiaomi / Huawei:** Set VagWine battery usage to **Unrestricted** (and allow Autostart / pop-up windows where applicable) so the system does not freeze background USB or X11 sessions.
@@ -92,7 +93,7 @@
 
 ### Build from Source
 
-Requires Android SDK Platform 35, Android NDK, `mingw-w64` (`i686-w64-mingw32-gcc`, `x86_64-w64-mingw32-gcc`), `bison`, `ninja`, and `xkb-data` (see [android-apk.yml](.github/workflows/android-apk.yml)):
+Requires **JDK 17**, Android SDK Platform 35, Android NDK, `mingw-w64` (`i686-w64-mingw32-gcc`, `x86_64-w64-mingw32-gcc`), `bison`, `ninja`, and `xkb-data` (see [android-apk.yml](.github/workflows/android-apk.yml)):
 
 ```bash
 git clone https://github.com/TRESPSSR/VagWine-Android.git
@@ -110,3 +111,10 @@ The Wine `11.18` Bionic ARM64EC + FEXCore + `7zz` bundle is built by [build-wine
 ## Contributing
 
 Vehicle/adapter test logs (`Logs -> Share`), bug reports, and pull requests are welcome via GitHub Issues and PRs.
+
+---
+
+## License
+
+- Repository Kotlin, Java, Compose UI, and C shim sources are licensed under the **MIT License** ([`LICENSE`](LICENSE)).
+- Compiled APKs bundle **Termux:X11 (`libXlorie` / `LorieView`)**, licensed under **GPLv3**, so distributed APKs as a whole are licensed under the **GNU General Public License v3.0** ([`COPYING.GPLv3`](COPYING.GPLv3)). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for component notices.

@@ -45,6 +45,7 @@ import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.X11HostResolver
 import io.github.trespssr.vagwine.x11.X11Session
 import java.io.File
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -59,6 +60,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -67,6 +70,8 @@ class VagWineSessionService : Service() {
     private val androidUsbTransport by lazy { AndroidUsbManagerTransport(this) }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeLockLock = Any()
+    private val teardownMutex = Mutex()
     @Volatile
     private var activeJob: Job? = null
     @Volatile
@@ -137,17 +142,21 @@ class VagWineSessionService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(PowerManager::class.java) ?: return
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vagwine:session").apply {
-            setReferenceCounted(false)
-            acquire(6 * 60 * 60 * 1000L)
+        synchronized(wakeLockLock) {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vagwine:session").apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L)
+            }
         }
     }
 
     private fun releaseWakeLock() {
-        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
-        wakeLock = null
+        synchronized(wakeLockLock) {
+            runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+            wakeLock = null
+        }
     }
 
     private fun handleLaunch(installerHostPath: String?) {
@@ -175,9 +184,9 @@ class VagWineSessionService : Service() {
     ) {
         val x11Host = X11HostResolver.resolve()
         var x11Session: X11Session? = null
+        var ftdiSessionTokenHex: String? = null
         var ftdiActive = false
         var hidActive = false
-        var appliedNoDynarec: String? = null
         var rc = 1
         val sessionLogs = ArrayDeque<String>(400)
         fun recordSessionLog(line: String) {
@@ -295,11 +304,13 @@ class VagWineSessionService : Service() {
                     }
                 } else if (isFtdi && !ftdiActive) {
                     if (CableCatalog.isDirectFtdiD2xx(dev.vendorId, dev.productId)) {
-                        val broker = FtdiD2xxBroker()
+                        val token = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                        val broker = FtdiD2xxBroker(token)
                         val port = broker.start(this, dev, settings.diagnosticPreset) { LogRepository.append("usb", it) }
                         if (port != null) {
                             ftdiD2xxBroker = broker
                             ftdiBrokerPort = port
+                            ftdiSessionTokenHex = token.joinToString("") { "%02x".format(it) }
                             ftdiActive = true
                         }
                     } else {
@@ -327,9 +338,6 @@ class VagWineSessionService : Service() {
                 it.copy(
                     status = SessionStatus.RUNNING,
                     activeMode = effectiveMode,
-                    activeX11Backend = x11Session.backendName,
-                    ftdiBridgeActive = ftdiActive,
-                    hidBridgeActive = hidActive,
                     statusMessage = "Running ${effectiveMode.title}",
                 )
             }
@@ -348,6 +356,7 @@ class VagWineSessionService : Service() {
                 x11SocketDir = x11Session.socketDir,
                 hidSocketPath = if (hidActive) hidSockPath else null,
                 ftdiBrokerPort = ftdiBrokerPort,
+                ftdiSessionTokenHex = ftdiSessionTokenHex,
                 installerExeHostPath = installerHostPath,
                 onProcessStarted = { activeProcess = it },
                 onLog = { line ->
@@ -360,19 +369,21 @@ class VagWineSessionService : Service() {
             if (rc == 137 && userRequestedStop.get()) {
                 rc = 0
             }
-            appliedNoDynarec = outcome.appliedNoDynarec
             val exitLine = "[session] ${engine.engineName} session exited with code $rc"
             recordSessionLog(exitLine)
             LogRepository.append("session", "${engine.engineName} session exited with code $rc")
 
             if (sessionGen.get() == gen) {
-                val banners = ExitCodeClassifier.classify(rc, snapshotSessionLogs(), appliedNoDynarec)
+                val banners = ExitCodeClassifier.classify(
+                    exitCode = rc,
+                    recentLogLines = snapshotSessionLogs(),
+                    context = this@VagWineSessionService,
+                    userStopped = userRequestedStop.get(),
+                )
                 _sessionState.update {
                     it.copy(
                         status = if (rc == 0) SessionStatus.IDLE else SessionStatus.ERROR,
                         activeMode = null,
-                        ftdiBridgeActive = false,
-                        hidBridgeActive = false,
                         diagnosticBanners = banners,
                         statusMessage = if (rc == 0) "Ready" else "Session exited with code $rc",
                     )
@@ -384,7 +395,12 @@ class VagWineSessionService : Service() {
             recordSessionLog("[service] Error: ${t.message}")
             LogRepository.append("service", "Error: ${t.message}")
             if (sessionGen.get() == gen) {
-                val banners = ExitCodeClassifier.classify(rc, snapshotSessionLogs(), appliedNoDynarec)
+                val banners = ExitCodeClassifier.classify(
+                    exitCode = rc,
+                    recentLogLines = snapshotSessionLogs(),
+                    context = this@VagWineSessionService,
+                    userStopped = userRequestedStop.get(),
+                )
                 _sessionState.update {
                     it.copy(
                         status = SessionStatus.ERROR,
@@ -396,21 +412,23 @@ class VagWineSessionService : Service() {
             }
         } finally {
             withContext(NonCancellable) {
-                if (sessionGen.get() == gen) {
-                    unregisterUsbHotplugReceiver()
-                    stopUsbBridges()
-                    publishUsbBanner(emptyList())
-                    val sessionToStop = x11Session ?: activeX11Session
-                    activeX11Session = null
-                    if (sessionToStop != null) {
-                        x11Host.stopDisplay(this@VagWineSessionService, sessionToStop)
+                teardownMutex.withLock {
+                    if (sessionGen.get() == gen) {
+                        unregisterUsbHotplugReceiver()
+                        stopUsbBridges()
+                        publishUsbBanner(emptyList())
+                        val sessionToStop = x11Session ?: activeX11Session
+                        activeX11Session = null
+                        if (sessionToStop != null) {
+                            x11Host.stopDisplay(this@VagWineSessionService, sessionToStop)
+                        }
+                        sendBroadcast(
+                            Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
+                        )
+                        refreshStatusNow(this@VagWineSessionService, settings)
+                        activeJob = null
+                        stopServiceIfCurrent(gen)
                     }
-                    sendBroadcast(
-                        Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
-                    )
-                    refreshStatusNow(this@VagWineSessionService, settings)
-                    activeJob = null
-                    stopServiceIfCurrent(gen)
                 }
             }
         }
@@ -459,7 +477,12 @@ class VagWineSessionService : Service() {
                     },
                 )
                 val allPassed = stages.isNotEmpty() && stages.all { it.passed }
-                val banners = ExitCodeClassifier.classify(if (allPassed) 0 else 1, snapshotProbeLogs(), null)
+                val banners = ExitCodeClassifier.classify(
+                    exitCode = if (allPassed) 0 else 1,
+                    recentLogLines = snapshotProbeLogs(),
+                    context = this@VagWineSessionService,
+                    userStopped = userRequestedStop.get(),
+                )
                 if (sessionGen.get() == gen) {
                     _sessionState.update {
                         it.copy(
@@ -480,7 +503,12 @@ class VagWineSessionService : Service() {
                 recordProbeLog("[probe] Probe error: ${t.message}")
                 LogRepository.append("probe", "Probe error: ${t.message}")
                 if (sessionGen.get() == gen) {
-                    val banners = ExitCodeClassifier.classify(1, snapshotProbeLogs(), null)
+                    val banners = ExitCodeClassifier.classify(
+                        exitCode = 1,
+                        recentLogLines = snapshotProbeLogs(),
+                        context = this@VagWineSessionService,
+                        userStopped = userRequestedStop.get(),
+                    )
                     _sessionState.update {
                         it.copy(
                             status = SessionStatus.ERROR,
@@ -519,39 +547,44 @@ class VagWineSessionService : Service() {
             prevProcess?.destroyForcibly()
             prevJob?.cancel()
             withTimeoutOrNull(800L) { prevJob?.join() }
-            unregisterUsbHotplugReceiver()
-            stopUsbBridges()
+            teardownMutex.withLock {
+                unregisterUsbHotplugReceiver()
+                stopUsbBridges()
+                publishUsbBanner(emptyList())
 
-            val killedCount = RuntimeEngineRegistry.forSettings(settings)
-                .stopAllProcesses(this@VagWineSessionService, settings)
-            LogRepository.append("session", "Stopped Wine processes (killed=$killedCount) and USB bridges")
+                val killedCount = RuntimeEngineRegistry.forSettings(settings)
+                    .stopAllProcesses(this@VagWineSessionService, settings)
+                LogRepository.append("session", "Stopped Wine processes (killed=$killedCount) and USB bridges")
 
-            activeX11Session?.let { sess ->
-                X11HostResolver.resolve().stopDisplay(this@VagWineSessionService, sess)
-            }
-            activeX11Session = null
-            sendBroadcast(
-                Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
-            )
-            if (sessionGen.get() == killGen) {
-                _sessionState.update {
-                    it.copy(
-                        status = SessionStatus.IDLE,
-                        activeMode = null,
-                        ftdiBridgeActive = false,
-                        hidBridgeActive = false,
-                        statusMessage = "Session stopped",
-                    )
+                activeX11Session?.let { sess ->
+                    X11HostResolver.resolve().stopDisplay(this@VagWineSessionService, sess)
                 }
-                refreshStatusNow(this@VagWineSessionService, settings)
-                stopServiceIfCurrent(killGen)
+                activeX11Session = null
+                sendBroadcast(
+                    Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
+                )
+                if (sessionGen.get() == killGen) {
+                    _sessionState.update {
+                        it.copy(
+                            status = SessionStatus.IDLE,
+                            activeMode = null,
+                            statusMessage = "Session stopped",
+                        )
+                    }
+                    refreshStatusNow(this@VagWineSessionService, settings)
+                    stopServiceIfCurrent(killGen)
+                }
             }
         }
     }
 
-    private suspend fun handleUsbHotplugEvent(action: String, settings: AppSettings) {
+    private suspend fun handleUsbHotplugEvent(gen: Long, action: String, settings: AppSettings) {
+        if (serviceDestroyed || userRequestedStop.get() || sessionGen.get() != gen) {
+            return
+        }
         val currentDevices = androidUsbTransport.findMatchingUsbDevices()
         if (action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+            if (userRequestedStop.get() || sessionGen.get() != gen) return
             LogRepository.append("usb", "USB cable detached during active session")
             if (currentDevices.none { dev ->
                     val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
@@ -568,12 +601,11 @@ class VagWineSessionService : Service() {
                 hidTransport?.onDeviceDetached { LogRepository.append("usb", it) }
             }
             _sessionState.update {
-                it.copy(
-                    ftdiBridgeActive = (ftdiTransport != null || ftdiD2xxBroker != null) && currentDevices.isNotEmpty(),
-                    hidBridgeActive = hidTransport != null && currentDevices.isNotEmpty(),
-                )
+                it.copy(statusMessage = "Cable detached during active session")
             }
-            publishUsbBanner(currentDevices)
+            if (!userRequestedStop.get() && sessionGen.get() == gen) {
+                publishUsbBanner(currentDevices)
+            }
             return
         }
 
@@ -611,12 +643,6 @@ class VagWineSessionService : Service() {
                         } == true
                     }
                 }
-            }
-            _sessionState.update {
-                it.copy(
-                    ftdiBridgeActive = ftdiTransport != null || ftdiD2xxBroker != null,
-                    hidBridgeActive = hidTransport != null,
-                )
             }
             publishUsbBanner(currentDevices)
         }
@@ -662,7 +688,7 @@ class VagWineSessionService : Service() {
                         return
                     }
                     serviceScope.launch {
-                        handleUsbHotplugEvent(action, settings)
+                        handleUsbHotplugEvent(gen, action, settings)
                     }
                 }
             }
@@ -745,6 +771,8 @@ class VagWineSessionService : Service() {
             serviceDestroyed = true
             unregisterUsbHotplugReceiverLocked()
         }
+        activeProcess?.destroyForcibly()
+        activeProcess = null
         stopUsbBridges()
         releaseWakeLock()
         serviceScope.cancel()
@@ -791,16 +819,12 @@ class VagWineSessionService : Service() {
             settings: AppSettings,
             includeStorageScan: Boolean = true,
         ) = withContext(Dispatchers.IO) {
-            val lorieOk = PrebuiltLorieX11Host.isLoriePackaged(context)
-            val bionicReady = BionicRuntimeBootstrapper.isRuntimeReady(context, settings)
             val engine = RuntimeEngineRegistry.forSettings(settings)
             val nonRootReady = engine.isReady(context, settings)
             val summary = engine.inspectInstall(context, settings)
             _sessionState.update {
                 it.copy(
                     nonRootRuntimeReady = nonRootReady,
-                    bionicRuntimeReady = bionicReady,
-                    lorieLibraryAvailable = lorieOk,
                     installSummary = summary,
                 )
             }

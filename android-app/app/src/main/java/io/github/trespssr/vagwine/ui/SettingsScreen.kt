@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -76,6 +77,7 @@ fun SettingsScreen(
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onToggleBuiltInFilePicker: (Boolean) -> Unit,
     onToggleAllowNet: (Boolean) -> Unit,
+    onToggleCheckUpdates: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimizations: () -> Unit,
     onImportRootfsTarball: () -> Unit,
 ) {
@@ -94,8 +96,8 @@ fun SettingsScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var showGuide by remember { mutableStateOf(false) }
-    var showAdvanced by remember { mutableStateOf(false) }
+    var showGuide by rememberSaveable { mutableStateOf(false) }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
     val install = session.installSummary
     val runtimeReady = session.nonRootRuntimeReady
     val bootstrapping = session.bootstrapProgress != null
@@ -329,7 +331,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Icon(
-                        imageVector = if (showGuide) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        imageVector = if (showGuide) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                         contentDescription = stringResource(
                             if (showGuide) R.string.action_collapse else R.string.action_expand,
                         ),
@@ -372,7 +374,7 @@ fun SettingsScreen(
                         )
                     }
                     Icon(
-                        imageVector = if (showAdvanced) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        imageVector = if (showAdvanced) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                         contentDescription = stringResource(
                             if (showAdvanced) R.string.action_collapse else R.string.action_expand,
                         ),
@@ -556,6 +558,12 @@ fun SettingsScreen(
                     }
                     UpdateCheckState.Idle -> Unit
                 }
+                SettingSwitchRow(
+                    title = stringResource(R.string.settings_auto_updates_title),
+                    subtitle = stringResource(R.string.settings_auto_updates_desc),
+                    checked = settings.checkUpdatesOnStartup,
+                    onCheckedChange = onToggleCheckUpdates,
+                )
                 OutlinedButton(
                     onClick = onCheckForUpdates,
                     enabled = updateState != UpdateCheckState.Checking,
@@ -572,6 +580,26 @@ fun SettingsScreen(
                         softWrap = false,
                     )
                 }
+            }
+        }
+
+        // Safety & Legal Notice
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_safety_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.settings_safety_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

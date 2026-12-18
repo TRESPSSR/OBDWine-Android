@@ -31,6 +31,7 @@ class BionicArm64ecEngineTest {
             x11SocketDir = "/data/user/0/io.github.trespssr.vagwine/cache/x11/.X11-unix",
             hidSocketPath = "${tmpDir.absolutePath}/vcds-hid.sock",
             ftdiBrokerPort = 19001,
+            ftdiSessionTokenHex = "0123456789abcdef0123456789abcdef",
             posixLocale = "ru_RU.UTF-8",
         )
 
@@ -38,7 +39,7 @@ class BionicArm64ecEngineTest {
         assertEquals("libarm64ecfex.dll", env["HODLL64"])
         assertFalse(env.containsKey("BOX64_NODYNAREC"))
         assertFalse(env.containsKey("FEX_ENABLECODECACHINGWIP"))
-        assertEquals("0", env["FEX_HALFBARRIERTSOENABLED"])
+        assertEquals("1", env["FEX_HALFBARRIERTSOENABLED"])
         assertEquals("1", env["FEX_TSOENABLED"])
         assertEquals("1", env["FEX_MULTIBLOCK"])
         assertEquals("${prefixDir.parentFile!!.absolutePath}/fex-cache", env["XDG_CACHE_HOME"])
@@ -47,6 +48,7 @@ class BionicArm64ecEngineTest {
         assertEquals("0", env["VAGWINE_ALLOW_NET"])
         assertEquals("${tmpDir.absolutePath}/vcds-hid.sock", env["VCDS_HID_SOCK"])
         assertEquals("19001", env["VAGWINE_FTDI_PORT"])
+        assertEquals("0123456789abcdef0123456789abcdef", env["VAGWINE_FTDI_TOKEN"])
         assertEquals("unix:/data/user/0/io.github.trespssr.vagwine/cache/x11/.X11-unix/X0", env["DISPLAY"])
         assertEquals("ru_RU.UTF-8", env["VCDS_LOCALE"])
         assertEquals("ru_RU.UTF-8", env["LC_ALL"])

@@ -257,7 +257,7 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     }
 
     size_t bpp_bytes = (size_t)root_bpp / 8u;
-    size_t row_bytes = (size_t)width * bpp_bytes;
+    size_t row_bytes = ((size_t)width * bpp_bytes + 3u) & ~3u;
     size_t max_req_bytes = (size_t)max_req_words * 4u;
     if (max_req_bytes < 4096u) max_req_bytes = 4096u;
     size_t avail_data_bytes = max_req_bytes - 28u;
@@ -332,11 +332,19 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
                 }
             }
         } else {
-            for (size_t i = 0; i < count; i++) {
-                uint32_t argb = (uint32_t)src[i];
-                dst[i * 3u + 0u] = (uint8_t)(argb & 0xFFu);
-                dst[i * 3u + 1u] = (uint8_t)((argb >> 8) & 0xFFu);
-                dst[i * 3u + 2u] = (uint8_t)((argb >> 16) & 0xFFu);
+            for (int row = 0; row < chunk_rows; row++) {
+                uint8_t *dst_row = dst + ((size_t)row * row_bytes);
+                const jint *src_row = src + ((size_t)row * (size_t)width);
+                size_t raw_row = (size_t)width * 3u;
+                if (row_bytes > raw_row) {
+                    memset(dst_row + raw_row, 0, row_bytes - raw_row);
+                }
+                for (int col = 0; col < width; col++) {
+                    uint32_t argb = (uint32_t)src_row[col];
+                    dst_row[(size_t)col * 3u + 0u] = (uint8_t)(argb & 0xFFu);
+                    dst_row[(size_t)col * 3u + 1u] = (uint8_t)((argb >> 8) & 0xFFu);
+                    dst_row[(size_t)col * 3u + 2u] = (uint8_t)((argb >> 16) & 0xFFu);
+                }
             }
         }
 

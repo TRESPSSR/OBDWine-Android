@@ -65,7 +65,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     private val importInProgress = AtomicBoolean(false)
     private val updateCheckInProgress = AtomicBoolean(false)
 
-    private val _hasCustomWallpaper = MutableStateFlow(WallpaperManager.hasCustomWallpaper(appContext))
+    private val _hasCustomWallpaper = MutableStateFlow(false)
     val hasCustomWallpaper: StateFlow<Boolean> = _hasCustomWallpaper.asStateFlow()
 
     private val _updateState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
@@ -87,6 +87,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
+            _hasCustomWallpaper.value = WallpaperManager.hasCustomWallpaper(appContext)
             _cables.value = cableDetector.detectAll()
             VagWineSessionService.refreshStatusNow(appContext, s, includeStorageScan = true)
         }
@@ -178,6 +179,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setLocaleMode(mode: AppLocaleMode) = updateSettings { it.copy(localeMode = mode) }
     fun setDiagnosticPreset(preset: DiagnosticPreset) = updateSettings { it.copy(diagnosticPreset = preset) }
     fun setUseBuiltInFilePicker(enabled: Boolean) = updateSettings { it.copy(useBuiltInFilePicker = enabled) }
+    fun setCheckUpdatesOnStartup(enabled: Boolean) = updateSettings { it.copy(checkUpdatesOnStartup = enabled) }
 
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = _settings.updateAndGet(transform)
@@ -552,6 +554,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
 
     fun checkForUpdates(manual: Boolean) {
         if (!manual) {
+            if (!_settings.value.checkUpdatesOnStartup) return
             val elapsed = System.currentTimeMillis() - settingsStore.getLastUpdateCheckMs()
             if (elapsed < AppUpdateChecker.AUTO_CHECK_INTERVAL_MS) return
         }
@@ -568,6 +571,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 val result = AppUpdateChecker.checkForUpdates(
                     currentVersion = BuildConfig.VERSION_NAME,
                     bundledRuntime = BuildConfig.BUNDLED_RUNTIME,
+                    force = manual,
                 )
                 when (result) {
                     is UpdateCheckState.UpdateAvailable,

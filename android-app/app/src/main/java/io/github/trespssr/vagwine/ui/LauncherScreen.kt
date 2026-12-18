@@ -20,8 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,7 +99,7 @@ fun LauncherScreen(
     val bootstrapping = session.bootstrapProgress != null
     val canEditFiles = runtimeReady && !session.isBusy && !bootstrapping
     val canLaunch = isSetupComplete && !session.isBusy && !bootstrapping
-    val needsUsbPerm = cables.any { (it.deviceNode ?: "").contains("needs USB permission") }
+    val needsUsbPerm = cables.any { it.needsPermission }
     val hasFtdi = cables.any { it.cableType == CableType.FTDI_SERIAL } ||
         settings.launchMode == LaunchMode.SERIAL_HELPER ||
         effectiveMode == LaunchMode.SERIAL_HELPER
@@ -552,7 +553,7 @@ private fun SetupWorkflowView(
     onConvertTo32Bit: () -> Unit,
 ) {
     val install = session.installSummary
-    var showGuide by remember { mutableStateOf(true) }
+    var showGuide by rememberSaveable { mutableStateOf(true) }
 
     Card(
         shape = MaterialTheme.shapes.large,
@@ -717,7 +718,7 @@ private fun SetupWorkflowView(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Icon(
-                    imageVector = if (showGuide) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    imageVector = if (showGuide) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                     contentDescription = stringResource(
                         if (showGuide) R.string.action_collapse else R.string.action_expand,
                     ),
@@ -730,6 +731,11 @@ private fun SetupWorkflowView(
                 Text(text = stringResource(R.string.guide_step3), style = MaterialTheme.typography.bodySmall)
                 Text(text = stringResource(R.string.guide_step4), style = MaterialTheme.typography.bodySmall)
                 Text(text = stringResource(R.string.guide_step5), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = stringResource(R.string.guide_safety_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

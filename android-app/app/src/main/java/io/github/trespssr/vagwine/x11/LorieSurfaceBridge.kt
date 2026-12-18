@@ -114,6 +114,12 @@ object LorieSurfaceBridge {
                 targetH = maxOf(640, Math.round(h * 800f / w))
             }
         }
+        val maxDim = 2560
+        if (targetW > maxDim || targetH > maxDim) {
+            val scale = maxDim.toFloat() / maxOf(targetW, targetH).toFloat()
+            targetW = maxOf(2, Math.round(targetW * scale))
+            targetH = maxOf(2, Math.round(targetH * scale))
+        }
         targetW = maxOf(2, (targetW + 1) and 1.inv())
         targetH = maxOf(2, (targetH + 1) and 1.inv())
         return intArrayOf(targetW, targetH)

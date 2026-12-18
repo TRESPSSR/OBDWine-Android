@@ -156,6 +156,14 @@ object WineLocaleManager {
             return false
         }
 
+        val stampFile = File(prefixDir, ".vagwine-locale-stamp")
+        val sysMtime = if (systemReg.isFile) systemReg.lastModified() else 0L
+        val usrMtime = if (userReg.isFile) userReg.lastModified() else 0L
+        val expectedStamp = "${resolved.useCyrillic}|$sysMtime|$usrMtime"
+        if (stampFile.isFile && runCatching { stampFile.readText(Charsets.UTF_8).trim() == expectedStamp }.getOrDefault(false)) {
+            return false
+        }
+
         val origSystem = if (systemReg.isFile) systemReg.readText(Charsets.UTF_8) else null
         val origUser = if (userReg.isFile) userReg.readText(Charsets.UTF_8) else null
 
@@ -166,6 +174,7 @@ object WineLocaleManager {
         val userChanged = origUser != null && nextUser != null && nextUser != origUser
 
         if (!systemChanged && !userChanged) {
+            runCatching { stampFile.writeText(expectedStamp, Charsets.UTF_8) }
             return false
         }
 
@@ -176,6 +185,12 @@ object WineLocaleManager {
         }
         if (userChanged) {
             writeTextPreservingMode(userReg, nextUser!!)
+        }
+
+        val postSysMtime = if (systemReg.isFile) systemReg.lastModified() else 0L
+        val postUsrMtime = if (userReg.isFile) userReg.lastModified() else 0L
+        runCatching {
+            stampFile.writeText("${resolved.useCyrillic}|$postSysMtime|$postUsrMtime", Charsets.UTF_8)
         }
 
         val cpLabel = if (resolved.useCyrillic) "CP1251/0419" else "CP1252/0409"

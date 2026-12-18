@@ -89,6 +89,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         x11SocketDir: String = "",
         hidSocketPath: String? = null,
         ftdiBrokerPort: Int? = null,
+        ftdiSessionTokenHex: String? = null,
         extraOverrides: String? = null,
         posixLocale: String = "C.UTF-8",
         fontConfigFile: File = File(tmpDir, "vcds-fonts.conf"),
@@ -127,6 +128,9 @@ object BionicArm64ecEngine : RuntimeEngine {
         }
         if (ftdiBrokerPort != null && ftdiBrokerPort > 0) {
             env["VAGWINE_FTDI_PORT"] = ftdiBrokerPort.toString()
+            if (!ftdiSessionTokenHex.isNullOrBlank()) {
+                env["VAGWINE_FTDI_TOKEN"] = ftdiSessionTokenHex
+            }
             env["VAGWINE_FTDI_DEBUG"] = if (settings.diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL) "1" else "0"
         }
 
@@ -147,7 +151,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         env["XDG_CACHE_HOME"] = fexCache.absolutePath
         env["FEX_MULTIBLOCK"] = "1"
         env["FEX_TSOENABLED"] = "1"
-        env["FEX_HALFBARRIERTSOENABLED"] = "0"
+        env["FEX_HALFBARRIERTSOENABLED"] = "1"
         if (settings.diagnosticPreset == DiagnosticPreset.LOADER_CRASH) {
             env["FEX_OUTPUTLOG"] = "stderr"
         }
@@ -164,7 +168,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         x11SocketDir: String,
         hidSocketPath: String?,
         ftdiBrokerPort: Int?,
-        noDynarecRange: String?,
+        ftdiSessionTokenHex: String?,
         extraOverrides: String?,
         posixLocale: String,
         timeoutMs: Long,
@@ -176,9 +180,10 @@ object BionicArm64ecEngine : RuntimeEngine {
         wineArgs = wineArgs,
         workingDir = workingDir,
         displayNumber = displayNumber,
-        x11SocketDir = x11SocketDir,
+        x11SocketDir = x1SocketDir,
         hidSocketPath = hidSocketPath,
         ftdiBrokerPort = ftdiBrokerPort,
+        ftdiSessionTokenHex = ftdiSessionTokenHex,
         extraOverrides = extraOverrides,
         posixLocale = posixLocale,
         wineDebugOverride = null,
@@ -196,6 +201,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         x11SocketDir: String = "",
         hidSocketPath: String? = null,
         ftdiBrokerPort: Int? = null,
+        ftdiSessionTokenHex: String? = null,
         extraOverrides: String? = null,
         posixLocale: String = "C.UTF-8",
         wineDebugOverride: String? = null,
@@ -235,6 +241,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 x11SocketDir = x11SocketDir,
                 hidSocketPath = hidSocketPath,
                 ftdiBrokerPort = ftdiBrokerPort,
+                ftdiSessionTokenHex = ftdiSessionTokenHex,
                 extraOverrides = extraOverrides,
                 posixLocale = posixLocale,
                 fontConfigFile = fontConf,
@@ -252,6 +259,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         x11SocketDir: String,
         hidSocketPath: String?,
         ftdiBrokerPort: Int?,
+        ftdiSessionTokenHex: String?,
         installerExeHostPath: String?,
         onProcessStarted: (Process) -> Unit,
         onLog: (String) -> Unit,
@@ -273,9 +281,13 @@ object BionicArm64ecEngine : RuntimeEngine {
             WineRuntimeUtils.cleanupDownloadCache(context, onLog)
         }
         val appDir = BionicRuntimeBootstrapper.resolveVcdsDir(context, settings)
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, onLog)
+        cleanupOrphanTempExeMarker(appDir)
 
         var tempLink: File? = null
+        var tempLinkMarker: File? = null
         val swappedDllBackups = mutableListOf<Pair<File, File>>()
+        var dllDirForRestore: File = appDir
         try {
             val targetExe: File = if (!installerExeHostPath.isNullOrBlank() && File(installerExeHostPath).isFile) {
                 File(installerExeHostPath)
@@ -293,12 +305,15 @@ object BionicArm64ecEngine : RuntimeEngine {
                     ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exeL")
                     ?: run {
                         onLog("[bionic] ERROR: No target executable or helper found inside ${appDir.absolutePath}")
-                        return DirectLaunchOutcome(1, null)
+                        return DirectLaunchOutcome(1)
                     }
 
                 if (chosen.name.equals("VCDS.exeL", ignoreCase = true)) {
                     val plainExe = File(chosen.parentFile, "VCDS.exe")
+                    val marker = File(chosen.parentFile, ".vagwine-temp-exe")
                     if (!plainExe.exists()) {
+                        runCatching { marker.writeText("1", Charsets.UTF_8) }
+                        tempLinkMarker = marker
                         runCatching {
                             Os.link(chosen.absolutePath, plainExe.absolutePath)
                         }.onFailure {
@@ -330,7 +345,11 @@ object BionicArm64ecEngine : RuntimeEngine {
 
             BionicRuntimeBootstrapper.extractShims(context, wineDir)
             val dllDir = targetExe.parentFile ?: appDir
-            WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDir, onLog)
+            dllDirForRestore = dllDir
+            if (dllDir.canonicalPath != appDir.canonicalPath) {
+                WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDir, onLog)
+                cleanupOrphanTempExeMarker(dllDir)
+            }
             val resolvedLocale = WineLocaleManager.resolveEffectiveLocale(
                 mode = settings.localeMode,
                 appDir = dllDir,
@@ -399,25 +418,31 @@ object BionicArm64ecEngine : RuntimeEngine {
                 x11SocketDir = x11SocketDir,
                 hidSocketPath = hidSocketPath,
                 ftdiBrokerPort = ftdiBrokerPort,
+                ftdiSessionTokenHex = ftdiSessionTokenHex,
                 posixLocale = resolvedLocale.posixLocale,
                 onProcessStarted = onProcessStarted,
                 onLog = onLog,
             )
             waitWineserver(context, settings, 0L, onLog)
-            return DirectLaunchOutcome(rc, null)
+            return DirectLaunchOutcome(rc)
         } finally {
-            for ((targetFile, backupFile) in swappedDllBackups.asReversed()) {
-                runCatching {
-                    if (backupFile.isFile) {
-                        backupFile.copyTo(targetFile, overwrite = true)
-                        backupFile.delete()
-                    } else {
-                        targetFile.delete()
-                    }
-                }
+            if (swappedDllBackups.isNotEmpty()) {
+                WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDirForRestore, onLog)
             }
             tempLink?.let { runCatching { it.delete() } }
+            tempLinkMarker?.let { runCatching { it.delete() } }
         }
+    }
+
+    private fun cleanupOrphanTempExeMarker(dir: File) {
+        if (!dir.isDirectory) return
+        val marker = File(dir, ".vagwine-temp-exe")
+        if (!marker.isFile) return
+        val backupExe = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exeL")
+        if (backupExe?.isFile == true) {
+            WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exe")?.let { runCatching { it.delete() } }
+        }
+        runCatching { marker.delete() }
     }
 
     internal fun waitWineserver(

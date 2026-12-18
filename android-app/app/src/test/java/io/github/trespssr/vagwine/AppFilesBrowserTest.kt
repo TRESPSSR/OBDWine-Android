@@ -75,4 +75,40 @@ class AppFilesBrowserTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `rejects escaping symlinks and protects reg, so, and extensionless binaries from deletion`() {
+        val outer = Files.createTempDirectory("vagwine-outer").toFile()
+        val root = File(outer, "sandbox").apply { mkdirs() }
+        try {
+            val outsideTarget = File(outer, "secret.txt").apply { writeText("secret") }
+            val escapingLink = File(root, "escape.txt")
+            Files.createSymbolicLink(escapingLink.toPath(), outsideTarget.toPath())
+
+            assertFalse(AppFilesBrowser.isInsideSandbox(escapingLink, root))
+
+            val systemReg = File(root, "system.reg").apply { writeText("[reg]") }
+            val sharedLib = File(root, "libfoo.so").apply { writeText("elf") }
+            val versionedLib = File(root, "libfoo.so.1").apply { writeText("elf") }
+            val bareBinary = File(root, "wine").apply { writeText("bin") }
+            val normalLog = File(root, "scan.log").apply { writeText("ok") }
+
+            assertTrue(AppFilesBrowser.isProtectedBinary(systemReg, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(sharedLib, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(versionedLib, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(bareBinary, root))
+            assertFalse(AppFilesBrowser.isProtectedBinary(normalLog, root))
+
+            val entries = AppFilesBrowser.listDirectory(root, root)
+            assertFalse(entries.any { it.name == "escape.txt" })
+            val byName = entries.associateBy { it.name }
+            assertFalse(byName.getValue("system.reg").canDelete)
+            assertFalse(byName.getValue("libfoo.so").canDelete)
+            assertFalse(byName.getValue("libfoo.so.1").canDelete)
+            assertFalse(byName.getValue("wine").canDelete)
+            assertTrue(byName.getValue("scan.log").canDelete)
+        } finally {
+            outer.deleteRecursively()
+        }
+    }
 }

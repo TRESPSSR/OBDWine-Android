@@ -19,10 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,7 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +62,7 @@ enum class LocalPickerKind(
     val extensions: Set<String>?,
 ) {
     INSTALLER_EXE(pickFolder = false, extensions = setOf("exe")),
-    LOADER_EXE(pickFolder = false, extensions = setOf("exe", "zip", "7z", "rar")),
+    LOADER_EXE(pickFolder = false, extensions = setOf("exe", "zip", "7z")),
     APP_FOLDER(pickFolder = true, extensions = null),
     RUNTIME_ARCHIVE(pickFolder = false, extensions = setOf("xz", "tar", "gz", "zst")),
     WALLPAPER_IMAGE(pickFolder = false, extensions = setOf("jpg", "jpeg", "png", "webp")),
@@ -151,27 +151,31 @@ fun LocalFilePickerDialog(
         }
     }
 
-    val entries = remember(activeDir, showAllFiles, kind, refreshTick) {
-        val dir = activeDir ?: return@remember emptyList()
-        val raw = LocalStoragePickerHelper.listEntries(
-            dir = dir,
-            allowedExtensions = kind.extensions,
-            showAllFiles = showAllFiles,
-        )
-        if (kind.pickFolder && !showAllFiles) {
-            // Show subdirectories + readable visual context of files inside so users see what is in the folder
-            raw
-        } else {
-            raw
-        }
-    }
+    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
+    var containsKnownExe by remember { mutableStateOf(false) }
 
-    val containsKnownExe = remember(activeDir, kind, refreshTick) {
-        if (!kind.pickFolder || activeDir == null) {
-            false
-        } else {
-            LocalStoragePickerHelper.folderContainsAppExe(activeDir)
+    LaunchedEffect(activeDir?.absolutePath, showAllFiles, kind, refreshTick) {
+        val dir = activeDir
+        if (dir == null) {
+            entries = emptyList()
+            containsKnownExe = false
+            return@LaunchedEffect
         }
+        val (loadedEntries, hasExe) = withContext(Dispatchers.IO) {
+            val listed = LocalStoragePickerHelper.listEntries(
+                dir = dir,
+                allowedExtensions = kind.extensions,
+                showAllFiles = showAllFiles,
+            )
+            val foundExe = if (kind.pickFolder) {
+                LocalStoragePickerHelper.folderContainsAppExe(dir)
+            } else {
+                false
+            }
+            listed to foundExe
+        }
+        entries = loadedEntries
+        containsKnownExe = hasExe
     }
 
     Dialog(
@@ -289,7 +293,7 @@ fun LocalFilePickerDialog(
                         },
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.ArrowUpward,
+                            painter = painterResource(R.drawable.ic_arrow_upward),
                             contentDescription = stringResource(R.string.files_up),
                         )
                     }
@@ -361,7 +365,9 @@ fun LocalFilePickerDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
-                                        imageVector = if (isDir) Icons.Filled.Folder else Icons.Filled.Description,
+                                        painter = painterResource(
+                                            if (isDir) R.drawable.ic_folder else R.drawable.ic_file,
+                                        ),
                                         contentDescription = null,
                                         tint = if (isDir) {
                                             MaterialTheme.colorScheme.primary

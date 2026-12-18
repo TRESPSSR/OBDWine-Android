@@ -213,7 +213,7 @@ object LogRepository {
                     !clearPending &&
                     !uiDirty
                 ) {
-                    runCatching { lock.wait(UI_PUBLISH_INTERVAL_MS) }
+                    runCatching { lock.wait() }
                 }
 
                 val waitUntil = System.currentTimeMillis()

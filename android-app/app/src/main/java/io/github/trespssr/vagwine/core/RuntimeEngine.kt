@@ -8,7 +8,6 @@ import java.io.File
 
 data class DirectLaunchOutcome(
     val exitCode: Int,
-    val appliedNoDynarec: String?,
 )
 
 interface RuntimeEngine {
@@ -47,7 +46,7 @@ interface RuntimeEngine {
         x11SocketDir: String = "",
         hidSocketPath: String? = null,
         ftdiBrokerPort: Int? = null,
-        noDynarecRange: String? = null,
+        ftdiSessionTokenHex: String? = null,
         extraOverrides: String? = null,
         posixLocale: String = "C.UTF-8",
         timeoutMs: Long = 0L,
@@ -63,6 +62,7 @@ interface RuntimeEngine {
         x11SocketDir: String,
         hidSocketPath: String?,
         ftdiBrokerPort: Int?,
+        ftdiSessionTokenHex: String? = null,
         installerExeHostPath: String?,
         onProcessStarted: (Process) -> Unit,
         onLog: (String) -> Unit,

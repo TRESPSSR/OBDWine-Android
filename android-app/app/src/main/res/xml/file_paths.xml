@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="logs" path="logs/" />
-    <files-path name="app_files" path="." />
-    <cache-path name="cache" path="." />
+    <files-path name="prefix_ross_tech" path="bionic-prefix/drive_c/Ross-Tech/" />
+    <files-path name="prefix_users" path="bionic-prefix/drive_c/users/" />
 </paths>

@@ -229,10 +229,18 @@ class EmbeddedX11Activity : MainActivity() {
         refreshBackingWallpaperView()
     }
 
+    override fun onPause() {
+        if (::lorieView.isInitialized) {
+            lorieView.setPaused(true)
+        }
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         applyImmersiveFullscreen()
         reloadDisplayPreferences()
+        lorieView.setPaused(false)
         lorieView.setTargetResolution(desktopW, desktopH)
         refreshBackingWallpaperView()
         val (usbLabel, usbConnected) = EmbeddedX11Runtime.readPersistedUsbBanner(this)
@@ -507,11 +515,14 @@ class EmbeddedX11Activity : MainActivity() {
             }
         }
 
+        var directTapSuppressed = false
         val gestureDetector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onLongPress(e: MotionEvent) {
                     if (trackpadMode || scaling || movedSignificantly) return
+                    directTapSuppressed = true
+                    lorieView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     val pt = lorieView.mapViewToFramebuffer(e.x, e.y)
                     if (directButtonDown != 0) {
                         lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
@@ -565,14 +576,11 @@ class EmbeddedX11Activity : MainActivity() {
                             uiHandler.postDelayed(holdRunnable, 260L)
                         }
                     } else if (!trackpadMode && !scaling) {
+                        directTapSuppressed = false
+                        directButtonDown = 0
                         val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
-                        val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
-                        nextTapRightClick = false
-                        updateRightClickBadge()
-                        directButtonDown = btn
-                        // Position cursor before pressing button so touch targets align accurately.
+                        // Hover first; defer left-button press until drag or tap release so long-press right-click never fires a click.
                         lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
-                        lorieView.sendPointerEvent(pt.x, pt.y, btn, true, false)
                     }
                 }
 
@@ -641,8 +649,9 @@ class EmbeddedX11Activity : MainActivity() {
                         if (trackpadMode) {
                             val vp = lorieView.inputViewport
                             val fb = lorieView.framebufferSize
-                            val scaleX = fb.x.toFloat() / maxOf(1, vp.width()).toFloat()
-                            val scaleY = fb.y.toFloat() / maxOf(1, vp.height()).toFloat()
+                            val zoomFactor = (lorieView.zoomPercent / 100f).coerceIn(1f, 3.5f)
+                            val scaleX = (fb.x.toFloat() / maxOf(1, vp.width()).toFloat()) / zoomFactor
+                            val scaleY = (fb.y.toFloat() / maxOf(1, vp.height()).toFloat()) / zoomFactor
                             val density = maxOf(1f, resources.displayMetrics.density)
                             val distDp = hypot(dx, dy) / density
                             val gain = when {
@@ -657,10 +666,21 @@ class EmbeddedX11Activity : MainActivity() {
                                 false,
                                 true,
                             )
-                        } else if (directButtonDown != 0) {
-                            val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
-                            // Move without re-sending buttonDown=true on every drag sample.
-                            lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
+                        } else if (!trackpadMode) {
+                            if (directButtonDown == 0 && !directTapSuppressed && totalDist > touchSlop * 0.6f) {
+                                val startPt = lorieView.mapViewToFramebuffer(activeDownX, activeDownY)
+                                val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
+                                nextTapRightClick = false
+                                updateRightClickBadge()
+                                directButtonDown = btn
+                                lorieView.sendPointerEvent(startPt.x, startPt.y, LorieView.BUTTON_UNDEFINED, false, false)
+                                lorieView.sendPointerEvent(startPt.x, startPt.y, btn, true, false)
+                            }
+                            if (directButtonDown != 0) {
+                                val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
+                                // Move without re-sending buttonDown=true on every drag sample.
+                                lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
+                            }
                         }
                         lastMoveX = event.x
                         lastMoveY = event.y
@@ -703,10 +723,20 @@ class EmbeddedX11Activity : MainActivity() {
                             lastSingleTapX = event.x
                             lastSingleTapY = event.y
                         }
-                    } else if (directButtonDown != 0) {
+                    } else if (!trackpadMode) {
                         val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
-                        lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
-                        directButtonDown = 0
+                        if (directButtonDown != 0) {
+                            lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
+                            directButtonDown = 0
+                        } else if (!directTapSuppressed && twoFingerMaxCount == 1 && !scaling && event.actionMasked == MotionEvent.ACTION_UP) {
+                            val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
+                            nextTapRightClick = false
+                            updateRightClickBadge()
+                            lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
+                            lorieView.sendPointerEvent(pt.x, pt.y, btn, true, false)
+                            lorieView.sendPointerEvent(pt.x, pt.y, btn, false, false)
+                        }
+                        directTapSuppressed = false
                     }
                     pendingSecondTapDrag = false
                 }
@@ -859,10 +889,13 @@ class EmbeddedX11Activity : MainActivity() {
         text = label
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setTextColor(Color.WHITE)
-        setPadding(dp(10), dp(5), dp(10), dp(5))
+        gravity = Gravity.CENTER
+        minWidth = dp(40)
+        minHeight = dp(40)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
         background = GradientDrawable().apply {
             setColor(bgColor)
-            cornerRadius = dp(12).toFloat()
+            cornerRadius = dp(14).toFloat()
         }
         setOnClickListener { onClick() }
     }
@@ -878,6 +911,7 @@ class EmbeddedX11Activity : MainActivity() {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
     private fun applyImmersiveFullscreen() {
+        if (isInMultiWindowMode) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.let { controller ->
                 controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())

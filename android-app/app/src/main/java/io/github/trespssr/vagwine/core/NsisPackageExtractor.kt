@@ -4,7 +4,9 @@ import android.content.Context
 import android.system.Os
 import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
+import java.nio.file.Files
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 enum class NsisExtractOutcome {
     INSTALLED_32BIT,
@@ -13,7 +15,14 @@ enum class NsisExtractOutcome {
 }
 
 object NsisPackageExtractor {
+    private val activeExtractProc = AtomicReference<Process?>(null)
     private val WIN32_BIN_LINE_REGEX = Regex("(^|[\\s/\\\\=])VCDS(?:-32)?\\.exe$", RegexOption.IGNORE_CASE)
+
+    fun abortActiveExtraction() {
+        activeExtractProc.getAndSet(null)?.let { proc ->
+            runCatching { proc.destroyForcibly() }
+        }
+    }
 
     val EXCLUDED_NSIS_PATTERNS: List<String> = listOf(
         "VCDS-64.exe",
@@ -177,10 +186,17 @@ object NsisPackageExtractor {
             val extractRc = WineRuntimeUtils.executeProcess(
                 pb = extractPb,
                 timeoutMs = 180_000L,
+                onProcessStarted = { activeExtractProc.set(it) },
                 onLog = onLog,
             )
+            activeExtractProc.set(null)
             if (extractRc != 0) {
                 onLog("[installer] ERROR: 7zz extraction failed with code $extractRc")
+                return NsisExtractOutcome.EXTRACTION_FAILED
+            }
+
+            if (hasSymlinkInTree(stageDir)) {
+                onLog("[installer] ERROR: Blocked symbolic link inside extracted package")
                 return NsisExtractOutcome.EXTRACTION_FAILED
             }
 
@@ -190,9 +206,8 @@ object NsisPackageExtractor {
                 return NsisExtractOutcome.EXTRACTION_FAILED
             }
             cleanupUnusedDriverAndArchFiles(sourceRoot)
+            WineRuntimeUtils.clearFtdiBackupMarkers(appDir)
 
-            // Validate before removing any previously installed primary binary in appDir.
-            deleteConflictingPrimaryBinaries(appDir)
             mergeDirectoryContents(sourceRoot, appDir)
 
             if (finalizeExtractedAppDir(appDir, onLog)) {
@@ -201,9 +216,15 @@ object NsisPackageExtractor {
                 NsisExtractOutcome.EXTRACTION_FAILED
             }
         } finally {
+            activeExtractProc.set(null)
             stageDir.deleteRecursively()
         }
     }
+
+    private fun hasSymlinkInTree(root: File): Boolean =
+        root.walkTopDown().any { entry ->
+            runCatching { Files.isSymbolicLink(entry.toPath()) }.getOrDefault(false)
+        }
 
     private fun findExtractedBinaryDir(stageDir: File): File? {
         val candidateDirs = linkedSetOf<File>()
@@ -222,17 +243,40 @@ object NsisPackageExtractor {
         return null
     }
 
-    private fun mergeDirectoryContents(srcDir: File, dstDir: File) {
+    private fun isProtectedUserRelPath(relPath: String): Boolean {
+        val lower = relPath.lowercase(Locale.US).replace('\\', '/')
+        return lower == "vcds.cfg" ||
+            lower == "myautoscan.txt" ||
+            lower.startsWith("debug/") ||
+            lower.startsWith("logs/") ||
+            lower.startsWith("scans/") ||
+            lower.startsWith("labels/user/")
+    }
+
+    private fun mergeDirectoryContents(srcDir: File, dstDir: File, relPrefix: String = "") {
         dstDir.mkdirs()
         srcDir.listFiles()?.forEach { child ->
+            if (runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)) {
+                return@forEach
+            }
+            val relPath = if (relPrefix.isEmpty()) child.name else "$relPrefix/${child.name}"
             val target = File(dstDir, child.name)
             if (child.isDirectory) {
-                mergeDirectoryContents(child, target)
+                mergeDirectoryContents(child, target, relPath)
             } else if (child.isFile) {
-                if (target.exists()) target.delete()
-                if (!child.renameTo(target)) {
-                    child.copyTo(target, overwrite = true)
+                if (target.exists() && isProtectedUserRelPath(relPath)) {
+                    return@forEach
+                }
+                val tmp = File(dstDir, ".${child.name}.vagtmp")
+                try {
+                    child.copyTo(tmp, overwrite = true)
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
                     child.delete()
+                } finally {
+                    if (tmp.exists()) tmp.delete()
                 }
             }
         }

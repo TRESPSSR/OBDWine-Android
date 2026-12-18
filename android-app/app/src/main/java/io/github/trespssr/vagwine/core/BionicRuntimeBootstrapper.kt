@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.StatFs
 import android.system.Os
+import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
@@ -99,7 +100,21 @@ object BionicRuntimeBootstrapper {
     }
 
     fun extractShims(context: Context, wineDir: File) {
-        WineRuntimeUtils.extractShimsToDir(context, File(wineDir, "vagwine-shims"))
+        val shimsBase = File(wineDir, "vagwine-shims")
+        val stampFile = File(shimsBase, ".vagwine-shims-ver")
+        val expectedStamp = "${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}"
+        val rt32 = File(shimsBase, "win32/rt-usb.dll")
+        val rt64 = File(shimsBase, "win64/rtus64.dll")
+        val alreadyFresh = stampFile.isFile &&
+            runCatching { stampFile.readText(Charsets.UTF_8).trim() == expectedStamp }.getOrDefault(false) &&
+            rt32.isFile &&
+            rt64.isFile
+        if (alreadyFresh) return
+        WineRuntimeUtils.extractShimsToDir(context, shimsBase)
+        runCatching {
+            shimsBase.mkdirs()
+            stampFile.writeText(expectedStamp, Charsets.UTF_8)
+        }
     }
 
     suspend fun bootstrapFromNetwork(
@@ -134,16 +149,16 @@ object BionicRuntimeBootstrapper {
             }.getOrDefault(false)
 
             if (bundledAvailable) {
-                onProgress("Unpacking Wine 11.18...")
-                onLog("[bionic] Copying bundled offline runtime asset runtime/$RUNTIME_TAR_NAME")
-                tmpPart.delete()
-                context.assets.open("runtime/$RUNTIME_TAR_NAME").use { input ->
-                    tmpPart.outputStream().use { output -> input.copyTo(output) }
-                }
-                tarFile.delete()
-                if (!tmpPart.renameTo(tarFile)) {
-                    tmpPart.copyTo(tarFile, overwrite = true)
-                    tmpPart.delete()
+                onProgress("Extracting Wine 11.18...")
+                onLog("[bionic] Streaming bundled offline runtime asset runtime/$RUNTIME_TAR_NAME")
+                context.assets.open("runtime/$RUNTIME_TAR_NAME").use { assetStream ->
+                    WineRuntimeUtils.extractTarInputStream(
+                        rawInput = assetStream,
+                        archiveNameHint = RUNTIME_TAR_NAME,
+                        destDir = wDir,
+                        stripComponents = 0,
+                        onProgress = { msg -> onProgress(msg) },
+                    )
                 }
             } else {
                 onProgress("Checking runtime checksum...")
@@ -170,15 +185,14 @@ object BionicRuntimeBootstrapper {
                     }
                 }
                 onLog("[bionic] Verified SHA-256: $expectedSha")
+                onProgress("Extracting Wine 11.18...")
+                WineRuntimeUtils.extractTarArchive(
+                    archiveFile = tarFile,
+                    destDir = wDir,
+                    stripComponents = 0,
+                    onProgress = { msg -> onProgress(msg) },
+                )
             }
-
-            onProgress("Extracting Wine 11.18...")
-            WineRuntimeUtils.extractTarArchive(
-                archiveFile = tarFile,
-                destDir = wDir,
-                stripComponents = 0,
-                onProgress = { msg -> onProgress(msg) },
-            )
             extractShims(context, wDir)
 
             if (!areRuntimeBinariesReady(context, settings)) {
@@ -305,15 +319,18 @@ object BionicRuntimeBootstrapper {
                 "MS Shell Dlg"="Tahoma"
                 "MS Shell Dlg 2"="Tahoma"
             """.trimIndent() + "\n"
-            regFile.writeText(regContent, Charsets.UTF_8)
-            val regRc = BionicArm64ecEngine.runWineCommand(
-                context = context,
-                settings = settings,
-                wineArgs = listOf("regedit", "/S", regFile.absolutePath),
-                timeoutMs = 30_000L,
-                onLog = { line -> onLog("[prefix-init] $line") },
-            )
-            regFile.delete()
+            val regRc = try {
+                regFile.writeText(regContent, Charsets.UTF_8)
+                BionicArm64ecEngine.runWineCommand(
+                    context = context,
+                    settings = settings,
+                    wineArgs = listOf("regedit", "/S", regFile.absolutePath),
+                    timeoutMs = 30_000L,
+                    onLog = { line -> onLog("[prefix-init] $line") },
+                )
+            } finally {
+                runCatching { regFile.delete() }
+            }
             if (regRc == 0) {
                 sentinelFile.writeText(initStamp, Charsets.UTF_8)
             } else {

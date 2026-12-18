@@ -60,4 +60,15 @@ class LorieViewportTest {
         assertEquals(800, dims[0])
         assertEquals(800, dims[1])
     }
+
+    @Test
+    fun `caps extreme aspect ratios to 2560px maximum framebuffer dimension`() {
+        val ultraWide = LorieSurfaceBridge.computeFullscreenFramebufferSize(4000, 800)
+        assertEquals(2560, ultraWide[0])
+        assertEquals(512, ultraWide[1])
+
+        val tallPortrait = LorieSurfaceBridge.computeFullscreenFramebufferSize(600, 3000)
+        assertEquals(512, tallPortrait[0])
+        assertEquals(2560, tallPortrait[1])
+    }
 }

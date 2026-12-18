@@ -117,4 +117,18 @@ class UsbDescriptorHelperTest {
         assertTrue(meta.usesReportIds)
         assertEquals(8, meta.maxFeatureReportBytes)
     }
+
+    @Test
+    fun normalizeFeatureOutPayloadStripsSyntheticLeadingZeroOnlyWhenLengthIsMaxPlusOne() {
+        val unnumbered64 = HidReportDescriptorMeta(usesReportIds = false, maxFeatureReportBytes = 64)
+        val padded65 = ByteArray(65).apply {
+            this[0] = 0x00
+            this[1] = 0xAA.toByte()
+            this[64] = 0x55.toByte()
+        }
+        val (reportId, wirePayload) = UsbDescriptorHelper.normalizeFeatureOutPayload(padded65, unnumbered64)
+        assertEquals(0, reportId)
+        assertEquals(64, wirePayload.size)
+        assertArrayEquals(padded65.copyOfRange(1, 65), wirePayload)
+    }
 }

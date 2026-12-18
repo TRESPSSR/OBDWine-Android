@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define LOG_TAG "VagWineX11ZOrder"
@@ -78,6 +79,13 @@ static int g_guard_stopping = 0;
 static pthread_t g_guard_thread;
 static int g_stop_pipe[2] = {-1, -1};
 static char g_sock_path[108];
+static uint64_t g_cycle_suppress_until_ms = 0u;
+
+static uint64_t monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+}
 
 static void put_u16_le(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v & 0xFFu);
@@ -398,7 +406,7 @@ static int x11_is_viewable_nonzero_ex(
     uint8_t hdr[32];
     int rc = x11_read_reply(c, seq_attr, hdr, NULL, NULL);
     if (rc <= 0) return rc;
-    uint16_t win_class = get_u16_le(hdr + 24);
+    uint16_t win_class = get_u16_le(hdr + 12);
     if (win_class == 2u) return 0; /* Ignore InputOnly helper windows. */
     if (hdr[26] != X_IS_VIEWABLE) return 0;
     if (skip_override_redirect && hdr[27] != 0u) return 0;
@@ -595,32 +603,49 @@ static int enforce_transient_stacking(
     int max_depth = 0;
     for (int i = 0; i < vc; i++) {
         int d = 0;
+        uint32_t visited[MAX_CHAIN_DEPTH + 1];
+        int visited_cnt = 1;
+        visited[0] = viewable[i].win;
         uint32_t cur_owner = viewable[i].transient_for;
-        uint32_t self_win = viewable[i].win;
-        while (cur_owner != 0u && cur_owner != self_win && d < MAX_CHAIN_DEPTH) {
+        while (cur_owner != 0u && d < MAX_CHAIN_DEPTH) {
+            int seen = 0;
+            for (int v = 0; v < visited_cnt; v++) {
+                if (visited[v] == cur_owner) {
+                    seen = 1;
+                    break;
+                }
+            }
+            if (seen) break;
             int owner_idx = find_viewable_index(viewable, vc, cur_owner);
             if (owner_idx < 0) break;
+            visited[visited_cnt++] = cur_owner;
             d++;
             cur_owner = viewable[owner_idx].transient_for;
-            if (cur_owner == self_win) break;
         }
         viewable[i].depth = d;
         if (d > max_depth) max_depth = d;
     }
 
-    if (max_depth > 0) {
+    int suppress_transient = 0;
+    if (newly_mapped_win == 0u && max_depth > 0) {
+        pthread_mutex_lock(&g_guard_mu);
+        suppress_transient = (monotonic_ms() < g_cycle_suppress_until_ms) ? 1 : 0;
+        pthread_mutex_unlock(&g_guard_mu);
+    }
+
+    if (max_depth > 0 && !suppress_transient) {
         uint32_t last_raised_transient = 0u;
         for (int d = 1; d <= max_depth; d++) {
             uint32_t tier[MAX_TREE_CHILDREN];
             int tier_count = 0;
             for (int i = 0; i < vc; i++) {
-                if (viewable[i].depth == d) {
+                if (viewable[i].depth == d && viewable[i].override_redirect == 0u) {
                     tier[tier_count++] = viewable[i].win;
                 }
             }
             for (int k = 0; k < tier_count; k++) {
                 int idx = find_viewable_index(viewable, vc, tier[k]);
-                if (idx < 0) continue;
+                if (idx < 0 || viewable[idx].override_redirect != 0u) continue;
                 uint32_t owner_win = viewable[idx].transient_for;
                 int owner_idx = find_viewable_index(viewable, vc, owner_win);
                 if (owner_idx >= 0 && idx < owner_idx) {
@@ -983,6 +1008,9 @@ Java_io_github_trespssr_vagwine_x11_NativeX11WindowGuard_nativeCycleTopWindow(
         if (x11_configure_above(&q, bottom_win, 0u) == 0 &&
             x11_set_input_focus(&q, bottom_win) == 0 &&
             x11_sync(&q) == 0) {
+            pthread_mutex_lock(&g_guard_mu);
+            g_cycle_suppress_until_ms = monotonic_ms() + 1200u;
+            pthread_mutex_unlock(&g_guard_mu);
             LOGI("Cycled bottom window 0x%x to top in container 0x%x", bottom_win, container);
             result = JNI_TRUE;
         }

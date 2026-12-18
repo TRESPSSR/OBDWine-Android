@@ -34,7 +34,11 @@ object AppFilesBrowser {
     )
 
     private val PROTECTED_EXTENSIONS = setOf(
-        "exe", "exel", "dll", "sys", "so", "nls", "ttf", "otf", "xz", "gz", "tar",
+        "exe", "exel", "dll", "sys", "so", "nls", "ttf", "otf", "xz", "gz", "tar", "reg",
+    )
+
+    private val PROTECTED_PATH_SEGMENTS = setOf(
+        "bionic-wine", "wine-tmp", "vagwine-shims", "dosdevices", "windows", "dl-cache",
     )
 
     fun resolveSandboxRoot(context: Context): File = context.filesDir.canonicalFile
@@ -70,10 +74,10 @@ object AppFilesBrowser {
         return isInsideRootPath(candidate, rootPath)
     }
 
-    fun canNavigateUp(currentDir: File, sandboxRoot: File): Boolean {
+    fun canNavigateUp(currentDir: File, sandboxRoot: File): Boolean = runCatching {
         val parent = currentDir.parentFile ?: return false
-        return currentDir.canonicalPath != sandboxRoot.canonicalPath && isInsideSandbox(parent, sandboxRoot)
-    }
+        currentDir.canonicalPath != sandboxRoot.canonicalPath && isInsideSandbox(parent, sandboxRoot)
+    }.getOrDefault(false)
 
     fun relativePathLabel(dir: File, sandboxRoot: File): String {
         val rootPath = runCatching { sandboxRoot.canonicalPath }.getOrNull() ?: return dir.absolutePath
@@ -91,11 +95,32 @@ object AppFilesBrowser {
         return ext in TEXT_EXTENSIONS
     }
 
+    private fun hasProtectedPathSegment(file: File, rootPath: String): Boolean {
+        val canon = runCatching { file.canonicalPath }.getOrNull() ?: return true
+        val rel = if (canon.startsWith(rootPath + File.separator)) {
+            canon.substring(rootPath.length + 1)
+        } else {
+            canon
+        }
+        return rel.split('/').any { seg ->
+            seg.lowercase(Locale.US) in PROTECTED_PATH_SEGMENTS || seg.lowercase(Locale.US) == "wine"
+        }
+    }
+
+    private fun isProtectedFileName(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        if (!lower.contains('.')) return true
+        if (lower.endsWith(".so") || lower.contains(".so.")) return true
+        val ext = lower.substringAfterLast('.', "")
+        return ext in PROTECTED_EXTENSIONS
+    }
+
     fun isProtectedBinary(file: File, sandboxRoot: File): Boolean {
         if (!file.isFile) return true
-        if (!isInsideSandbox(file, sandboxRoot)) return true
-        val ext = file.name.substringAfterLast('.', "").lowercase(Locale.US)
-        return ext in PROTECTED_EXTENSIONS
+        val rootPath = runCatching { sandboxRoot.canonicalPath }.getOrNull() ?: return true
+        if (!isInsideRootPath(file, rootPath)) return true
+        if (hasProtectedPathSegment(file, rootPath)) return true
+        return isProtectedFileName(file.name)
     }
 
     fun listDirectory(dir: File, sandboxRoot: File): List<BrowserFileEntry> {
@@ -103,6 +128,7 @@ object AppFilesBrowser {
         if (!isInsideRootPath(dir, rootPath) || !dir.isDirectory) return emptyList()
         val entries = dir.listFiles() ?: return emptyList()
         return entries
+            .filter { file -> isInsideRootPath(file, rootPath) }
             .sortedWith(
                 compareBy<File> { !it.isDirectory }
                     .thenComparator { a, b ->
@@ -115,8 +141,9 @@ object AppFilesBrowser {
             )
             .map { file ->
                 val isFile = file.isFile
-                val ext = file.name.substringAfterLast('.', "").lowercase(Locale.US)
-                val canDelete = isFile && ext !in PROTECTED_EXTENSIONS && isInsideRootPath(file, rootPath)
+                val canDelete = isFile &&
+                    !hasProtectedPathSegment(file, rootPath) &&
+                    !isProtectedFileName(file.name)
                 BrowserFileEntry(
                     file = file,
                     name = file.name,
@@ -129,8 +156,13 @@ object AppFilesBrowser {
             }
     }
 
-    fun readTextSmart(file: File, maxBytes: Int = 256 * 1024): Pair<String, Boolean> {
+    fun readTextSmart(
+        file: File,
+        maxBytes: Int = 256 * 1024,
+        sandboxRoot: File? = null,
+    ): Pair<String, Boolean> {
         if (!file.isFile) return "" to false
+        if (sandboxRoot != null && !isInsideSandbox(file, sandboxRoot)) return "" to false
         val totalLen = file.length()
         val toRead = totalLen.coerceAtMost(maxBytes.toLong()).toInt()
         val bytes = if (toRead > 0) {
@@ -192,9 +224,5 @@ object AppFilesBrowser {
         }
     }
 
-    fun formatFileSize(bytes: Long): String = when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024L -> "%.1f KB".format(Locale.US, bytes / 1024.0)
-        else -> "%.1f MB".format(Locale.US, bytes / (1024.0 * 1024.0))
-    }
+    fun formatFileSize(bytes: Long): String = WineRuntimeUtils.formatFileSize(bytes)
 }

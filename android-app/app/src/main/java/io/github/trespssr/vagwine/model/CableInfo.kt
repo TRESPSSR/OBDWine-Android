@@ -20,6 +20,7 @@ data class CableInfo(
     val transportSource: TransportSource,
     val recommendedMode: LaunchMode,
     val deviceNode: String? = null,
+    val needsPermission: Boolean = false,
 ) {
     val vidPidHex: String
         get() = "%04x:%04x".format(Locale.US, vendorId, productId)

@@ -4,6 +4,24 @@ All notable changes to **VagWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0-alpha.10] - 2026-12-18
+
+### Added
+- Pre-release GPLv3 (`COPYING.GPLv3`) and third-party licensing (`THIRD_PARTY_NOTICES.md`) compliance alongside MIT app source licensing.
+- Live USB hot-replug monitoring during active sessions with status bar notifications and teardown-safe guarding.
+- Per-session random 128-bit auth tokens (`VAGWINE_FTDI_TOKEN`) for the `127.0.0.1` FTDI D2XX loopback broker (`CMD_AUTH`), bounded 64 KiB RX ring-buffer backpressure with overrun tracking, and configurable per-channel USB timeouts.
+- Native `rt-usb.dll` / `rtus64.dll` Winsock loopback auth (`CMD_AUTH`), RX queue status query (`CMD_GET_QUEUE_STATUS`), timeout forwarding (`CMD_SET_TIMEOUTS`), `FT_SetEventNotification` Win32 event wakeup bridge, and atomic backup/restore of original FTDI DLLs.
+- Native Bionic `winebus.sys` HID disconnect reset (`bus_android_usb.c`), `input_thread` join synchronization, and clean HID feature report framing.
+- Persisted `check_updates_on_startup` toggle and explicit `manual` vs. startup update checks with prerelease/flavor filtering and failure/cache backoff.
+- On-screen ECU coding/adaptation safety notice in Guide and Settings.
+
+### Changed
+- Raised `minSdk` from 26 to **28** (`Android 9.0+`) for `Bionic`/`libXlorie` API 28 compatibility, bumped `versionCode = 15` (`0.2.0-alpha.10`), and stripped unused `material-icons-extended` bloat via local vector drawables.
+- Updated `CableDetector` so generic VCP serial adapters (FTDI `0403:6001`/`6010`/`6011`/`6014`/`6015`, CH340/CH341/CH9102, CP210x) default to `Direct EXE` launch mode and added `0403:FA2F` (USB-HID) / `0403:6011` (VCP) VID:PID detection.
+- Hardened `LorieView` rendering and lifecycle: `volatile` native context pointer, Choreographer pause/resume sync, Back/volume/media hardware key passthrough, zoom-aware trackpad sensitivity, multi-window inset handling, 2560 px fullscreen framebuffer cap, 24bpp X11 wallpaper row-stride copy, and multi-node window Z-order cycle guards.
+- Moved local file browser listing, wallpaper checks, and X11 server setup/cleanup onto IO/worker executors (`Dispatchers.IO` / `workerExecutor`) and fixed idle `LogRepository` polling.
+- Removed unused `OfflineHostFilter.kt`, unused WOWBox64 packaging, unused `NODYNAREC` launch wiring, write-only `SessionState` fields, and `.rar` picker / `7zz` UnRAR support.
+
 ## [0.2.0-alpha.9] - 2026-12-18
 
 ### Added

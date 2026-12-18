@@ -155,7 +155,7 @@ object UsbDescriptorHelper {
         }
         val shouldStripLeadingZero = payload.size > 1 &&
             payload[0] == 0.toByte() &&
-            (meta.maxFeatureReportBytes <= 0 || payload.size == meta.maxFeatureReportBytes + 1)
+            (meta.maxFeatureReportBytes > 0 && payload.size == meta.maxFeatureReportBytes + 1)
         val wirePayload = if (shouldStripLeadingZero) {
             payload.copyOfRange(1, payload.size)
         } else {
