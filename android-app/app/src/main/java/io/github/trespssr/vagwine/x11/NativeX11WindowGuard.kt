@@ -45,9 +45,21 @@ internal data class X11StackEntry(
 internal object X11TransientStacking {
     private const val MAX_CHAIN_DEPTH = 8
 
-    fun computeRaises(initialBottomToTop: List<X11StackEntry>): Pair<List<Long>, List<Pair<Long, Long>>> {
+    fun computeRaises(
+        initialBottomToTop: List<X11StackEntry>,
+        newlyMappedWin: Long = 0L,
+    ): Pair<List<Long>, List<Pair<Long, Long>>> {
         if (initialBottomToTop.size < 2) return initialBottomToTop.map { it.win } to emptyList()
         val order = initialBottomToTop.toMutableList()
+        val raises = mutableListOf<Pair<Long, Long>>()
+        if (newlyMappedWin != 0L) {
+            val mappedIdx = order.indexOfFirst { it.win == newlyMappedWin }
+            if (mappedIdx >= 0 && mappedIdx < order.lastIndex) {
+                val moved = order.removeAt(mappedIdx)
+                order.add(moved)
+                raises += newlyMappedWin to 0L
+            }
+        }
         val depths = IntArray(order.size)
         var maxDepth = 0
 
@@ -66,14 +78,13 @@ internal object X11TransientStacking {
             if (d > maxDepth) maxDepth = d
         }
 
-        if (maxDepth == 0) return order.map { it.win } to emptyList()
+        if (maxDepth == 0) return order.map { it.win } to raises
 
         val depthByWin = HashMap<Long, Int>(order.size)
         for (i in order.indices) {
             depthByWin[order[i].win] = depths[i]
         }
 
-        val raises = mutableListOf<Pair<Long, Long>>()
         for (d in 1..maxDepth) {
             val tier = order.filter { depthByWin[it.win] == d }.map { it.win }
             for (win in tier) {

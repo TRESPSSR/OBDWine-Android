@@ -14,7 +14,7 @@ android {
         // targetSdk 28 allows execve() from writable app data / nativeLibraryDir without W^X EACCES.
         @Suppress("ExpiredTargetSdkVersion")
         targetSdk = 28
-        versionCode = 13
+        versionCode = 14
         versionName = "0.2.0-alpha.9"
 
         ndk {
@@ -41,8 +41,6 @@ android {
             storePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
             keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "vagwine"
             keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "vagwine-ci-debug"
-            enableV1Signing = true
-            enableV2Signing = true
         }
     }
 

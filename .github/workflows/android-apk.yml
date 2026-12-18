@@ -206,10 +206,6 @@ jobs:
           for apk_path, expect_runtime in apks:
               with zipfile.ZipFile(apk_path, "r") as zf, open(apk_path, "rb") as raw:
                   all_names = set(zf.namelist())
-                  if "META-INF/MANIFEST.MF" not in all_names or not any(
-                      n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC")) for n in all_names
-                  ):
-                      raise SystemExit(f"{apk_path}: missing legacy v1 JAR signature in META-INF/")
                   for asset in required_assets:
                       if asset not in all_names:
                           raise SystemExit(f"{apk_path}: missing required asset/lib: {asset}")

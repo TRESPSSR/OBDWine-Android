@@ -174,7 +174,7 @@ class EmbeddedX11Activity : MainActivity() {
                 @Suppress("DEPRECATION")
                 val sysBottom = insets.systemWindowInsetBottom
                 @Suppress("DEPRECATION")
-                val stableBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) insets.stableInsetBottom else 0
+                val stableBottom = insets.stableInsetBottom
                 imeBottom = (sysBottom - stableBottom).coerceAtLeast(0)
             }
             (toolbarContainer.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
