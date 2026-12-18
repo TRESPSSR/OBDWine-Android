@@ -103,7 +103,8 @@
     <string name="diag_usb_label">USB Traffic</string>
     <string name="diag_usb_desc">Records USB packet hex dumps, FTDI baud/DTR/RTS transitions, and HID activity.</string>
 
-    <string name="wallpaper_default_label">Dark Coupe</string>
+    <string name="wallpaper_default_label">Avant &amp; Droid</string>
+    <string name="wallpaper_garage_label">Coupe &amp; Droid</string>
     <string name="wallpaper_custom_label">Custom Photo</string>
     <string name="wallpaper_black_label">Pure Black</string>
 

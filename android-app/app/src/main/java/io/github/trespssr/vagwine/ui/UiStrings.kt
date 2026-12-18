@@ -26,6 +26,7 @@ fun LaunchMode.subtitleRes(): Int = when (this) {
 @StringRes
 fun WallpaperMode.labelRes(): Int = when (this) {
     WallpaperMode.DEFAULT -> R.string.wallpaper_default_label
+    WallpaperMode.GARAGE -> R.string.wallpaper_garage_label
     WallpaperMode.CUSTOM -> R.string.wallpaper_custom_label
     WallpaperMode.BLACK -> R.string.wallpaper_black_label
 }

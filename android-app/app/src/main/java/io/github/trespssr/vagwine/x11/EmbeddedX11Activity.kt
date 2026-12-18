@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
@@ -71,6 +72,7 @@ class EmbeddedX11Activity : MainActivity() {
     }
     private var retryConnectPosted = false
     private var backdropBitmap: Bitmap? = null
+    private var pendingHoldDragRunnable: Runnable? = null
 
     @Volatile
     private var lastRootPixmapId = 0
@@ -111,7 +113,7 @@ class EmbeddedX11Activity : MainActivity() {
         }
 
         wallpaperView = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            scaleType = ImageView.ScaleType.FIT_XY
         }
         root.addView(
             wallpaperView,
@@ -213,6 +215,8 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     override fun onDestroy() {
+        pendingHoldDragRunnable?.let { uiHandler.removeCallbacks(it) }
+        pendingHoldDragRunnable = null
         bgExecutor.shutdownNow()
         backdropBitmap?.recycle()
         backdropBitmap = null
@@ -339,6 +343,7 @@ class EmbeddedX11Activity : MainActivity() {
         var directButtonDown = 0
         var scaling = false
         var trackpadLeftHeld = false
+        var pendingSecondTapDrag = false
         var lastSingleTapUpTime = 0L
         var lastSingleTapX = 0f
         var lastSingleTapY = 0f
@@ -350,11 +355,18 @@ class EmbeddedX11Activity : MainActivity() {
         var scrollAccumY = 0f
         var twoFingerScrolled = false
 
+        fun cancelPendingHoldDrag() {
+            pendingHoldDragRunnable?.let { uiHandler.removeCallbacks(it) }
+            pendingHoldDragRunnable = null
+        }
+
         val scaleDetector = ScaleGestureDetector(
             this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
                     if (twoFingerScrolled) return false
+                    cancelPendingHoldDrag()
+                    pendingSecondTapDrag = false
                     scaling = true
                     val pt = lorieView.mapViewToFramebuffer(detector.focusX, detector.focusY)
                     val vp = lorieView.inputViewport
@@ -374,7 +386,12 @@ class EmbeddedX11Activity : MainActivity() {
                     lorieView.clearPinchZoomFocus()
                 }
             },
-        )
+        ).apply {
+            isQuickScaleEnabled = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                isStylusScaleEnabled = false
+            }
+        }
 
         val gestureDetector = GestureDetector(
             this,
@@ -407,17 +424,31 @@ class EmbeddedX11Activity : MainActivity() {
                     twoFingerCandidate = false
                     twoFingerScrolled = false
                     scrollAccumY = 0f
+                    pendingSecondTapDrag = false
+                    cancelPendingHoldDrag()
 
                     if (trackpadMode && !scaling) {
                         val now = SystemClock.uptimeMillis()
+                        val tapWindowMs = maxOf(doubleTapTimeout, 400L)
                         val isSecondTap = !nextTapRightClick &&
-                            (now - lastSingleTapUpTime) <= doubleTapTimeout &&
-                            hypot(event.x - lastSingleTapX, event.y - lastSingleTapY) <= doubleTapSlop
+                            (now - lastSingleTapUpTime) <= tapWindowMs &&
+                            hypot(event.x - lastSingleTapX, event.y - lastSingleTapY) <= doubleTapSlop * 1.35f
                         if (isSecondTap) {
-                            val cur = lorieView.cursorPositionPoint
-                            lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, true, false)
-                            trackpadLeftHeld = true
-                            lastSingleTapUpTime = 0L
+                            // Wait for movement before engaging left-drag so we avoid Win32 double-click on title bars.
+                            pendingSecondTapDrag = true
+                        } else if (!nextTapRightClick) {
+                            val holdRunnable = Runnable {
+                                pendingHoldDragRunnable = null
+                                if (!trackpadMode || scaling || movedSignificantly || twoFingerMaxCount > 1 || trackpadLeftHeld) {
+                                    return@Runnable
+                                }
+                                trackpadLeftHeld = true
+                                lorieView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                val cur = lorieView.cursorPositionPoint
+                                lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, true, false)
+                            }
+                            pendingHoldDragRunnable = holdRunnable
+                            uiHandler.postDelayed(holdRunnable, 260L)
                         }
                     } else if (!trackpadMode && !scaling) {
                         val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
@@ -433,6 +464,8 @@ class EmbeddedX11Activity : MainActivity() {
 
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     twoFingerMaxCount = maxOf(twoFingerMaxCount, event.pointerCount)
+                    cancelPendingHoldDrag()
+                    pendingSecondTapDrag = false
                     if (event.pointerCount == 2) {
                         twoFingerCandidate = true
                         twoFingerScrolled = false
@@ -475,8 +508,21 @@ class EmbeddedX11Activity : MainActivity() {
                     } else if (!scaling && event.pointerCount == 1 && twoFingerMaxCount == 1) {
                         val dx = event.x - lastMoveX
                         val dy = event.y - lastMoveY
-                        if (abs(event.x - activeDownX) > touchSlop || abs(event.y - activeDownY) > touchSlop) {
+                        val totalDist = hypot(event.x - activeDownX, event.y - activeDownY)
+                        if (totalDist > touchSlop) {
                             movedSignificantly = true
+                            cancelPendingHoldDrag()
+                        }
+                        if (trackpadMode && pendingSecondTapDrag && !trackpadLeftHeld && totalDist > touchSlop * 0.55f) {
+                            pendingSecondTapDrag = false
+                            cancelPendingHoldDrag()
+                            trackpadLeftHeld = true
+                            lastSingleTapUpTime = 0L
+                            // Nudge >4px horizontally before pressing left button so Win32 SM_CXDOUBLECLK doesn't maximize/collapse.
+                            lorieView.sendPointerEvent(4f, 0f, LorieView.BUTTON_UNDEFINED, false, true)
+                            lorieView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            val cur = lorieView.cursorPositionPoint
+                            lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, true, false)
                         }
                         if (trackpadMode) {
                             val vp = lorieView.inputViewport
@@ -508,6 +554,7 @@ class EmbeddedX11Activity : MainActivity() {
                 }
 
                 MotionEvent.ACTION_POINTER_UP -> {
+                    cancelPendingHoldDrag()
                     if (trackpadMode && twoFingerCandidate && !twoFingerScrolled && !movedSignificantly && twoFingerMaxCount == 2 && event.pointerCount == 2) {
                         val cur = lorieView.cursorPositionPoint
                         lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_RIGHT, true, false)
@@ -517,11 +564,19 @@ class EmbeddedX11Activity : MainActivity() {
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    cancelPendingHoldDrag()
                     if (trackpadLeftHeld) {
                         val cur = lorieView.cursorPositionPoint
                         lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, false, false)
                         trackpadLeftHeld = false
+                        pendingSecondTapDrag = false
                         lastSingleTapUpTime = 0L
+                    } else if (trackpadMode && pendingSecondTapDrag && event.actionMasked == MotionEvent.ACTION_UP) {
+                        pendingSecondTapDrag = false
+                        lastSingleTapUpTime = 0L
+                        val cur: PointF = lorieView.cursorPositionPoint
+                        lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, true, false)
+                        lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, false, false)
                     } else if (trackpadMode && !movedSignificantly && twoFingerMaxCount == 1 && !scaling && event.actionMasked == MotionEvent.ACTION_UP) {
                         val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
                         nextTapRightClick = false
@@ -539,6 +594,7 @@ class EmbeddedX11Activity : MainActivity() {
                         lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
                         directButtonDown = 0
                     }
+                    pendingSecondTapDrag = false
                 }
             }
             true

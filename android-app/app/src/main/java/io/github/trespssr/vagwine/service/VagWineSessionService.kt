@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class VagWineSessionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -598,13 +599,21 @@ class VagWineSessionService : Service() {
             }
         }
 
-        suspend fun refreshStatusNow(context: Context, settings: AppSettings) {
+        suspend fun refreshStatusNow(
+            context: Context,
+            settings: AppSettings,
+            includeStorageScan: Boolean = true,
+        ) = withContext(Dispatchers.IO) {
             val lorieOk = PrebuiltLorieX11Host.isLoriePackaged(context)
             val bionicReady = BionicRuntimeBootstrapper.isRuntimeReady(context, settings)
             val engine = RuntimeEngineRegistry.forSettings(settings)
             val nonRootReady = engine.isReady(context, settings)
             val summary = engine.inspectInstall(context, settings)
-            val storageBytes = io.github.trespssr.vagwine.core.WineRuntimeUtils.computeAppStorageBytes(context)
+            val storageBytes = if (includeStorageScan) {
+                io.github.trespssr.vagwine.core.WineRuntimeUtils.computeAppStorageBytes(context)
+            } else {
+                _sessionState.value.storageBytes
+            }
             _sessionState.update {
                 it.copy(
                     nonRootRuntimeReady = nonRootReady,

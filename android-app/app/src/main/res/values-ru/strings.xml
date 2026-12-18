@@ -103,7 +103,8 @@
     <string name="diag_usb_label">USB-трафик</string>
     <string name="diag_usb_desc">Записывает hex-дампы пакетов USB, смену параметров FTDI и события HID.</string>
 
-    <string name="wallpaper_default_label">Силуэт авто</string>
+    <string name="wallpaper_default_label">Универсал и дроид</string>
+    <string name="wallpaper_garage_label">Купе и дроид</string>
     <string name="wallpaper_custom_label">Своё фото</string>
     <string name="wallpaper_black_label">Чёрный фон</string>
 

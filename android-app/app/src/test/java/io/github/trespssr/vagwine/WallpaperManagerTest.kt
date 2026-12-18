@@ -69,11 +69,16 @@ class WallpaperManagerTest {
         assertTrue(withWallpaper.contains("\"WallpaperStyle\"=\"10\""))
         assertTrue(withWallpaper.contains("\"TileWallpaper\"=\"0\""))
         assertTrue(withWallpaper.contains("\"Background\"=\"0 0 0\""))
+        assertTrue(withWallpaper.contains("[Software\\\\Wine\\\\X11 Driver]"))
+        assertTrue(withWallpaper.contains("\"Managed\"=\"N\""))
+        assertTrue(withWallpaper.contains("\"Decorated\"=\"N\""))
 
         val cleared = WallpaperManager.patchUserRegWallpaper(withWallpaper, null)
         assertTrue(cleared.contains("\"Wallpaper\"=\"\""))
         assertFalse(cleared.contains("vagwine-wallpaper.bmp"))
+        assertTrue(cleared.contains("\"Managed\"=\"N\""))
         assertEquals(WallpaperMode.DEFAULT, WallpaperMode.fromId("unknown"))
+        assertEquals(WallpaperMode.GARAGE, WallpaperMode.fromId("garage"))
         assertEquals(WallpaperMode.CUSTOM, WallpaperMode.fromId("custom"))
         assertEquals(WallpaperMode.BLACK, WallpaperMode.fromId("black"))
     }

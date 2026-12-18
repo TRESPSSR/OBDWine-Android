@@ -5,6 +5,7 @@ import java.io.File
 
 enum class WallpaperMode(val id: String) {
     DEFAULT("default"),
+    GARAGE("garage"),
     CUSTOM("custom"),
     BLACK("black");
 

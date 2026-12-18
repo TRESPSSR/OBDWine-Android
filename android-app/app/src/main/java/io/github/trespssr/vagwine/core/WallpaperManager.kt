@@ -7,8 +7,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.net.Uri
 import io.github.trespssr.vagwine.model.AppSettings
@@ -22,12 +20,15 @@ import kotlin.math.max
 import kotlin.math.min
 
 object WallpaperManager {
+    private const val ASSET_WALLPAPER_STUDIO = "wallpapers/wp_studio.jpg"
+    private const val ASSET_WALLPAPER_GARAGE = "wallpapers/wp_garage.jpg"
     private const val CUSTOM_WALLPAPER_NAME = "wallpaper-custom.jpg"
     private const val WINE_BMP_REL = "drive_c/windows/vagwine-wallpaper.bmp"
     private const val WINE_BMP_WIN_PATH = "C:\\\\windows\\\\vagwine-wallpaper.bmp"
 
     private const val SECTION_DESKTOP = "Control Panel\\\\Desktop"
     private const val SECTION_COLORS = "Control Panel\\\\Colors"
+    private const val SECTION_X11_DRIVER = "Software\\\\Wine\\\\X11 Driver"
 
     fun customWallpaperFile(context: Context): File = File(context.filesDir, CUSTOM_WALLPAPER_NAME)
 
@@ -76,16 +77,23 @@ object WallpaperManager {
         val w = width.coerceIn(64, 2048)
         val h = height.coerceIn(64, 2048)
         return when (mode) {
-            WallpaperMode.BLACK -> Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
-                eraseColor(Color.BLACK)
-            }
+            WallpaperMode.BLACK -> pureBlackBitmap(w, h)
+            WallpaperMode.DEFAULT ->
+                loadOledFramedAsset(context, ASSET_WALLPAPER_STUDIO, w, h) ?: pureBlackBitmap(w, h)
+            WallpaperMode.GARAGE ->
+                loadOledFramedAsset(context, ASSET_WALLPAPER_GARAGE, w, h) ?: pureBlackBitmap(w, h)
             WallpaperMode.CUSTOM -> {
-                val custom = loadCenterCroppedCustom(context, w, h)
-                custom ?: renderDefaultCoupeWallpaper(w, h)
+                loadCenterCroppedCustom(context, w, h)
+                    ?: loadOledFramedAsset(context, ASSET_WALLPAPER_STUDIO, w, h)
+                    ?: pureBlackBitmap(w, h)
             }
-            WallpaperMode.DEFAULT -> renderDefaultCoupeWallpaper(w, h)
         }
     }
+
+    private fun pureBlackBitmap(width: Int, height: Int): Bitmap =
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.BLACK)
+        }
 
     private fun loadCenterCroppedCustom(context: Context, targetW: Int, targetH: Int): Bitmap? {
         val file = customWallpaperFile(context)
@@ -126,231 +134,91 @@ object WallpaperManager {
     }
 
     /**
-     * Procedurally renders a sleek, trademark-free dark performance coupe front silhouette with
-     * glowing white LED DRL signatures on a pitch-black OLED canvas.
+     * Decodes a bundled dark studio asset and frames it uncropped inside a pure OLED #000000
+     * canvas, softly feathering its outer margins so there is no rectangular seam in either
+     * portrait phones or landscape head units.
      */
-    fun renderDefaultCoupeWallpaper(width: Int, height: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.BLACK)
+    private fun loadOledFramedAsset(
+        context: Context,
+        assetPath: String,
+        targetW: Int,
+        targetH: Int,
+    ): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.assets.open(assetPath).use { BitmapFactory.decodeStream(it, null, bounds) }
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
 
-        val wf = width.toFloat()
-        val hf = height.toFloat()
-        val carW = min(wf * 0.88f, hf * 1.18f)
-        val carH = carW * 0.43f
-        val cx = wf * 0.5f
-        val cy = if (hf > wf) hf * 0.52f else hf * 0.54f
-        val halfW = carW * 0.5f
+        var sample = 1
+        while (srcW / (sample * 2) >= targetW && srcH / (sample * 2) >= targetH) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val src = context.assets.open(assetPath).use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: return null
 
-        // Subtle studio backdrop glow behind the roof/hood silhouette.
-        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                cx,
-                cy - carH * 0.05f,
-                carW * 0.62f,
-                intArrayOf(Color.rgb(26, 30, 38), Color.rgb(9, 11, 15), Color.BLACK),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawCircle(cx, cy, carW * 0.65f, haloPaint)
+        try {
+            val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            canvas.drawColor(Color.BLACK)
 
-        // Coupe body silhouette path (symmetrical low-slung front view, no brand emblems).
-        val bodyPath = Path().apply {
-            moveTo(cx - halfW * 0.96f, cy + carH * 0.30f)
-            cubicTo(
-                cx - halfW * 0.98f, cy + carH * 0.02f,
-                cx - halfW * 0.82f, cy - carH * 0.08f,
-                cx - halfW * 0.58f, cy - carH * 0.14f,
-            )
-            // Left A-pillar & roofline
-            cubicTo(
-                cx - halfW * 0.46f, cy - carH * 0.38f,
-                cx - halfW * 0.36f, cy - carH * 0.48f,
-                cx - halfW * 0.18f, cy - carH * 0.50f,
-            )
-            quadTo(cx, cy - carH * 0.515f, cx + halfW * 0.18f, cy - carH * 0.50f)
-            // Right A-pillar & shoulder
-            cubicTo(
-                cx + halfW * 0.36f, cy - carH * 0.48f,
-                cx + halfW * 0.46f, cy - carH * 0.38f,
-                cx + halfW * 0.58f, cy - carH * 0.14f,
-            )
-            cubicTo(
-                cx + halfW * 0.82f, cy - carH * 0.08f,
-                cx + halfW * 0.98f, cy + carH * 0.02f,
-                cx + halfW * 0.96f, cy + carH * 0.30f,
-            )
-            // Lower splitter edge fades to black
-            quadTo(cx, cy + carH * 0.40f, cx - halfW * 0.96f, cy + carH * 0.30f)
-            close()
-        }
+            val scale = min(targetW.toFloat() / src.width, targetH.toFloat() / src.height)
+            val drawW = src.width * scale
+            val drawH = src.height * scale
+            val left = (targetW - drawW) * 0.5f
+            val top = (targetH - drawH) * (if (targetH > targetW) 0.60f else 0.50f)
+            val right = left + drawW
+            val bottom = top + drawH
 
-        val bodyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                cx,
-                cy - carH * 0.52f,
-                cx,
-                cy + carH * 0.38f,
-                intArrayOf(Color.rgb(22, 25, 31), Color.rgb(10, 12, 16), Color.rgb(2, 3, 4)),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawPath(bodyPath, bodyFill)
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(src, null, android.graphics.RectF(left, top, right, bottom), imgPaint)
 
-        // Aerodynamic side mirrors
-        val mirrorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(14, 16, 20)
-        }
-        val mirrorRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = max(1.2f, carW * 0.0022f)
-            color = Color.rgb(42, 47, 56)
-        }
-        for (sign in listOf(-1f, 1f)) {
-            val mp = Path().apply {
-                moveTo(cx + sign * halfW * 0.59f, cy - carH * 0.18f)
-                quadTo(
-                    cx + sign * halfW * 0.78f, cy - carH * 0.27f,
-                    cx + sign * halfW * 0.80f, cy - carH * 0.19f,
-                )
-                quadTo(
-                    cx + sign * halfW * 0.74f, cy - carH * 0.12f,
-                    cx + sign * halfW * 0.57f, cy - carH * 0.13f,
-                )
-                close()
+            // Feather the studio frame into pure #000000 so no square border edge appears.
+            val fadeY = max(16f, drawH * 0.12f)
+            if (top > 1f) {
+                val topFade = Paint().apply {
+                    shader = LinearGradient(
+                        0f, top, 0f, top + fadeY,
+                        Color.BLACK, Color.TRANSPARENT, Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(left, top, right, top + fadeY, topFade)
             }
-            canvas.drawPath(mp, mirrorPaint)
-            canvas.drawPath(mp, mirrorRim)
+            if (targetH - bottom > 1f) {
+                val bottomFade = Paint().apply {
+                    shader = LinearGradient(
+                        0f, bottom - fadeY, 0f, bottom,
+                        Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(left, bottom - fadeY, right, bottom, bottomFade)
+            }
+            val fadeX = max(16f, drawW * 0.12f)
+            if (left > 1f) {
+                val leftFade = Paint().apply {
+                    shader = LinearGradient(
+                        left, 0f, left + fadeX, 0f,
+                        Color.BLACK, Color.TRANSPARENT, Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(left, top, left + fadeX, bottom, leftFade)
+            }
+            if (targetW - right > 1f) {
+                val rightFade = Paint().apply {
+                    shader = LinearGradient(
+                        right - fadeX, 0f, right, 0f,
+                        Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(right - fadeX, top, right, bottom, rightFade)
+            }
+            out
+        } finally {
+            src.recycle()
         }
-
-        // Crisp rim highlights along roofline, hood edge, and fender creases.
-        val rimStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = max(1.5f, carW * 0.0028f)
-            shader = LinearGradient(
-                cx - halfW,
-                cy - carH * 0.5f,
-                cx + halfW,
-                cy - carH * 0.5f,
-                intArrayOf(Color.TRANSPARENT, Color.rgb(58, 65, 78), Color.rgb(88, 96, 112), Color.rgb(58, 65, 78), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        val roofRim = Path().apply {
-            moveTo(cx - halfW * 0.54f, cy - carH * 0.18f)
-            cubicTo(
-                cx - halfW * 0.43f, cy - carH * 0.40f,
-                cx - halfW * 0.34f, cy - carH * 0.485f,
-                cx, cy - carH * 0.498f,
-            )
-            cubicTo(
-                cx + halfW * 0.34f, cy - carH * 0.485f,
-                cx + halfW * 0.43f, cy - carH * 0.40f,
-                cx + halfW * 0.54f, cy - carH * 0.18f,
-            )
-        }
-        canvas.drawPath(roofRim, rimStroke)
-
-        val hoodCrease = Path().apply {
-            moveTo(cx - halfW * 0.76f, cy + carH * 0.03f)
-            quadTo(cx, cy - carH * 0.04f, cx + halfW * 0.76f, cy + carH * 0.03f)
-        }
-        canvas.drawPath(
-            hoodCrease,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = max(1.2f, carW * 0.0020f)
-                color = Color.argb(120, 92, 102, 118)
-            },
-        )
-
-        // Subtle dark hexagonal lower grille hint (zero emblem).
-        val grille = Path().apply {
-            moveTo(cx - halfW * 0.34f, cy + carH * 0.15f)
-            lineTo(cx + halfW * 0.34f, cy + carH * 0.15f)
-            lineTo(cx + halfW * 0.28f, cy + carH * 0.31f)
-            lineTo(cx - halfW * 0.28f, cy + carH * 0.31f)
-            close()
-        }
-        canvas.drawPath(
-            grille,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = max(1.0f, carW * 0.0018f)
-                color = Color.rgb(24, 28, 34)
-            },
-        )
-
-        // Symmetrical white LED DRL headlights with soft halo glow.
-        drawDrlSignature(canvas, cx, cy, halfW, carH, side = -1f)
-        drawDrlSignature(canvas, cx, cy, halfW, carH, side = 1f)
-
-        return bmp
-    }
-
-    private fun drawDrlSignature(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        halfW: Float,
-        carH: Float,
-        side: Float,
-    ) {
-        val drlPath = Path().apply {
-            moveTo(cx + side * halfW * 0.56f, cy + carH * 0.125f)
-            lineTo(cx + side * halfW * 0.78f, cy + carH * 0.125f)
-            quadTo(
-                cx + side * halfW * 0.875f, cy + carH * 0.115f,
-                cx + side * halfW * 0.905f, cy + carH * 0.035f,
-            )
-            lineTo(cx + side * halfW * 0.865f, cy + carH * 0.028f)
-        }
-
-        val innerBarUpper = Path().apply {
-            moveTo(cx + side * halfW * 0.58f, cy + carH * 0.068f)
-            lineTo(cx + side * halfW * 0.75f, cy + carH * 0.056f)
-        }
-        val innerBarLower = Path().apply {
-            moveTo(cx + side * halfW * 0.60f, cy + carH * 0.095f)
-            lineTo(cx + side * halfW * 0.77f, cy + carH * 0.088f)
-        }
-
-        val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            strokeWidth = max(6f, halfW * 0.030f)
-            color = Color.argb(46, 210, 232, 255)
-        }
-        val midGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            strokeWidth = max(3.5f, halfW * 0.017f)
-            color = Color.argb(120, 235, 245, 255)
-        }
-        val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            strokeWidth = max(2f, halfW * 0.0085f)
-            color = Color.WHITE
-        }
-        val barCore = Paint(core).apply {
-            strokeWidth = max(2.2f, halfW * 0.010f)
-        }
-
-        for (p in listOf(drlPath, innerBarUpper, innerBarLower)) {
-            canvas.drawPath(p, halo)
-            canvas.drawPath(p, midGlow)
-        }
-        canvas.drawPath(drlPath, core)
-        canvas.drawPath(innerBarUpper, barCore)
-        canvas.drawPath(innerBarLower, barCore)
-    }
+    }.getOrNull()
 
     fun applyX11RootWallpaper(
         context: Context,
@@ -430,8 +298,15 @@ object WallpaperManager {
         val colorUpdates = linkedMapOf(
             "Background" to "0 0 0",
         )
+        // Bare libXlorie has no external window manager; setting Managed=N + Decorated=N lets
+        // Wine draw classic Windows title bars and drag frames natively in Full Screen mode.
+        val x11DriverUpdates = linkedMapOf(
+            "Managed" to "N",
+            "Decorated" to "N",
+        )
         val step1 = WineLocaleManager.patchSection(content, SECTION_DESKTOP, desktopUpdates)
-        return WineLocaleManager.patchSection(step1, SECTION_COLORS, colorUpdates)
+        val step2 = WineLocaleManager.patchSection(step1, SECTION_COLORS, colorUpdates)
+        return WineLocaleManager.patchSection(step2, SECTION_X11_DRIVER, x11DriverUpdates)
     }
 
     fun syncWineDesktopWallpaper(

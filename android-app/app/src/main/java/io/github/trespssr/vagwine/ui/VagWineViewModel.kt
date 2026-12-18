@@ -29,6 +29,7 @@ import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +48,9 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     private val _cables = MutableStateFlow<List<CableInfo>>(emptyList())
     val cables: StateFlow<List<CableInfo>> = _cables.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private var cableRefreshJob: Job? = null
+
     val sessionState: StateFlow<SessionState> = VagWineSessionService.sessionState
     val logLines: StateFlow<List<String>> = LogRepository.lines
 
@@ -56,21 +60,23 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshEnvironment() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             _cables.value = cableDetector.detectAll()
-            VagWineSessionService.refreshStatusNow(appContext, s)
+            VagWineSessionService.refreshStatusNow(appContext, s, includeStorageScan = true)
         }
     }
 
     fun refreshCablesOnly() {
-        viewModelScope.launch {
+        cableRefreshJob?.cancel()
+        cableRefreshJob = viewModelScope.launch(Dispatchers.IO) {
             _cables.value = cableDetector.detectAll()
         }
     }
 
     fun requestUsbPermissions() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val devs = androidUsb.findMatchingUsbDevices()
             if (devs.isEmpty()) {
                 LogRepository.append("usb", "No matching USB OTG diagnostic device attached")
@@ -90,7 +96,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun bootstrapNonRootRuntime() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             val engine = RuntimeEngineRegistry.forSettings(s)
             try {
@@ -114,13 +120,17 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setLaunchMode(mode: LaunchMode) = updateSettings { it.copy(launchMode = mode) }
 
     fun setGeometryPreset(geometry: String) {
-        EmbeddedX11Runtime.persistGeometryPreset(appContext, geometry)
         updateSettings { it.copy(geometryPreset = geometry) }
+        viewModelScope.launch(Dispatchers.IO) {
+            EmbeddedX11Runtime.persistGeometryPreset(appContext, geometry)
+        }
     }
 
     fun setWallpaperMode(mode: WallpaperMode) {
-        EmbeddedX11Runtime.persistWallpaperConfig(appContext, mode)
         updateSettings { it.copy(wallpaperMode = mode) }
+        viewModelScope.launch(Dispatchers.IO) {
+            EmbeddedX11Runtime.persistWallpaperConfig(appContext, mode)
+        }
     }
 
     fun hasCustomWallpaper(): Boolean = WallpaperManager.hasCustomWallpaper(appContext)
@@ -144,10 +154,8 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = transform(_settings.value)
         _settings.value = next
-        settingsStore.save(next)
-        viewModelScope.launch {
-            _cables.value = cableDetector.detectAll()
-            VagWineSessionService.refreshStatusNow(appContext, next)
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsStore.save(next)
         }
     }
 
@@ -176,7 +184,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun clearLogs() = LogRepository.clear()
 
     fun importAppFolder(treeUri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             runCatching {
                 importer.importAppFolder(
@@ -195,7 +203,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun launchInstallerExe(fileUri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 importer.stageInstallerExe(appContext, fileUri) {
                     LogRepository.append("installer", it)
@@ -216,7 +224,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importLoaderFile(fileUri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             runCatching {
                 importer.importSingleFileToAppDir(appContext, fileUri, s) {
@@ -245,7 +253,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importRootfsTarball(fileUri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             runCatching {
                 importer.importRootfsTarball(
@@ -264,7 +272,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun exportLogs(targetUri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 appContext.contentResolver.openOutputStream(targetUri)?.use { out ->
                     out.write(LogRepository.snapshotText().toByteArray(Charsets.UTF_8))
@@ -334,7 +342,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun exportFileToUri(sourceFile: File, targetUri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
                 if (!sourceFile.isFile || !AppFilesBrowser.isInsideSandbox(sourceFile, sandbox)) {
