@@ -115,6 +115,7 @@
     <string name="display_trackpad_mode">Trackpad</string>
     <string name="display_right_click">Right-Click</string>
     <string name="display_zoom_reset">Reset Zoom</string>
+    <string name="display_next_window">Window</string>
     <string name="display_stop">Stop</string>
     <string name="display_open_builtin">Open Screen</string>
 

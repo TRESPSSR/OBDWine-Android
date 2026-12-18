@@ -28,6 +28,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -50,12 +51,14 @@ class EmbeddedX11Activity : MainActivity() {
     private lateinit var wallpaperView: ImageView
     private lateinit var lorieView: LorieView
     private lateinit var toolbarContainer: LinearLayout
+    private lateinit var expandedScroll: HorizontalScrollView
     private lateinit var expandedBar: LinearLayout
     private lateinit var collapseToggle: TextView
     private lateinit var modeToggleBtn: TextView
     private lateinit var rightClickBtn: TextView
     private lateinit var keyboardBtn: TextView
     private lateinit var zoomResetBtn: TextView
+    private lateinit var nextWindowBtn: TextView
     private lateinit var usbStatusPill: TextView
     private lateinit var stopBtn: TextView
 
@@ -652,14 +655,18 @@ class EmbeddedX11Activity : MainActivity() {
         val toolsLabel = getString(R.string.display_tools)
         collapseToggle = makePillButton(toolsLabel) {
             toolbarExpanded = !toolbarExpanded
-            expandedBar.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
+            expandedScroll.visibility = if (toolbarExpanded) View.VISIBLE else View.GONE
             collapseToggle.text = if (toolbarExpanded) "×" else toolsLabel
+        }
+
+        expandedScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
         }
 
         expandedBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
         }
 
         modeToggleBtn = makePillButton(
@@ -690,6 +697,15 @@ class EmbeddedX11Activity : MainActivity() {
             lorieView.resetZoom()
         }
 
+        nextWindowBtn = makePillButton(getString(R.string.display_next_window)) {
+            val sockPath = PrebuiltLorieX11Host.expectedSocketPath(this, 0)
+            if (File(sockPath).exists()) {
+                bgExecutor.execute {
+                    NativeX11WindowGuard.cycleTopWindow(sockPath)
+                }
+            }
+        }
+
         usbStatusPill = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(Color.WHITE)
@@ -713,11 +729,26 @@ class EmbeddedX11Activity : MainActivity() {
         expandedBar.addView(rightClickBtn, pillParams())
         expandedBar.addView(keyboardBtn, pillParams())
         expandedBar.addView(zoomResetBtn, pillParams())
+        expandedBar.addView(nextWindowBtn, pillParams())
         expandedBar.addView(usbStatusPill, pillParams())
         expandedBar.addView(stopBtn, pillParams())
 
+        expandedScroll.addView(
+            expandedBar,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
         toolbarContainer.addView(collapseToggle)
-        toolbarContainer.addView(expandedBar)
+        toolbarContainer.addView(
+            expandedScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
 
         root.addView(
             toolbarContainer,
@@ -727,6 +758,7 @@ class EmbeddedX11Activity : MainActivity() {
                 Gravity.TOP or Gravity.END,
             ).apply {
                 topMargin = dp(10)
+                marginStart = dp(10)
                 marginEnd = dp(10)
             },
         )

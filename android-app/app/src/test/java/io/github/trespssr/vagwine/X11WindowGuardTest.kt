@@ -1,0 +1,58 @@
+package io.github.trespssr.vagwine
+
+import io.github.trespssr.vagwine.x11.X11StackEntry
+import io.github.trespssr.vagwine.x11.X11TransientStacking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class X11WindowGuardTest {
+    @Test
+    fun `raises modal popup currently buried behind its owner`() {
+        // Bottom-to-top: modal (0x200) sits below main window (0x100)
+        val (finalOrder, raises) = X11TransientStacking.computeRaises(
+            listOf(
+                X11StackEntry(win = 0x200L, transientFor = 0x100L),
+                X11StackEntry(win = 0x100L, transientFor = 0L),
+            ),
+        )
+        assertEquals(listOf(0x100L, 0x200L), finalOrder)
+        assertEquals(listOf(0x200L to 0x100L), raises)
+    }
+
+    @Test
+    fun `preserves nested dialog chain Main below Options below TestResult`() {
+        val (finalOrder, _) = X11TransientStacking.computeRaises(
+            listOf(
+                X11StackEntry(win = 0x300L, transientFor = 0x200L),
+                X11StackEntry(win = 0x200L, transientFor = 0x100L),
+                X11StackEntry(win = 0x100L, transientFor = 0L),
+            ),
+        )
+        assertEquals(listOf(0x100L, 0x200L, 0x300L), finalOrder)
+    }
+
+    @Test
+    fun `no-ops when transient dialog is already above its owner`() {
+        val (finalOrder, raises) = X11TransientStacking.computeRaises(
+            listOf(
+                X11StackEntry(win = 0x100L, transientFor = 0L),
+                X11StackEntry(win = 0x200L, transientFor = 0x100L),
+            ),
+        )
+        assertEquals(listOf(0x100L, 0x200L), finalOrder)
+        assertTrue(raises.isEmpty())
+    }
+
+    @Test
+    fun `handles transient cycles safely without infinite loop`() {
+        val (finalOrder, _) = X11TransientStacking.computeRaises(
+            listOf(
+                X11StackEntry(win = 0x100L, transientFor = 0x200L),
+                X11StackEntry(win = 0x200L, transientFor = 0x100L),
+            ),
+        )
+        assertEquals(2, finalOrder.size)
+        assertTrue(finalOrder.containsAll(listOf(0x100L, 0x200L)))
+    }
+}

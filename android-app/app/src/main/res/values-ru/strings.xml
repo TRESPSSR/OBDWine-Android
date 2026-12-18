@@ -115,6 +115,7 @@
     <string name="display_trackpad_mode">Тачпад</string>
     <string name="display_right_click">ПКМ</string>
     <string name="display_zoom_reset">Сброс</string>
+    <string name="display_next_window">Окно</string>
     <string name="display_stop">Стоп</string>
     <string name="display_open_builtin">Открыть экран</string>
 

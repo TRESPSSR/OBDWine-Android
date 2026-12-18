@@ -97,6 +97,7 @@ class EmbeddedX11Service : Service() {
                     EmbeddedX11Runtime.cmdEntryPoint = entry
                     EmbeddedX11Runtime.activeDisplayNumber = displayNumber
                     EmbeddedX11Runtime.serverStarted = true
+                    runCatching { NativeX11WindowGuard.start(sockFile.absolutePath) }
                     Log.i(TAG, "Embedded Xlorie started on :$displayNumber (${sockFile.absolutePath})")
                     sendBroadcast(
                         Intent(EmbeddedX11Runtime.ACTION_X11_READY).setPackage(packageName),
@@ -115,6 +116,7 @@ class EmbeddedX11Service : Service() {
     private fun stopEmbeddedServer() {
         stopping = true
         val displayNum = EmbeddedX11Runtime.activeDisplayNumber
+        runCatching { NativeX11WindowGuard.stop() }
         EmbeddedX11Runtime.serverStarted = false
         EmbeddedX11Runtime.cmdEntryPoint = null
         val tmpDir = File(cacheDir, "tmp")
