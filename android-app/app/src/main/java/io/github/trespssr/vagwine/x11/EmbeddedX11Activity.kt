@@ -77,6 +77,8 @@ class EmbeddedX11Activity : MainActivity() {
     private var connectRetryRunnable: Runnable? = null
     private var backdropBitmap: Bitmap? = null
     private var pendingHoldDragRunnable: Runnable? = null
+    private val mainSurfaceSlot = SurfaceSlotTracker()
+    private val cursorSurfaceSlot = SurfaceSlotTracker()
 
     @Volatile
     private var lastRootPixmapId = 0
@@ -225,6 +227,8 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     override fun onDestroy() {
+        windowChanged(null, 0, 0)
+        cursorWindowChanged(null, 0, 0)
         cancelConnectRetry()
         pendingHoldDragRunnable?.let { uiHandler.removeCallbacks(it) }
         pendingHoldDragRunnable = null
@@ -235,11 +239,37 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     override fun windowChanged(surface: Surface?) {
-        EmbeddedX11Runtime.cmdEntryPoint?.windowChanged(surface)
+        windowChanged(surface, 0, 0)
+    }
+
+    override fun windowChanged(surface: Surface?, width: Int, height: Int) {
+        LorieSurfaceBridge.dispatchSurfaceChange(
+            slotName = "main",
+            tracker = mainSurfaceSlot,
+            cmd = EmbeddedX11Runtime.cmdEntryPoint,
+            surface = surface,
+            width = width,
+            height = height,
+        ) { cmd, delivered ->
+            cmd.windowChanged(delivered)
+        }
     }
 
     override fun cursorWindowChanged(surface: Surface?) {
-        EmbeddedX11Runtime.cmdEntryPoint?.cursorWindowChanged(surface)
+        cursorWindowChanged(surface, 0, 0)
+    }
+
+    override fun cursorWindowChanged(surface: Surface?, width: Int, height: Int) {
+        LorieSurfaceBridge.dispatchSurfaceChange(
+            slotName = "cursor",
+            tracker = cursorSurfaceSlot,
+            cmd = EmbeddedX11Runtime.cmdEntryPoint,
+            surface = surface,
+            width = width,
+            height = height,
+        ) { cmd, delivered ->
+            cmd.cursorWindowChanged(delivered)
+        }
     }
 
     private fun reloadDisplayPreferences() {

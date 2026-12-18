@@ -68,6 +68,8 @@ class VagWineSessionService : Service() {
     private var ftdiTransport: FtdiPtyUsbTransport? = null
     private var ftdiD2xxBroker: FtdiD2xxBroker? = null
     private var hidTransport: HidBrokerUsbTransport? = null
+    @Volatile
+    private var usbHotplugReceiver: BroadcastReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -135,7 +137,6 @@ class VagWineSessionService : Service() {
     private suspend fun runNonRootLaunch(settings: AppSettings, installerHostPath: String?) {
         val x11Host = X11HostResolver.resolve()
         var x11Session: X11Session? = null
-        var usbHotplugReceiver: BroadcastReceiver? = null
         var ftdiActive = false
         var hidActive = false
         var appliedNoDynarec: String? = null
@@ -287,6 +288,7 @@ class VagWineSessionService : Service() {
             EmbeddedX11Runtime.persistGeometryPreset(this, settings.geometryPreset)
             EmbeddedX11Runtime.persistWallpaperConfig(this, settings.wallpaperMode)
             publishUsbBanner(usbDevices)
+            unregisterUsbHotplugReceiver()
             usbHotplugReceiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
                     val action = intent?.action ?: return
@@ -348,9 +350,7 @@ class VagWineSessionService : Service() {
                 )
             }
         } finally {
-            usbHotplugReceiver?.let { receiver ->
-                runCatching { unregisterReceiver(receiver) }
-            }
+            unregisterUsbHotplugReceiver()
             stopUsbBridges()
             publishUsbBanner(emptyList())
             val sessionToStop = x11Session ?: activeX11Session
@@ -426,6 +426,7 @@ class VagWineSessionService : Service() {
             activeProcess = null
             activeJob?.cancel()
             activeJob = null
+            unregisterUsbHotplugReceiver()
             stopUsbBridges()
 
             RuntimeEngineRegistry.forSettings(settings).killWineserver(this@VagWineSessionService, settings)
@@ -544,6 +545,12 @@ class VagWineSessionService : Service() {
         )
     }
 
+    private fun unregisterUsbHotplugReceiver() {
+        val receiver = usbHotplugReceiver ?: return
+        usbHotplugReceiver = null
+        runCatching { unregisterReceiver(receiver) }
+    }
+
     private fun stopUsbBridges() {
         runCatching { ftdiTransport?.stop() }
         ftdiTransport = null
@@ -598,6 +605,7 @@ class VagWineSessionService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterUsbHotplugReceiver()
         stopUsbBridges()
         releaseWakeLock()
         serviceScope.cancel()

@@ -142,7 +142,7 @@ public class LorieView extends FrameLayout {
         @Override
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             if (activity != null) {
-                activity.windowChanged(holder.getSurface());
+                activity.windowChanged(holder.getSurface(), width, height);
             }
             updateViewport();
         }
@@ -162,7 +162,7 @@ public class LorieView extends FrameLayout {
         @Override
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             if (activity != null) {
-                activity.cursorWindowChanged(holder.getSurface());
+                activity.cursorWindowChanged(holder.getSurface(), width, height);
             }
         }
 
@@ -272,8 +272,14 @@ public class LorieView extends FrameLayout {
         if (activity == null) return;
         Surface surface = pictureView.getHolder().getSurface();
         Surface cursorSurface = cursorView.getHolder().getSurface();
-        activity.windowChanged(surface != null && surface.isValid() ? surface : null);
-        activity.cursorWindowChanged(cursorSurface != null && cursorSurface.isValid() ? cursorSurface : null);
+        Rect picFrame = pictureView.getHolder().getSurfaceFrame();
+        int picW = picFrame != null && picFrame.width() > 0 ? picFrame.width() : pictureView.getWidth();
+        int picH = picFrame != null && picFrame.height() > 0 ? picFrame.height() : pictureView.getHeight();
+        Rect curFrame = cursorView.getHolder().getSurfaceFrame();
+        int curW = curFrame != null && curFrame.width() > 0 ? curFrame.width() : cursorView.getWidth();
+        int curH = curFrame != null && curFrame.height() > 0 ? curFrame.height() : cursorView.getHeight();
+        activity.windowChanged(surface != null && surface.isValid() ? surface : null, picW, picH);
+        activity.cursorWindowChanged(cursorSurface != null && cursorSurface.isValid() ? cursorSurface : null, curW, curH);
         updateViewport();
     }
 

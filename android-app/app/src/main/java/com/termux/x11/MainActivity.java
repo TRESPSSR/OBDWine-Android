@@ -27,8 +27,16 @@ public class MainActivity extends Activity {
         // Subclasses override to forward surface to CmdEntryPoint.
     }
 
+    public void windowChanged(Surface surface, int width, int height) {
+        windowChanged(surface);
+    }
+
     public void cursorWindowChanged(Surface surface) {
         // Subclasses override to forward cursor surface to CmdEntryPoint.
+    }
+
+    public void cursorWindowChanged(Surface surface, int width, int height) {
+        cursorWindowChanged(surface);
     }
 
     public boolean handleKey(KeyEvent event) {
