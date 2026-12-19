@@ -73,7 +73,7 @@ class HidBrokerUsbTransport {
     val activeSocketPath: String?
         get() = if (running.get()) socketPath else null
 
-    fun currentDeviceId(): Int? = currentDevice?.deviceId
+    fun currentDeviceId(): Int? = synchronized(usbIoLock) { currentDevice?.deviceId }
 
     fun start(
         context: Context,
@@ -185,8 +185,6 @@ class HidBrokerUsbTransport {
         releaseUsbConnectionOnly()
         onLog("USB HID device detached; keeping socket bridge alive for replug")
     }
-
-    fun currentDeviceId(): Int? = synchronized(usbIoLock) { currentDevice?.deviceId }
 
     private fun joinThreadQuietly(t: Thread?, timeoutMs: Long = 2_200L) {
         if (t != null && t !== Thread.currentThread() && t.isAlive) {
