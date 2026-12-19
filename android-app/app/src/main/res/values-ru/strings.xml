@@ -56,7 +56,7 @@
     <string name="step2_arch_64">64-бит</string>
     <string name="step2_switch_32bit">Переключить на 32-бит</string>
     <string name="step2_install_exe">Установить (.exe)</string>
-    <string name="step2_add_helper">Добавить загрузчик</string>
+    <string name="step2_add_helper">Добавить загрузчик (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Разрешить USB</string>
@@ -79,7 +79,7 @@
     <string name="guide_title">Пошаговая инструкция</string>
     <string name="guide_step1">1. Нажмите «Установить движок» на шаге 1.</string>
     <string name="guide_step2">2. На шаге 2 выберите установщик .exe.</string>
-    <string name="guide_step3">3. Если вашему кабелю нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
+    <string name="guide_step3">3. Добавьте совместимый загрузчик (.exe), только если он требуется вашему интерфейсу.</string>
     <string name="guide_step4">4. Сначала подключите кабель к телефону и разрешите доступ, затем подключите к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
     <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить в Настройки -&gt; Расширенные.</string>
     <string name="guide_safety_note">Важно: поддерживайте напряжение АКБ выше 12,5 В и не отключайте кабель во время кодирования или адаптации.</string>
@@ -110,8 +110,8 @@
     <string name="diag_usb_label">USB-трафик</string>
     <string name="diag_usb_desc">Записывает hex-дампы пакетов USB, смену параметров FTDI и события HID.</string>
 
-    <string name="wallpaper_default_label">Универсал и дроид</string>
-    <string name="wallpaper_garage_label">Купе и дроид</string>
+    <string name="wallpaper_default_label">Спортивный универсал и робот</string>
+    <string name="wallpaper_garage_label">Спортивное купе и робот</string>
     <string name="wallpaper_custom_label">Своё фото</string>
     <string name="wallpaper_black_label">Чёрный фон</string>
 
@@ -138,7 +138,8 @@
     <string name="settings_allow_net_title">Разрешить проверку обновлений</string>
     <string name="settings_allow_net_desc">По умолчанию блокирует домены обновлений Ross-Tech. Включайте только если вашему оригинальному адаптеру нужна сетевая проверка.</string>
 
-    <string name="settings_software_engine_title">Программа и движок</string>
+    <string name="settings_diagnostic_software_title">Диагностическое ПО</string>
+    <string name="settings_wine_environment_title">Среда Wine</string>
     <string name="settings_storage_used">Занято памяти: %1$d МБ</string>
     <string name="settings_clean_caches">Очистить кэш</string>
     <string name="settings_reset_app_files">Сбросить файлы ПО</string>
@@ -146,11 +147,11 @@
     <string name="settings_reset_app_dialog_body">Удалит установленные исполняемые файлы программы и загрузчики для чистой переустановки. Папки Logs, Scans, Debug, Labels/User, файл VCDS.CFG и движок запуска сохранятся.</string>
     <string name="settings_reset_app_dialog_confirm">Сбросить</string>
     <string name="action_cancel">Отмена</string>
-    <string name="settings_runtime_ready">Движок (%1$s) установлен.</string>
-    <string name="settings_runtime_missing">Движок (%1$s) не установлен.</string>
-    <string name="settings_runtime_repair">Переустановить</string>
-    <string name="settings_runtime_install">Установить</string>
-    <string name="settings_runtime_import">Импорт архива</string>
+    <string name="settings_runtime_ready">%1$s установлен.</string>
+    <string name="settings_runtime_missing">%1$s не установлен.</string>
+    <string name="settings_runtime_repair">Восстановить Wine</string>
+    <string name="settings_runtime_install">Установить Wine</string>
+    <string name="settings_runtime_import">Импортировать архив Wine</string>
 
     <string name="settings_advanced_title">Расширенные настройки</string>
     <string name="settings_advanced_desc">Кодировка программы, уровень логов и фоновая работа</string>
@@ -217,15 +218,15 @@
 
     <!-- Diagnostic Banners -->
     <string name="banner_exec_blocked_title">Не удалось запустить среду Wine</string>
-    <string name="banner_exec_blocked_detail">Android заблокировал запуск бинарного файла движка. Переустановите APK или нажмите «Переустановить» в Настройках.</string>
+    <string name="banner_exec_blocked_detail">Android заблокировал запуск бинарного файла движка. Переустановите APK или нажмите «Восстановить Wine» в Настройках.</string>
     <string name="banner_bg_killed_title">Android остановил сессию в фоне</string>
     <string name="banner_bg_killed_detail">Система остановила фоновые процессы. Откройте Настройки -&gt; Расширенные -&gt; Разрешить фоновую работу.</string>
     <string name="banner_clean_exit_title">Сессия завершена</string>
     <string name="banner_clean_exit_detail">Сессия завершилась в штатном режиме.</string>
     <string name="banner_timeout_title">Превышено время ожидания</string>
-    <string name="banner_timeout_detail">Проверка Wine или USB не ответила вовремя. Попробуйте нажать «Переустановить» в Настройках.</string>
+    <string name="banner_timeout_detail">Проверка Wine или USB не ответила вовремя. Попробуйте нажать «Восстановить Wine» в Настройках.</string>
     <string name="banner_prefix_incomplete_title">Префикс Wine повреждён</string>
-    <string name="banner_prefix_incomplete_detail">В префиксе отсутствуют базовые системные файлы (kernel32.dll). Откройте Настройки и нажмите «Переустановить» без удаления ваших отчётов.</string>
+    <string name="banner_prefix_incomplete_detail">В префиксе отсутствуют базовые системные файлы (kernel32.dll). Откройте Настройки и нажмите «Восстановить Wine» без удаления ваших отчётов.</string>
     <string name="banner_x11_failed_title">Не удалось подключиться к экрану</string>
     <string name="banner_x11_failed_detail">Перезапустите встроенный экран с Главной и повторите запуск.</string>
 
@@ -240,4 +241,13 @@
     <string name="picker_grant_storage">Разрешить</string>
     <string name="picker_all_files">Все файлы</string>
     <string name="picker_empty_dir">В этой папке нет подходящих файлов.</string>
+    <string name="ui_language_title">Язык VagWine</string>
+    <string name="ui_language_system">Язык системы</string>
+    <string name="ui_language_english">English</string>
+    <string name="ui_language_french">Français</string>
+    <string name="ui_language_russian">Русский</string>
+    <string name="ui_language_hint">Меняет только язык интерфейса VagWine, а не кодировку программы Windows.</string>
+    <string name="ui_language_busy">Перед сменой языка остановите активный сеанс или дождитесь завершения настройки.</string>
+    <string name="ui_language_legacy">На Android 9–12 VagWine использует язык системы. Измените его в настройках Android.</string>
+    <string name="step2_add_helper_optional">Добавить загрузчик (.exe) — необязательно</string>
 </resources>

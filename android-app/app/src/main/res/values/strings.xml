@@ -50,26 +50,26 @@
     <string name="step2_installed_summary">Installed: %1$s</string>
     <string name="step2_bin_primary_exe">Main EXE (%1$s)</string>
     <string name="step2_bin_backup_exe">Backup EXE (%1$s)</string>
-    <string name="step2_bin_serial_helper">Serial Helper</string>
-    <string name="step2_bin_hid_helper">HID Helper</string>
+    <string name="step2_bin_serial_helper">Serial Launcher</string>
+    <string name="step2_bin_hid_helper">HID Launcher</string>
     <string name="step2_arch_32">32-bit</string>
     <string name="step2_arch_64">64-bit</string>
     <string name="step2_switch_32bit">Switch to 32-bit Binary</string>
     <string name="step2_install_exe">Install App (.exe)</string>
-    <string name="step2_add_helper">Add Helper (.exe)</string>
+    <string name="step2_add_helper">Add launcher (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Allow USB Access</string>
     <string name="step3_ftdi_plug_order">Plug order: connect USB to the phone first, allow Android USB access, then plug into the car OBD-II port (ignition ON).</string>
     <string name="step3_auto_selected">Auto (%1$s)</string>
     <string name="step3_mode_title">Launch Mode</string>
-    <string name="helper_needed_title">Helper Required</string>
+    <string name="helper_needed_title">Launcher Needed</string>
     <string name="helper_needed_cable_serial">Detected %1$s (%2$s). This cable usually requires VCDSLoader.exe.</string>
     <string name="helper_needed_cable_hid">Detected %1$s (%2$s). This cable usually requires VIIPlusLoader.exe.</string>
     <string name="helper_needed_mode_serial">FTDI Loader mode is selected, but VCDSLoader.exe is not installed.</string>
     <string name="helper_needed_mode_hid">STM32 HID Loader mode is selected, but VIIPlusLoader.exe is not installed.</string>
     <string name="helper_use_direct">Use Direct EXE</string>
-    <string name="helper_optional_hint">Need a cable loader? Add it now or plug in your cable to detect it.</string>
+    <string name="helper_optional_hint">Need a launcher for your cable? Add one or plug in your cable to detect it.</string>
 
     <!-- Launch controls -->
     <string name="step4_launch">Launch</string>
@@ -79,7 +79,7 @@
     <string name="guide_title">Step-by-Step Guide</string>
     <string name="guide_step1">1. Tap Install Runtime Engine in Step 1.</string>
     <string name="guide_step2">2. In Step 2, pick your installer .exe.</string>
-    <string name="guide_step3">3. If your cable requires a loader (VCDSLoader / VIIPlusLoader), add it with Add Helper (.exe).</string>
+    <string name="guide_step3">3. Add a compatible launcher (.exe) only if your interface requires one.</string>
     <string name="guide_step4">4. Plug the USB cable into your phone first and allow access, then connect to the car (ignition ON) and tap Launch.</string>
     <string name="guide_step5">5. Russian (RUS) builds are detected automatically. You can override text encoding in Settings -&gt; Advanced.</string>
     <string name="guide_safety_note">Important: keep vehicle battery voltage above 12.5 V and never unplug the cable during coding or adaptations.</string>
@@ -90,7 +90,7 @@
     <string name="mode_direct_title">Direct EXE</string>
     <string name="mode_direct_desc">Starts the main diagnostic executable directly (genuine interfaces or direct binaries).</string>
     <string name="mode_serial_title">FTDI Loader</string>
-    <string name="mode_serial_desc">For FTDI USB cables (0403:FA24 / 0403:6001) using a helper executable.</string>
+    <string name="mode_serial_desc">For FTDI USB cables (0403:FA24 / 0403:6001) using a launcher executable.</string>
     <string name="mode_hid_title">STM32 HID Loader</string>
     <string name="mode_hid_desc">For STM32 USB-HID cables (0483:A0CB) using VIIPlusLoader.</string>
 
@@ -110,8 +110,8 @@
     <string name="diag_usb_label">USB Traffic</string>
     <string name="diag_usb_desc">Records USB packet hex dumps, FTDI baud/DTR/RTS transitions, and HID activity.</string>
 
-    <string name="wallpaper_default_label">Avant &amp; Droid</string>
-    <string name="wallpaper_garage_label">Coupe &amp; Droid</string>
+    <string name="wallpaper_default_label">Sport Wagon &amp; Robot</string>
+    <string name="wallpaper_garage_label">Sport Coupe &amp; Robot</string>
     <string name="wallpaper_custom_label">Custom Photo</string>
     <string name="wallpaper_black_label">Pure Black</string>
 
@@ -138,19 +138,20 @@
     <string name="settings_allow_net_title">Allow Online Update Checks</string>
     <string name="settings_allow_net_desc">Blocks Ross-Tech update domains by default. Turn on only if your genuine interface requires online checks.</string>
 
-    <string name="settings_software_engine_title">Software &amp; Engine</string>
+    <string name="settings_diagnostic_software_title">Diagnostic Software</string>
+    <string name="settings_wine_environment_title">Wine Environment</string>
     <string name="settings_storage_used">Storage used: %1$d MB</string>
     <string name="settings_clean_caches">Clean Caches</string>
     <string name="settings_reset_app_files">Reset App Files</string>
     <string name="settings_reset_app_dialog_title">Reset App Files?</string>
-    <string name="settings_reset_app_dialog_body">Removes installed app executables and helpers so you can reinstall cleanly. Your Logs, Scans, Debug files, Labels/User, VCDS.CFG, and runtime engine are kept.</string>
+    <string name="settings_reset_app_dialog_body">Removes installed app executables and launchers so you can reinstall cleanly. Your Logs, Scans, Debug files, Labels/User, VCDS.CFG, and Wine runtime are kept.</string>
     <string name="settings_reset_app_dialog_confirm">Reset</string>
     <string name="action_cancel">Cancel</string>
-    <string name="settings_runtime_ready">Runtime (%1$s) is installed.</string>
-    <string name="settings_runtime_missing">Runtime (%1$s) is not installed.</string>
-    <string name="settings_runtime_repair">Repair Engine</string>
-    <string name="settings_runtime_install">Install Engine</string>
-    <string name="settings_runtime_import">Import Archive</string>
+    <string name="settings_runtime_ready">%1$s is installed.</string>
+    <string name="settings_runtime_missing">%1$s is not installed.</string>
+    <string name="settings_runtime_repair">Repair Wine</string>
+    <string name="settings_runtime_install">Install Wine</string>
+    <string name="settings_runtime_import">Import Wine Archive</string>
 
     <string name="settings_advanced_title">Advanced</string>
     <string name="settings_advanced_desc">Text encoding override, log detail level, and background battery</string>
@@ -217,15 +218,15 @@
 
     <!-- Diagnostic Banners -->
     <string name="banner_exec_blocked_title">Unable to start Wine runtime</string>
-    <string name="banner_exec_blocked_detail">Android blocked launching the runtime binary. Reinstall the APK or tap Repair Engine in Settings.</string>
+    <string name="banner_exec_blocked_detail">Android blocked launching the runtime binary. Reinstall the APK or tap Repair Wine in Settings.</string>
     <string name="banner_bg_killed_title">Android stopped the session in the background</string>
     <string name="banner_bg_killed_detail">Android stopped background child processes. Open Settings -&gt; Advanced -&gt; Allow Unrestricted Battery.</string>
     <string name="banner_clean_exit_title">Session closed cleanly</string>
     <string name="banner_clean_exit_detail">Session finished normally.</string>
     <string name="banner_timeout_title">Operation timed out</string>
-    <string name="banner_timeout_detail">The Wine or USB check did not respond in time. Try Repair Engine in Settings.</string>
+    <string name="banner_timeout_detail">The Wine or USB check did not respond in time. Try Repair Wine in Settings.</string>
     <string name="banner_prefix_incomplete_title">Wine prefix is incomplete</string>
-    <string name="banner_prefix_incomplete_detail">Core Windows system files (kernel32.dll) are missing from the prefix. Open Settings and tap Repair Engine to reinitialize without deleting your diagnostic files.</string>
+    <string name="banner_prefix_incomplete_detail">Core Windows system files (kernel32.dll) are missing from the prefix. Open Settings and tap Repair Wine to reinitialize without deleting your diagnostic files.</string>
     <string name="banner_x11_failed_title">Could not connect to display</string>
     <string name="banner_x11_failed_detail">Restart the built-in display session from Home and try launching again.</string>
 
@@ -233,11 +234,20 @@
     <string name="settings_builtin_picker_title">Use built-in file browser</string>
     <string name="settings_builtin_picker_desc">Use on Android head units where the system file picker is missing or closes right away.</string>
     <string name="picker_title_installer">Choose Installer (.exe)</string>
-    <string name="picker_title_helper">Choose Helper (.exe / archive)</string>
+    <string name="picker_title_helper">Choose Launcher (.exe / archive)</string>
     <string name="picker_title_archive">Choose Runtime Archive</string>
     <string name="picker_title_wallpaper">Choose Background Image</string>
     <string name="picker_storage_perm_hint">Allow storage access to browse Downloads, Internal storage, and USB drives.</string>
     <string name="picker_grant_storage">Allow Access</string>
     <string name="picker_all_files">All files</string>
     <string name="picker_empty_dir">No matching items in this folder.</string>
+    <string name="ui_language_title">VagWine Language</string>
+    <string name="ui_language_system">System default</string>
+    <string name="ui_language_english">English</string>
+    <string name="ui_language_french">Français</string>
+    <string name="ui_language_russian">Русский</string>
+    <string name="ui_language_hint">Changes the VagWine interface only, not Windows app encoding.</string>
+    <string name="ui_language_busy">Stop the active session or wait for setup to finish before changing language.</string>
+    <string name="ui_language_legacy">On Android 9–12, VagWine follows the system language. Change it in Android settings.</string>
+    <string name="step2_add_helper_optional">Add launcher (.exe) – optional</string>
 </resources>

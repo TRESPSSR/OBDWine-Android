@@ -164,7 +164,7 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.wallpaperMode == mode,
                             onClick = { onSelectWallpaperMode(mode) },
-                            label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(mode.labelRes())) },
                         )
                     }
                 }
@@ -199,7 +199,7 @@ fun SettingsScreen(
             }
         }
 
-        // Software & Compatibility Engine management
+        // Diagnostic software
         Card(
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -207,7 +207,7 @@ fun SettingsScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = stringResource(R.string.settings_software_engine_title),
+                    text = stringResource(R.string.settings_diagnostic_software_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -232,66 +232,54 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                if (session.storageBytes > 0L) {
-                    val mb = (session.storageBytes / (1024 * 1024)).coerceAtLeast(1)
-                    Text(
-                        text = stringResource(R.string.settings_storage_used, mb),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onCleanupCaches,
-                        enabled = !session.isBusy && !bootstrapping,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.settings_clean_caches), maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(
-                        onClick = { showResetAppDialog = true },
-                        enabled = canEditFiles && install.hasAnyExecutable,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.settings_reset_app_files), maxLines = 1, softWrap = false)
-                    }
-                }
-
                 if (needs32BitWarning && install.bundledInstallerPath.isNotBlank()) {
                     Button(
                         onClick = onConvertTo32Bit,
                         enabled = canEditFiles,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(stringResource(R.string.step2_switch_32bit), maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.step2_switch_32bit))
                     }
                 }
 
-                Row(
+                Button(
+                    onClick = onPickInstallerExe,
+                    enabled = canEditFiles,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = onPickInstallerExe,
-                        enabled = canEditFiles,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.step2_install_exe), maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(
-                        onClick = onPickLoaderExe,
-                        enabled = canEditFiles,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
-                    }
+                    Text(stringResource(R.string.step2_install_exe))
+                }
+                OutlinedButton(
+                    onClick = onPickLoaderExe,
+                    enabled = canEditFiles,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.step2_add_helper_optional))
                 }
 
-                HorizontalDivider()
+                OutlinedButton(
+                    onClick = { showResetAppDialog = true },
+                    enabled = canEditFiles && install.hasAnyExecutable,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_reset_app_files))
+                }
+
+            }
+        }
+
+        // Wine environment
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_wine_environment_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
 
                 val activeBackendName = stringResource(R.string.backend_bionic_label)
                 Text(
@@ -309,34 +297,52 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Row(
+                Button(
+                    onClick = onBootstrapRuntime,
+                    enabled = !session.isBusy && !bootstrapping,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
-                        onClick = onBootstrapRuntime,
-                        enabled = !session.isBusy && !bootstrapping,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (runtimeReady) R.string.settings_runtime_repair else R.string.settings_runtime_install,
-                            ),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onImportRootfsTarball,
-                        enabled = !session.isBusy && !bootstrapping,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.settings_runtime_import), maxLines = 1, softWrap = false)
-                    }
+                    Text(
+                        text = stringResource(
+                            if (runtimeReady) R.string.settings_runtime_repair else R.string.settings_runtime_install,
+                        ),
+                    )
+                }
+                OutlinedButton(
+                    onClick = onImportRootfsTarball,
+                    enabled = !session.isBusy && !bootstrapping,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_runtime_import))
                 }
 
-                HorizontalDivider()
+                if (session.storageBytes > 0L) {
+                    val mb = (session.storageBytes / (1024 * 1024)).coerceAtLeast(1)
+                    Text(
+                        text = stringResource(R.string.settings_storage_used, mb),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
+                OutlinedButton(
+                    onClick = onCleanupCaches,
+                    enabled = !session.isBusy && !bootstrapping,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_clean_caches))
+                }
+
+            }
+        }
+
+        // Quick guide
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -510,6 +516,8 @@ fun SettingsScreen(
                 }
             }
         }
+
+        InterfaceLanguageCard(canChange = !session.isBusy && !bootstrapping)
 
         // App & Updates
         Card(

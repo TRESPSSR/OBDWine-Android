@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VagWine</string>
+    <string name="notification_channel_name">Session VagWine active</string>
+    <string name="notification_channel_desc">Maintient le moteur Wine, le pont USB et l’affichage X11 actifs</string>
+    <string name="notification_title_running">VagWine actif</string>
+    <string name="notification_action_stop">Arrêter / Forcer l’arrêt</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_home">Accueil</string>
+    <string name="nav_settings">Paramètres</string>
+    <string name="nav_logs">Journaux</string>
+
+    <!-- Common actions / badges -->
+    <string name="action_refresh">Actualiser</string>
+    <string name="action_expand">Développer</string>
+    <string name="action_collapse">Réduire</string>
+    <string name="badge_done">Terminé</string>
+    <string name="badge_required">Requis</string>
+    <string name="badge_locked">Verrouillé</string>
+
+    <!-- Status card & Daily dashboard -->
+    <string name="status_ready">Prêt</string>
+    <string name="status_setup_needed">Configuration initiale</string>
+    <string name="setup_subtitle">Effectuez ces deux étapes une seule fois. L’accueil affichera ensuite directement les commandes de lancement.</string>
+    <string name="status_starting">Démarrage…</string>
+    <string name="status_running">En cours</string>
+    <string name="status_stopping">Arrêt en cours…</string>
+    <string name="status_attention_needed">Attention requise</string>
+    <string name="status_setting_up">Configuration : %1$s</string>
+    <string name="home_status_runtime">Moteur</string>
+    <string name="home_status_runtime_ok">OK (Wine 11.18)</string>
+    <string name="home_status_software">Logiciel</string>
+    <string name="home_status_cable">Câble USB</string>
+    <string name="home_status_cable_none">Non connecté</string>
+    <string name="home_status_cable_perm">Autorisation requise</string>
+    <string name="home_active_mode_line">Mode : %1$s</string>
+
+    <!-- Step 1: Runtime Engine -->
+    <string name="step1_title">1. Moteur Wine</string>
+    <string name="step1_desc_bionic">Configure le moteur Wine 11.18. À effectuer une seule fois.</string>
+    <string name="step1_ready_hint">Wine 11.18 est installé.</string>
+    <string name="step1_action_install">Installer le moteur Wine</string>
+    <string name="step1_action_installing">Installation…</string>
+
+    <!-- Step 2: Diagnostic Software -->
+    <string name="step2_title">2. Logiciel de diagnostic</string>
+    <string name="step2_locked_hint">Terminez l’étape 1 (moteur Wine) avant d’installer le logiciel.</string>
+    <string name="step2_empty_hint">Aucun logiciel de diagnostic installé. Sélectionnez un programme d’installation .exe.</string>
+    <string name="step2_installed_summary">Installé : %1$s</string>
+    <string name="step2_bin_primary_exe">EXE principal (%1$s)</string>
+    <string name="step2_bin_backup_exe">EXE de secours (%1$s)</string>
+    <string name="step2_bin_serial_helper">Lanceur série</string>
+    <string name="step2_bin_hid_helper">Lanceur HID</string>
+    <string name="step2_arch_32">32 bits</string>
+    <string name="step2_arch_64">64 bits</string>
+    <string name="step2_switch_32bit">Passer à l’exécutable 32 bits</string>
+    <string name="step2_install_exe">Installer le logiciel (.exe)</string>
+    <string name="step2_add_helper">Ajouter un lanceur (.exe)</string>
+
+    <!-- USB Cable & Launch Mode -->
+    <string name="step3_allow_usb">Autoriser l’accès USB</string>
+    <string name="step3_ftdi_plug_order">Ordre de branchement : connectez d’abord le câble USB au téléphone, autorisez l’accès USB Android, puis branchez-le à la prise OBD-II du véhicule (contact mis).</string>
+    <string name="step3_auto_selected">Auto (%1$s)</string>
+    <string name="step3_mode_title">Mode de lancement</string>
+    <string name="helper_needed_title">Lanceur requis</string>
+    <string name="helper_needed_cable_serial">%1$s détecté (%2$s). Ce câble nécessite généralement VCDSLoader.exe.</string>
+    <string name="helper_needed_cable_hid">%1$s détecté (%2$s). Ce câble nécessite généralement VIIPlusLoader.exe.</string>
+    <string name="helper_needed_mode_serial">Le mode Lanceur FTDI est sélectionné, mais VCDSLoader.exe n’est pas installé.</string>
+    <string name="helper_needed_mode_hid">Le mode Lanceur HID STM32 est sélectionné, mais VIIPlusLoader.exe n’est pas installé.</string>
+    <string name="helper_use_direct">Utiliser l’EXE direct</string>
+    <string name="helper_optional_hint">Besoin d’un lanceur pour le câble ? Ajoutez-le ou branchez votre câble pour le détecter.</string>
+
+    <!-- Launch controls -->
+    <string name="step4_launch">Lancer</string>
+    <string name="step4_stop">Arrêter la session</string>
+
+    <!-- Guided Instructions -->
+    <string name="guide_title">Guide pas à pas</string>
+    <string name="guide_step1">1. Appuyez sur Installer le moteur Wine à l’étape 1.</string>
+    <string name="guide_step2">2. À l’étape 2, sélectionnez votre programme d’installation .exe.</string>
+    <string name="guide_step3">3. Ajoutez un lanceur compatible (.exe) uniquement si votre interface en nécessite un.</string>
+    <string name="guide_step4">4. Branchez d’abord le câble USB au téléphone et autorisez l’accès, puis connectez-le au véhicule (contact mis) et appuyez sur Lancer.</string>
+    <string name="guide_step5">5. Les versions russes (RUS) sont détectées automatiquement. Vous pouvez modifier l’encodage du texte dans Paramètres → Avancé.</string>
+    <string name="guide_safety_note">Important : maintenez la tension de la batterie du véhicule au-dessus de 12,5 V et ne débranchez jamais le câble pendant un codage ou une adaptation.</string>
+
+    <!-- Enum labels & descriptions -->
+    <string name="mode_auto_title">Auto</string>
+    <string name="mode_auto_desc">Détecte le contrôleur USB connecté et choisit le mode de lancement correspondant.</string>
+    <string name="mode_direct_title">EXE direct</string>
+    <string name="mode_direct_desc">Lance directement l’exécutable principal de diagnostic (interfaces d’origine ou exécutables directs).</string>
+    <string name="mode_serial_title">Lanceur FTDI</string>
+    <string name="mode_serial_desc">Pour les câbles USB FTDI (0403:FA24 / 0403:6001) utilisant un lanceur.</string>
+    <string name="mode_hid_title">Lanceur HID STM32</string>
+    <string name="mode_hid_desc">Pour les câbles USB-HID STM32 (0483:A0CB) utilisant VIIPlusLoader.</string>
+
+    <string name="backend_bionic_label">Wine 11.18</string>
+
+    <string name="locale_auto_label">Auto</string>
+    <string name="locale_auto_desc">Détecte automatiquement les versions russes ou cyrilliques (CP1251) ; sinon, utilise l’encodage occidental (CP1252).</string>
+    <string name="locale_latin_label">Occidental (CP1252)</string>
+    <string name="locale_latin_desc">Encodage anglais et d’Europe occidentale (C.UTF-8, ACP 1252).</string>
+    <string name="locale_cyrillic_label">Russe (CP1251)</string>
+    <string name="locale_cyrillic_desc">Force l’encodage cyrillique russe (ru_RU.UTF-8, ACP 1251) pour éviter que le texte s’affiche sous forme de ?????.</string>
+
+    <string name="diag_normal_label">Normal</string>
+    <string name="diag_normal_desc">Journalisation standard des erreurs pour un usage quotidien.</string>
+    <string name="diag_loader_label">Détails des plantages</string>
+    <string name="diag_loader_desc">Enregistre des détails supplémentaires sur le démarrage des processus et les exceptions SEH pour analyser les plantages.</string>
+    <string name="diag_usb_label">Trafic USB</string>
+    <string name="diag_usb_desc">Enregistre les paquets USB en hexadécimal, les changements de débit et d’état DTR/RTS FTDI, ainsi que l’activité HID.</string>
+
+    <string name="wallpaper_default_label">Break sportif et robot</string>
+    <string name="wallpaper_garage_label">Coupé sportif et robot</string>
+    <string name="wallpaper_custom_label">Photo personnalisée</string>
+    <string name="wallpaper_black_label">Noir intégral</string>
+
+    <!-- Embedded X11 Toolbar -->
+    <string name="display_tools">Outils</string>
+    <string name="display_keyboard">Clavier</string>
+    <string name="display_touch_mode">Tactile</string>
+    <string name="display_trackpad_mode">Pavé tactile</string>
+    <string name="display_right_click">Clic droit</string>
+    <string name="display_zoom_reset">Zoom 1:1</string>
+    <string name="display_next_window">Fenêtre</string>
+    <string name="display_stop">Arrêter</string>
+    <string name="display_open_builtin">Ouvrir l’écran</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_general_title">Affichage et connexion</string>
+    <string name="settings_screen_size">Taille de l’écran</string>
+    <string name="settings_fullscreen">Plein écran</string>
+    <string name="settings_fullscreen_hint">Le plein écran occupe tout l’affichage du téléphone. Les tailles fixes utilisent une fenêtre à résolution fixe.</string>
+    <string name="settings_wallpaper_title">Fond d’écran</string>
+    <string name="settings_wallpaper_custom_saved">L’image personnalisée est prête.</string>
+    <string name="settings_wallpaper_custom_none">Aucune image sélectionnée.</string>
+    <string name="settings_wallpaper_choose">Choisir une photo</string>
+    <string name="settings_allow_net_title">Autoriser les vérifications de mises à jour en ligne</string>
+    <string name="settings_allow_net_desc">Bloque par défaut les domaines de mise à jour Ross-Tech. Activez cette option uniquement si votre interface d’origine nécessite des vérifications en ligne.</string>
+
+    <string name="settings_diagnostic_software_title">Logiciel de diagnostic</string>
+    <string name="settings_wine_environment_title">Environnement Wine</string>
+    <string name="settings_storage_used">Espace utilisé : %1$d Mo</string>
+    <string name="settings_clean_caches">Vider les caches</string>
+    <string name="settings_reset_app_files">Réinitialiser les fichiers</string>
+    <string name="settings_reset_app_dialog_title">Réinitialiser les fichiers du logiciel ?</string>
+    <string name="settings_reset_app_dialog_body">Supprime les exécutables et les lanceurs installés pour permettre une réinstallation propre. Vos journaux, analyses, fichiers de débogage, Labels/User, VCDS.CFG et le moteur Wine sont conservés.</string>
+    <string name="settings_reset_app_dialog_confirm">Réinitialiser</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="settings_runtime_ready">%1$s est installé.</string>
+    <string name="settings_runtime_missing">%1$s n’est pas installé.</string>
+    <string name="settings_runtime_repair">Réparer Wine</string>
+    <string name="settings_runtime_install">Installer Wine</string>
+    <string name="settings_runtime_import">Importer une archive Wine</string>
+
+    <string name="settings_advanced_title">Avancé</string>
+    <string name="settings_advanced_desc">Encodage du texte, niveau de détail des journaux et batterie en arrière-plan</string>
+    <string name="settings_app_language">Encodage du logiciel Windows</string>
+    <string name="settings_log_level">Niveau de détail des journaux</string>
+    <string name="settings_battery_title">Batterie sans restriction en arrière-plan</string>
+    <string name="settings_battery_ok">L’optimisation de la batterie est désactivée pour VagWine (recommandé sur les autoradios Android).</string>
+    <string name="settings_battery_needed">Autorisez l’utilisation de la batterie sans restriction pour éviter que les autoradios Android (FYT/Teyes/TS10) ne bloquent les sessions USB.</string>
+    <string name="settings_battery_action">Autoriser la batterie sans restriction</string>
+
+    <!-- Diagnostics Screen -->
+    <string name="diag_tab_logs">Journal de session</string>
+    <string name="diag_tab_files">Fichiers et rapports</string>
+    <string name="diag_run_check">Vérifier le système</string>
+    <string name="diag_share">Partager</string>
+    <string name="diag_save">Enregistrer</string>
+    <string name="diag_clear">Effacer</string>
+    <string name="diag_probe_title">Vérification système en 6 étapes</string>
+    <string name="diag_probe_pass">RÉUSSI</string>
+    <string name="diag_probe_fail">ÉCHEC</string>
+    <string name="diag_empty_logs">Aucun journal enregistré. Appuyez sur Vérifier le système (après l’étape 1) ou sur Lancer dans l’accueil.</string>
+
+    <!-- Files Browser -->
+    <string name="files_folder_logs">Journaux</string>
+    <string name="files_folder_debug">Débogage</string>
+    <string name="files_folder_scans">Analyses</string>
+    <string name="files_folder_app">Dossier du logiciel</string>
+    <string name="files_folder_drive_c">Lecteur C</string>
+    <string name="files_folder_session_logs">Journaux de l’application</string>
+    <string name="files_up">Remonter</string>
+    <string name="files_dir_tag">Dossier</string>
+    <string name="files_view">Afficher</string>
+    <string name="files_delete">Supprimer</string>
+    <string name="files_close">Fermer</string>
+    <string name="files_folder_missing">Le dossier %1$s n’existe pas encore (il sera créé lorsque le logiciel enregistrera des rapports).</string>
+    <string name="files_folder_empty">Le dossier est vide.</string>
+    <string name="files_empty_text">(Fichier vide)</string>
+    <string name="files_truncated_notice">Seuls les 256 premiers Ko sont affichés. Utilisez Enregistrer ou Partager pour obtenir le fichier complet.</string>
+    <string name="files_delete_title">Supprimer le fichier ?</string>
+    <string name="files_delete_confirm">Supprimer %1$s du préfixe Wine ?</string>
+    <string name="oem_oneplus_otg_tip">OnePlus / OPPO : activez la connexion OTG dans les paramètres système et désactivez l’optimisation de la batterie pour éviter une coupure USB après 10 minutes.</string>
+    <string name="settings_oem_otg_action">Ouvrir les paramètres OTG / système</string>
+    <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei : autorisez le démarrage automatique, définissez la batterie sur Sans restriction et autorisez les fenêtres contextuelles si nécessaire.</string>
+    <string name="error_no_file_picker">Aucun sélecteur de fichiers disponible sur cet appareil.</string>
+    <string name="error_no_browser">Aucun navigateur disponible pour ouvrir le lien.</string>
+    <string name="files_loading">Chargement…</string>
+
+    <!-- App Updates -->
+    <string name="update_available_title">Mise à jour disponible (%1$s)</string>
+    <string name="update_available_body">Une nouvelle version de VagWine est disponible sur GitHub.</string>
+    <string name="update_action_download">Télécharger</string>
+    <string name="update_action_later">Plus tard</string>
+    <string name="update_action_notes">Notes de version</string>
+    <string name="settings_updates_title">Application et mises à jour</string>
+    <string name="settings_version_line">Version %1$s</string>
+    <string name="settings_update_check">Rechercher les mises à jour</string>
+    <string name="settings_update_checking">Vérification…</string>
+    <string name="settings_update_up_to_date">Vous utilisez la dernière version.</string>
+    <string name="settings_update_failed">Échec de la recherche de mises à jour : %1$s</string>
+    <string name="settings_auto_updates_title">Rechercher les mises à jour au démarrage</string>
+    <string name="settings_auto_updates_desc">Vérifie les versions GitHub au maximum une fois toutes les 24 heures.</string>
+    <string name="settings_safety_title">Sécurité et mentions légales</string>
+    <string name="settings_safety_body">Utilitaire indépendant et libre (GNU GPLv3), sans affiliation avec Ross-Tech, LLC ou Volkswagen AG. Ne contient aucun logiciel de diagnostic ni fichier de libellés propriétaire. La modification du codage ou des adaptations d’un calculateur peut endommager définitivement les modules de commande ; maintenez une tension stable et sauvegardez d’abord le codage d’origine.</string>
+
+    <!-- Diagnostic Banners -->
+    <string name="banner_exec_blocked_title">Impossible de démarrer le moteur Wine</string>
+    <string name="banner_exec_blocked_detail">Android a bloqué le lancement de l’exécutable du moteur. Réinstallez l’APK ou appuyez sur Réparer Wine dans les paramètres.</string>
+    <string name="banner_bg_killed_title">Android a arrêté la session en arrière-plan</string>
+    <string name="banner_bg_killed_detail">Android a arrêté les processus enfants en arrière-plan. Ouvrez Paramètres → Avancé → Autoriser la batterie sans restriction.</string>
+    <string name="banner_clean_exit_title">Session fermée normalement</string>
+    <string name="banner_clean_exit_detail">La session s’est terminée normalement.</string>
+    <string name="banner_timeout_title">Délai d’attente dépassé</string>
+    <string name="banner_timeout_detail">La vérification de Wine ou de l’USB n’a pas répondu dans les temps. Essayez Réparer Wine dans les paramètres.</string>
+    <string name="banner_prefix_incomplete_title">Préfixe Wine incomplet</string>
+    <string name="banner_prefix_incomplete_detail">Des fichiers système Windows essentiels (kernel32.dll) sont absents du préfixe. Dans les paramètres, appuyez sur Réparer Wine pour le réinitialiser sans supprimer vos fichiers de diagnostic.</string>
+    <string name="banner_x11_failed_title">Impossible de se connecter à l’affichage</string>
+    <string name="banner_x11_failed_detail">Redémarrez la session d’affichage intégrée depuis l’accueil et relancez le logiciel.</string>
+
+    <!-- Built-in File & Folder Browser -->
+    <string name="settings_builtin_picker_title">Utiliser le navigateur de fichiers intégré</string>
+    <string name="settings_builtin_picker_desc">À utiliser sur les autoradios Android si le sélecteur de fichiers système est absent ou se ferme immédiatement.</string>
+    <string name="picker_title_installer">Choisir le programme d’installation (.exe)</string>
+    <string name="picker_title_helper">Choisir un lanceur (.exe / archive)</string>
+    <string name="picker_title_archive">Choisir l’archive du moteur</string>
+    <string name="picker_title_wallpaper">Choisir le fond d’écran</string>
+    <string name="picker_storage_perm_hint">Autorisez l’accès au stockage pour parcourir les téléchargements, le stockage interne et les lecteurs USB.</string>
+    <string name="picker_grant_storage">Autoriser l’accès</string>
+    <string name="picker_all_files">Tous les fichiers</string>
+    <string name="picker_empty_dir">Aucun élément correspondant dans ce dossier.</string>
+    <string name="ui_language_title">Langue de VagWine</string>
+    <string name="ui_language_system">Langue du système</string>
+    <string name="ui_language_english">English</string>
+    <string name="ui_language_french">Français</string>
+    <string name="ui_language_russian">Русский</string>
+    <string name="ui_language_hint">Modifie uniquement la langue de VagWine, pas l’encodage du logiciel Windows.</string>
+    <string name="ui_language_busy">Arrêtez la session active ou attendez la fin de la configuration avant de changer de langue.</string>
+    <string name="ui_language_legacy">Sous Android 9 à 12, VagWine utilise la langue du système. Modifiez-la dans les paramètres Android.</string>
+    <string name="step2_add_helper_optional">Ajouter un lanceur (.exe) – facultatif</string>
+</resources>
