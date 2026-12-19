@@ -315,7 +315,7 @@ private fun DailyDashboardView(
                     enabled = !session.isBusy,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Text(stringResource(R.string.step2_switch_32bit), maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.step2_switch_32bit))
                 }
             }
 
@@ -665,7 +665,7 @@ private fun SetupWorkflowView(
                     enabled = canEditFiles,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(stringResource(R.string.step2_switch_32bit), maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.step2_switch_32bit))
                 }
             }
             Button(

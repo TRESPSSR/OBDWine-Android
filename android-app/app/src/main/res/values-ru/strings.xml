@@ -55,7 +55,7 @@
     <string name="step2_arch_32">32-бит</string>
     <string name="step2_arch_64">64-бит</string>
     <string name="step2_switch_32bit">Переключить на 32-бит</string>
-    <string name="step2_install_exe">Установить VCDS (.exe)</string>
+    <string name="step2_install_exe">Установить (.exe)</string>
     <string name="step2_add_helper">Добавить загрузчик (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
@@ -218,15 +218,15 @@
 
     <!-- Diagnostic Banners -->
     <string name="banner_exec_blocked_title">Не удалось запустить среду Wine</string>
-    <string name="banner_exec_blocked_detail">Android заблокировал запуск бинарного файла движка. Переустановите APK или нажмите «Переустановить» в Настройках.</string>
+    <string name="banner_exec_blocked_detail">Android заблокировал запуск бинарного файла движка. Переустановите APK или нажмите «Восстановить Wine» в Настройках.</string>
     <string name="banner_bg_killed_title">Android остановил сессию в фоне</string>
     <string name="banner_bg_killed_detail">Система остановила фоновые процессы. Откройте Настройки -&gt; Расширенные -&gt; Разрешить фоновую работу.</string>
     <string name="banner_clean_exit_title">Сессия завершена</string>
     <string name="banner_clean_exit_detail">Сессия завершилась в штатном режиме.</string>
     <string name="banner_timeout_title">Превышено время ожидания</string>
-    <string name="banner_timeout_detail">Проверка Wine или USB не ответила вовремя. Попробуйте нажать «Переустановить» в Настройках.</string>
+    <string name="banner_timeout_detail">Проверка Wine или USB не ответила вовремя. Попробуйте нажать «Восстановить Wine» в Настройках.</string>
     <string name="banner_prefix_incomplete_title">Префикс Wine повреждён</string>
-    <string name="banner_prefix_incomplete_detail">В префиксе отсутствуют базовые системные файлы (kernel32.dll). Откройте Настройки и нажмите «Переустановить» без удаления ваших отчётов.</string>
+    <string name="banner_prefix_incomplete_detail">В префиксе отсутствуют базовые системные файлы (kernel32.dll). Откройте Настройки и нажмите «Восстановить Wine» без удаления ваших отчётов.</string>
     <string name="banner_x11_failed_title">Не удалось подключиться к экрану</string>
     <string name="banner_x11_failed_detail">Перезапустите встроенный экран с Главной и повторите запуск.</string>
 

@@ -50,12 +50,12 @@
     <string name="step2_installed_summary">Installé : %1$s</string>
     <string name="step2_bin_primary_exe">EXE principal (%1$s)</string>
     <string name="step2_bin_backup_exe">EXE de secours (%1$s)</string>
-    <string name="step2_bin_serial_helper">Auxiliaire série</string>
-    <string name="step2_bin_hid_helper">Auxiliaire HID</string>
+    <string name="step2_bin_serial_helper">Lanceur série</string>
+    <string name="step2_bin_hid_helper">Lanceur HID</string>
     <string name="step2_arch_32">32 bits</string>
     <string name="step2_arch_64">64 bits</string>
     <string name="step2_switch_32bit">Passer à l’exécutable 32 bits</string>
-    <string name="step2_install_exe">Installer VCDS (.exe)</string>
+    <string name="step2_install_exe">Installer le logiciel (.exe)</string>
     <string name="step2_add_helper">Ajouter un lanceur (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
@@ -63,7 +63,7 @@
     <string name="step3_ftdi_plug_order">Ordre de branchement : connectez d’abord le câble USB au téléphone, autorisez l’accès USB Android, puis branchez-le à la prise OBD-II du véhicule (contact mis).</string>
     <string name="step3_auto_selected">Auto (%1$s)</string>
     <string name="step3_mode_title">Mode de lancement</string>
-    <string name="helper_needed_title">Auxiliaire requis</string>
+    <string name="helper_needed_title">Lanceur requis</string>
     <string name="helper_needed_cable_serial">%1$s détecté (%2$s). Ce câble nécessite généralement VCDSLoader.exe.</string>
     <string name="helper_needed_cable_hid">%1$s détecté (%2$s). Ce câble nécessite généralement VIIPlusLoader.exe.</string>
     <string name="helper_needed_mode_serial">Le mode Lanceur FTDI est sélectionné, mais VCDSLoader.exe n’est pas installé.</string>
@@ -90,7 +90,7 @@
     <string name="mode_direct_title">EXE direct</string>
     <string name="mode_direct_desc">Lance directement l’exécutable principal de diagnostic (interfaces d’origine ou exécutables directs).</string>
     <string name="mode_serial_title">Lanceur FTDI</string>
-    <string name="mode_serial_desc">Pour les câbles USB FTDI (0403:FA24 / 0403:6001) utilisant un exécutable auxiliaire.</string>
+    <string name="mode_serial_desc">Pour les câbles USB FTDI (0403:FA24 / 0403:6001) utilisant un lanceur.</string>
     <string name="mode_hid_title">Lanceur HID STM32</string>
     <string name="mode_hid_desc">Pour les câbles USB-HID STM32 (0483:A0CB) utilisant VIIPlusLoader.</string>
 
@@ -121,7 +121,7 @@
     <string name="display_touch_mode">Tactile</string>
     <string name="display_trackpad_mode">Pavé tactile</string>
     <string name="display_right_click">Clic droit</string>
-    <string name="display_zoom_reset">Réinitialiser le zoom</string>
+    <string name="display_zoom_reset">Zoom 1:1</string>
     <string name="display_next_window">Fenêtre</string>
     <string name="display_stop">Arrêter</string>
     <string name="display_open_builtin">Ouvrir l’écran</string>
@@ -144,7 +144,7 @@
     <string name="settings_clean_caches">Vider les caches</string>
     <string name="settings_reset_app_files">Réinitialiser les fichiers</string>
     <string name="settings_reset_app_dialog_title">Réinitialiser les fichiers du logiciel ?</string>
-    <string name="settings_reset_app_dialog_body">Supprime les exécutables et les auxiliaires installés pour permettre une réinstallation propre. Vos journaux, analyses, fichiers de débogage, Labels/User, VCDS.CFG et le moteur Wine sont conservés.</string>
+    <string name="settings_reset_app_dialog_body">Supprime les exécutables et les lanceurs installés pour permettre une réinstallation propre. Vos journaux, analyses, fichiers de débogage, Labels/User, VCDS.CFG et le moteur Wine sont conservés.</string>
     <string name="settings_reset_app_dialog_confirm">Réinitialiser</string>
     <string name="action_cancel">Annuler</string>
     <string name="settings_runtime_ready">%1$s est installé.</string>
@@ -218,15 +218,15 @@
 
     <!-- Diagnostic Banners -->
     <string name="banner_exec_blocked_title">Impossible de démarrer le moteur Wine</string>
-    <string name="banner_exec_blocked_detail">Android a bloqué le lancement de l’exécutable du moteur. Réinstallez l’APK ou appuyez sur Réparer le moteur dans les paramètres.</string>
+    <string name="banner_exec_blocked_detail">Android a bloqué le lancement de l’exécutable du moteur. Réinstallez l’APK ou appuyez sur Réparer Wine dans les paramètres.</string>
     <string name="banner_bg_killed_title">Android a arrêté la session en arrière-plan</string>
     <string name="banner_bg_killed_detail">Android a arrêté les processus enfants en arrière-plan. Ouvrez Paramètres → Avancé → Autoriser la batterie sans restriction.</string>
     <string name="banner_clean_exit_title">Session fermée normalement</string>
     <string name="banner_clean_exit_detail">La session s’est terminée normalement.</string>
     <string name="banner_timeout_title">Délai d’attente dépassé</string>
-    <string name="banner_timeout_detail">La vérification de Wine ou de l’USB n’a pas répondu dans les temps. Essayez de réparer le moteur dans les paramètres.</string>
+    <string name="banner_timeout_detail">La vérification de Wine ou de l’USB n’a pas répondu dans les temps. Essayez Réparer Wine dans les paramètres.</string>
     <string name="banner_prefix_incomplete_title">Préfixe Wine incomplet</string>
-    <string name="banner_prefix_incomplete_detail">Des fichiers système Windows essentiels (kernel32.dll) sont absents du préfixe. Dans les paramètres, appuyez sur Réparer le moteur pour le réinitialiser sans supprimer vos fichiers de diagnostic.</string>
+    <string name="banner_prefix_incomplete_detail">Des fichiers système Windows essentiels (kernel32.dll) sont absents du préfixe. Dans les paramètres, appuyez sur Réparer Wine pour le réinitialiser sans supprimer vos fichiers de diagnostic.</string>
     <string name="banner_x11_failed_title">Impossible de se connecter à l’affichage</string>
     <string name="banner_x11_failed_detail">Redémarrez la session d’affichage intégrée depuis l’accueil et relancez le logiciel.</string>
 
@@ -234,7 +234,7 @@
     <string name="settings_builtin_picker_title">Utiliser le navigateur de fichiers intégré</string>
     <string name="settings_builtin_picker_desc">À utiliser sur les autoradios Android si le sélecteur de fichiers système est absent ou se ferme immédiatement.</string>
     <string name="picker_title_installer">Choisir le programme d’installation (.exe)</string>
-    <string name="picker_title_helper">Choisir un auxiliaire (.exe / archive)</string>
+    <string name="picker_title_helper">Choisir un lanceur (.exe / archive)</string>
     <string name="picker_title_archive">Choisir l’archive du moteur</string>
     <string name="picker_title_wallpaper">Choisir le fond d’écran</string>
     <string name="picker_storage_perm_hint">Autorisez l’accès au stockage pour parcourir les téléchargements, le stockage interne et les lecteurs USB.</string>
