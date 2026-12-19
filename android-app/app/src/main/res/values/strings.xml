@@ -138,7 +138,8 @@
     <string name="settings_allow_net_title">Allow Online Update Checks</string>
     <string name="settings_allow_net_desc">Blocks Ross-Tech update domains by default. Turn on only if your genuine interface requires online checks.</string>
 
-    <string name="settings_software_engine_title">Software &amp; Engine</string>
+    <string name="settings_diagnostic_software_title">Diagnostic Software</string>
+    <string name="settings_wine_environment_title">Wine Environment</string>
     <string name="settings_storage_used">Storage used: %1$d MB</string>
     <string name="settings_clean_caches">Clean Caches</string>
     <string name="settings_reset_app_files">Reset App Files</string>
@@ -146,11 +147,11 @@
     <string name="settings_reset_app_dialog_body">Removes installed app executables and helpers so you can reinstall cleanly. Your Logs, Scans, Debug files, Labels/User, VCDS.CFG, and runtime engine are kept.</string>
     <string name="settings_reset_app_dialog_confirm">Reset</string>
     <string name="action_cancel">Cancel</string>
-    <string name="settings_runtime_ready">Runtime (%1$s) is installed.</string>
-    <string name="settings_runtime_missing">Runtime (%1$s) is not installed.</string>
-    <string name="settings_runtime_repair">Repair Engine</string>
-    <string name="settings_runtime_install">Install Engine</string>
-    <string name="settings_runtime_import">Import Archive</string>
+    <string name="settings_runtime_ready">%1$s is installed.</string>
+    <string name="settings_runtime_missing">%1$s is not installed.</string>
+    <string name="settings_runtime_repair">Repair Wine</string>
+    <string name="settings_runtime_install">Install Wine</string>
+    <string name="settings_runtime_import">Import Wine Archive</string>
 
     <string name="settings_advanced_title">Advanced</string>
     <string name="settings_advanced_desc">Text encoding override, log detail level, and background battery</string>

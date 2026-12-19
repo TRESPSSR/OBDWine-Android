@@ -138,7 +138,8 @@
     <string name="settings_allow_net_title">Разрешить проверку обновлений</string>
     <string name="settings_allow_net_desc">По умолчанию блокирует домены обновлений Ross-Tech. Включайте только если вашему оригинальному адаптеру нужна сетевая проверка.</string>
 
-    <string name="settings_software_engine_title">Программа и движок</string>
+    <string name="settings_diagnostic_software_title">Диагностическое ПО</string>
+    <string name="settings_wine_environment_title">Среда Wine</string>
     <string name="settings_storage_used">Занято памяти: %1$d МБ</string>
     <string name="settings_clean_caches">Очистить кэш</string>
     <string name="settings_reset_app_files">Сбросить файлы ПО</string>
@@ -146,11 +147,11 @@
     <string name="settings_reset_app_dialog_body">Удалит установленные исполняемые файлы программы и загрузчики для чистой переустановки. Папки Logs, Scans, Debug, Labels/User, файл VCDS.CFG и движок запуска сохранятся.</string>
     <string name="settings_reset_app_dialog_confirm">Сбросить</string>
     <string name="action_cancel">Отмена</string>
-    <string name="settings_runtime_ready">Движок (%1$s) установлен.</string>
-    <string name="settings_runtime_missing">Движок (%1$s) не установлен.</string>
-    <string name="settings_runtime_repair">Переустановить</string>
-    <string name="settings_runtime_install">Установить</string>
-    <string name="settings_runtime_import">Импорт архива</string>
+    <string name="settings_runtime_ready">%1$s установлен.</string>
+    <string name="settings_runtime_missing">%1$s не установлен.</string>
+    <string name="settings_runtime_repair">Восстановить Wine</string>
+    <string name="settings_runtime_install">Установить Wine</string>
+    <string name="settings_runtime_import">Импортировать архив Wine</string>
 
     <string name="settings_advanced_title">Расширенные настройки</string>
     <string name="settings_advanced_desc">Кодировка программы, уровень логов и фоновая работа</string>

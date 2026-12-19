@@ -138,7 +138,8 @@
     <string name="settings_allow_net_title">Autoriser les vérifications de mises à jour en ligne</string>
     <string name="settings_allow_net_desc">Bloque par défaut les domaines de mise à jour Ross-Tech. Activez cette option uniquement si votre interface d’origine nécessite des vérifications en ligne.</string>
 
-    <string name="settings_software_engine_title">Logiciel et moteur</string>
+    <string name="settings_diagnostic_software_title">Logiciel de diagnostic</string>
+    <string name="settings_wine_environment_title">Environnement Wine</string>
     <string name="settings_storage_used">Espace utilisé : %1$d Mo</string>
     <string name="settings_clean_caches">Vider les caches</string>
     <string name="settings_reset_app_files">Réinitialiser les fichiers</string>
@@ -146,11 +147,11 @@
     <string name="settings_reset_app_dialog_body">Supprime les exécutables et les auxiliaires installés pour permettre une réinstallation propre. Vos journaux, analyses, fichiers de débogage, Labels/User, VCDS.CFG et le moteur Wine sont conservés.</string>
     <string name="settings_reset_app_dialog_confirm">Réinitialiser</string>
     <string name="action_cancel">Annuler</string>
-    <string name="settings_runtime_ready">Le moteur (%1$s) est installé.</string>
-    <string name="settings_runtime_missing">Le moteur (%1$s) n’est pas installé.</string>
-    <string name="settings_runtime_repair">Réparer le moteur</string>
-    <string name="settings_runtime_install">Installer le moteur</string>
-    <string name="settings_runtime_import">Importer une archive</string>
+    <string name="settings_runtime_ready">%1$s est installé.</string>
+    <string name="settings_runtime_missing">%1$s n’est pas installé.</string>
+    <string name="settings_runtime_repair">Réparer Wine</string>
+    <string name="settings_runtime_install">Installer Wine</string>
+    <string name="settings_runtime_import">Importer une archive Wine</string>
 
     <string name="settings_advanced_title">Avancé</string>
     <string name="settings_advanced_desc">Encodage du texte, niveau de détail des journaux et batterie en arrière-plan</string>
