@@ -275,7 +275,7 @@ class WineRuntimeUtilsTest {
         assertTrue(File(appDir, "rt-usb.dll.vagwine-staged").isFile)
         assertNotEquals("GENUINE_DLL", original.readText())
 
-        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir) {}
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, onLog = {})
         assertEquals("GENUINE_DLL", original.readText())
         assertFalse(File(appDir, "rt-usb.dll.vagwine-orig").exists())
         assertFalse(File(appDir, "rt-usb.dll.vagwine-staged").exists())
@@ -283,7 +283,7 @@ class WineRuntimeUtilsTest {
         // Also verify orphaned staged shim without original is deleted, and marker cleanup works
         val orphanDll = File(appDir, "rtus64.dll").apply { writeText("ORPHAN_SHIM") }
         val orphanMarker = File(appDir, "rtus64.dll.vagwine-staged").apply { writeText("1") }
-        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir) {}
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, onLog = {})
         assertFalse(orphanDll.exists())
         assertFalse(orphanMarker.exists())
 
