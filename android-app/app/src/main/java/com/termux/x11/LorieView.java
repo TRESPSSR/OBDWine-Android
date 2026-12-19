@@ -576,7 +576,7 @@ public class LorieView extends FrameLayout {
         if (text == null) return;
         MainActivity.handler.post(() -> {
             if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("VagWine X11", text));
+                clipboard.setPrimaryClip(ClipData.newPlainText("OBDWine X11", text));
                 lastClipboardTimestamp = System.currentTimeMillis() + 150;
             }
         });

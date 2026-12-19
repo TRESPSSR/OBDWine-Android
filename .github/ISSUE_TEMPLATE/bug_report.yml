@@ -5,7 +5,7 @@ body:
   - type: input
     id: app_version
     attributes:
-      label: VagWine Version & Flavor
+      label: OBDWine Version & Flavor
       description: Version shown in Settings and APK flavor (lean or full)
       placeholder: "v0.2.0 lean"
     validations:
@@ -49,8 +49,8 @@ body:
     id: logs
     attributes:
       label: Session Log
-      description: "Set Settings -> Advanced -> Log Detail Level to USB Traffic (adapter issues) or Crash Details (startup/exit failures), reproduce, then paste or attach vagwine-session-latest.log from Logs -> Share. Remove VIN or serial numbers before posting if you want."
-      placeholder: "Paste log excerpt or attach vagwine-session-latest.log here..."
+      description: "Set Settings -> Advanced -> Log Detail Level to USB Traffic (adapter issues) or Crash Details (startup/exit failures), reproduce, then paste or attach obdwine-session-latest.log from Logs -> Share. Remove VIN or serial numbers before posting if you want."
+      placeholder: "Paste log excerpt or attach obdwine-session-latest.log here..."
       render: text
     validations:
       required: true

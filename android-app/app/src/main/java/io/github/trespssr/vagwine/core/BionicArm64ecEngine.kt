@@ -379,7 +379,7 @@ object BionicArm64ecEngine : RuntimeEngine {
             }
 
             val wineArgs = if (settings.geometryPreset.isNotBlank()) {
-                listOf("explorer", "/desktop=VagWine,${settings.geometryPreset}", targetExe.name)
+                listOf("explorer", "/desktop=OBDWine,${settings.geometryPreset}", targetExe.name)
             } else {
                 listOf(targetExe.name)
             }

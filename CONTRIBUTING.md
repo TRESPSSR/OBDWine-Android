@@ -1,16 +1,16 @@
 # Contributing
 
-Reports from real phones, Android head units, and USB adapters keep VagWine accurate. Keep issues factual and include logs.
+Reports from real phones, Android head units, and USB adapters keep OBDWine accurate. Keep issues factual and include logs.
 
 ## Reporting Bugs & Cable Tests
 
-1. Use the [Bug / Cable Report](https://github.com/TRESPSSR/VagWine-Android/issues/new?template=bug_report.yml) form.
+1. Use the [Bug / Cable Report](https://github.com/TRESPSSR/OBDWine-Android/issues/new?template=bug_report.yml) form.
 2. Capture a log that matches the problem:
    - **Cable / communication issues:** `Settings -> Advanced -> Log Detail Level` -> `USB Traffic`.
    - **Startup crashes / unexpected exits:** `Settings -> Advanced -> Log Detail Level` -> `Crash Details`.
    - **Everyday bugs:** `Normal` is usually enough.
 3. Reproduce the issue once (or run `Logs -> Run Check` for the `6-Stage System Check` output).
-4. Export `vagwine-session-latest.log` via `Logs -> Share` or `Logs -> Save`.
+4. Export `obdwine-session-latest.log` via `Logs -> Share` or `Logs -> Save`.
 5. Remove any VINs or serial numbers from the log before posting if you prefer.
 
 **Untested hardware reports are useful even when everything works.** If you test any of these on a vehicle, open a report with your `VID:PID`, phone/head-unit model, and log:
@@ -20,7 +20,7 @@ Reports from real phones, Android head units, and USB adapters keep VagWine accu
 - Genuine HEX-V2 / HEX-NET adapters
 - Android head units (FYT / Teyes / TS10 / etc.)
 
-For new adapters, tools, or UI ideas, use [Feature / Hardware Request](https://github.com/TRESPSSR/VagWine-Android/issues/new?template=feature_request.yml).
+For new adapters, tools, or UI ideas, use [Feature / Hardware Request](https://github.com/TRESPSSR/OBDWine-Android/issues/new?template=feature_request.yml).
 
 ## Pull Requests
 
@@ -30,7 +30,7 @@ For new adapters, tools, or UI ideas, use [Feature / Hardware Request](https://g
   cd android-app
   ./gradlew :app:testLeanDebugUnitTest :app:lintLeanDebug
   ```
-- If you change UI text, update **both** `android-app/app/src/main/res/values/strings.xml` and `android-app/app/src/main/res/values-ru/strings.xml` (`StringResourcesParityTest` enforces parity).
+- If you change UI text, update **all three** locale files (`android-app/app/src/main/res/values/strings.xml`, `values-ru/strings.xml`, and `values-fr/strings.xml`; `StringResourcesParityTest` enforces parity).
 - Keep the Wine runtime pinned to **`11.18`** (`hidclass.sys` Security Access framing breaks on `<=11.12`; `Options -> Config` hangs on `>=11.21`).
 - Never commit proprietary Windows executables, installers, `.lbl`/`.clb`/`.rod` label files, ODX/ROD data, or signing keystores.
 

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">VagWine</string>
-    <string name="notification_channel_name">Активная сессия VagWine</string>
+    <string name="app_name">OBDWine</string>
+    <string name="notification_channel_name">Активная сессия OBDWine</string>
     <string name="notification_channel_desc">Поддерживает работу Wine, USB-моста и экрана X11</string>
-    <string name="notification_title_running">VagWine работает</string>
+    <string name="notification_title_running">OBDWine работает</string>
     <string name="notification_action_stop">Остановить</string>
 
     <!-- Bottom navigation -->
@@ -158,7 +158,7 @@
     <string name="settings_app_language">Кодировка Windows-программы</string>
     <string name="settings_log_level">Уровень логов</string>
     <string name="settings_battery_title">Работа в фоне без ограничений</string>
-    <string name="settings_battery_ok">Оптимизация батареи для VagWine отключена (рекомендуется для автомагнитол Android).</string>
+    <string name="settings_battery_ok">Оптимизация батареи для OBDWine отключена (рекомендуется для автомагнитол Android).</string>
     <string name="settings_battery_needed">Отключите контроль активности, чтобы автомагнитолы (FYT/Teyes/TS10) не закрывали USB-сессию.</string>
     <string name="settings_battery_action">Разрешить фоновую работу</string>
 
@@ -180,7 +180,7 @@
     <string name="files_folder_scans">Scans</string>
     <string name="files_folder_app">Программа</string>
     <string name="files_folder_drive_c">Диск C</string>
-    <string name="files_folder_session_logs">Логи VagWine</string>
+    <string name="files_folder_session_logs">Логи OBDWine</string>
     <string name="files_up">Вверх</string>
     <string name="files_dir_tag">Папка</string>
     <string name="files_view">Открыть</string>
@@ -201,7 +201,7 @@
 
     <!-- App Updates -->
     <string name="update_available_title">Доступно обновление (%1$s)</string>
-    <string name="update_available_body">На GitHub доступна новая версия VagWine.</string>
+    <string name="update_available_body">На GitHub доступна новая версия OBDWine.</string>
     <string name="update_action_download">Скачать</string>
     <string name="update_action_later">Позже</string>
     <string name="update_action_notes">Изменения</string>
@@ -241,13 +241,13 @@
     <string name="picker_grant_storage">Разрешить</string>
     <string name="picker_all_files">Все файлы</string>
     <string name="picker_empty_dir">В этой папке нет подходящих файлов.</string>
-    <string name="ui_language_title">Язык VagWine</string>
+    <string name="ui_language_title">Язык OBDWine</string>
     <string name="ui_language_system">Язык системы</string>
     <string name="ui_language_english">English</string>
     <string name="ui_language_french">Français</string>
     <string name="ui_language_russian">Русский</string>
-    <string name="ui_language_hint">Меняет только язык интерфейса VagWine, а не кодировку программы Windows.</string>
+    <string name="ui_language_hint">Меняет только язык интерфейса OBDWine, а не кодировку программы Windows.</string>
     <string name="ui_language_busy">Перед сменой языка остановите активный сеанс или дождитесь завершения настройки.</string>
-    <string name="ui_language_legacy">На Android 9–12 VagWine использует язык системы. Измените его в настройках Android.</string>
+    <string name="ui_language_legacy">На Android 9–12 OBDWine использует язык системы. Измените его в настройках Android.</string>
     <string name="step2_add_helper_optional">Добавить загрузчик (.exe) — необязательно</string>
 </resources>

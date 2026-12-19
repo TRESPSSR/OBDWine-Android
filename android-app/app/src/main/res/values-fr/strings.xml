@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">VagWine</string>
-    <string name="notification_channel_name">Session VagWine active</string>
+    <string name="app_name">OBDWine</string>
+    <string name="notification_channel_name">Session OBDWine active</string>
     <string name="notification_channel_desc">Maintient le moteur Wine, le pont USB et l’affichage X11 actifs</string>
-    <string name="notification_title_running">VagWine actif</string>
+    <string name="notification_title_running">OBDWine actif</string>
     <string name="notification_action_stop">Arrêter / Forcer l’arrêt</string>
 
     <!-- Bottom navigation -->
@@ -158,7 +158,7 @@
     <string name="settings_app_language">Encodage du logiciel Windows</string>
     <string name="settings_log_level">Niveau de détail des journaux</string>
     <string name="settings_battery_title">Batterie sans restriction en arrière-plan</string>
-    <string name="settings_battery_ok">L’optimisation de la batterie est désactivée pour VagWine (recommandé sur les autoradios Android).</string>
+    <string name="settings_battery_ok">L’optimisation de la batterie est désactivée pour OBDWine (recommandé sur les autoradios Android).</string>
     <string name="settings_battery_needed">Autorisez l’utilisation de la batterie sans restriction pour éviter que les autoradios Android (FYT/Teyes/TS10) ne bloquent les sessions USB.</string>
     <string name="settings_battery_action">Autoriser la batterie sans restriction</string>
 
@@ -201,7 +201,7 @@
 
     <!-- App Updates -->
     <string name="update_available_title">Mise à jour disponible (%1$s)</string>
-    <string name="update_available_body">Une nouvelle version de VagWine est disponible sur GitHub.</string>
+    <string name="update_available_body">Une nouvelle version d’OBDWine est disponible sur GitHub.</string>
     <string name="update_action_download">Télécharger</string>
     <string name="update_action_later">Plus tard</string>
     <string name="update_action_notes">Notes de version</string>
@@ -241,13 +241,13 @@
     <string name="picker_grant_storage">Autoriser l’accès</string>
     <string name="picker_all_files">Tous les fichiers</string>
     <string name="picker_empty_dir">Aucun élément correspondant dans ce dossier.</string>
-    <string name="ui_language_title">Langue de VagWine</string>
+    <string name="ui_language_title">Langue d’OBDWine</string>
     <string name="ui_language_system">Langue du système</string>
     <string name="ui_language_english">English</string>
     <string name="ui_language_french">Français</string>
     <string name="ui_language_russian">Русский</string>
-    <string name="ui_language_hint">Modifie uniquement la langue de VagWine, pas l’encodage du logiciel Windows.</string>
+    <string name="ui_language_hint">Modifie uniquement la langue d’OBDWine, pas l’encodage du logiciel Windows.</string>
     <string name="ui_language_busy">Arrêtez la session active ou attendez la fin de la configuration avant de changer de langue.</string>
-    <string name="ui_language_legacy">Sous Android 9 à 12, VagWine utilise la langue du système. Modifiez-la dans les paramètres Android.</string>
+    <string name="ui_language_legacy">Sous Android 9 à 12, OBDWine utilise la langue du système. Modifiez-la dans les paramètres Android.</string>
     <string name="step2_add_helper_optional">Ajouter un lanceur (.exe) – facultatif</string>
 </resources>

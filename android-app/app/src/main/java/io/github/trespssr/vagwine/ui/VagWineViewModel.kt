@@ -421,7 +421,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val dstDir = resolveDirectExportDir() ?: error("No writable export folder")
-                val outFile = File(dstDir, "vagwine-session-latest.log")
+                val outFile = File(dstDir, "obdwine-session-latest.log")
                 outFile.writeBytes(LogRepository.snapshotText().toByteArray(Charsets.UTF_8))
                 MediaScannerConnection.scanFile(appContext, arrayOf(outFile.absolutePath), arrayOf("text/plain"), null)
                 outFile
@@ -472,12 +472,12 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, "VagWine session-latest.log")
-                    clipData = ClipData.newRawUri("VagWine session-latest.log", uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "OBDWine session-latest.log")
+                    clipData = ClipData.newRawUri("OBDWine session-latest.log", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 Intent.createChooser(shareIntent, "Share Session Log").apply {
-                    clipData = ClipData.newRawUri("VagWine session-latest.log", uri)
+                    clipData = ClipData.newRawUri("OBDWine session-latest.log", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }.getOrElse { err ->

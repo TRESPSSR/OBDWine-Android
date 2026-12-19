@@ -214,7 +214,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         pendingCreateExportLog = true
         safLaunchedAtMs = SystemClock.elapsedRealtime()
         try {
-            logExportPicker.launch("vagwine-session-latest.log")
+            logExportPicker.launch("obdwine-session-latest.log")
         } catch (_: Throwable) {
             pendingCreateExportLog = false
             viewModel.exportLogsDirect()

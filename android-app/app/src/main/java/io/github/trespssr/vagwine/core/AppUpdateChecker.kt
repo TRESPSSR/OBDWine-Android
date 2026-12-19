@@ -58,7 +58,7 @@ internal data class SemVer(
 
 object AppUpdateChecker {
     const val RELEASES_API_URL =
-        "https://api.github.com/repos/TRESPSSR/VagWine-Android/releases?per_page=15"
+        "https://api.github.com/repos/TRESPSSR/OBDWine-Android/releases?per_page=15"
     const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
     private const val FAILURE_BACKOFF_MS = 15L * 60L * 1000L
     private const val MAX_RESPONSE_BYTES = 512 * 1024
@@ -186,7 +186,7 @@ object AppUpdateChecker {
             readTimeout = 8_000
             instanceFollowRedirects = true
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "VagWine-Android/$currentVersion")
+            setRequestProperty("User-Agent", "OBDWine-Android/$currentVersion")
         }
         try {
             val code = conn.responseCode

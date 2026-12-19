@@ -191,19 +191,19 @@ jobs:
       - name: Stage versioned lean debug APK
         run: |
           mkdir -p /tmp/apk-upload
-          cp android-app/app/build/outputs/apk/lean/debug/app-lean-debug.apk "/tmp/apk-upload/VagWine-${VAGWINE_VERSION_NAME}-lean-debug.apk"
+          cp android-app/app/build/outputs/apk/lean/debug/app-lean-debug.apk "/tmp/apk-upload/OBDWine-${VAGWINE_VERSION_NAME}-lean-debug.apk"
 
       - name: Upload lean debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vagwine-lean-debug-apk
-          path: /tmp/apk-upload/VagWine-*.apk
+          name: obdwine-lean-debug-apk
+          path: /tmp/apk-upload/OBDWine-*.apk
 
       - name: Download verified Bionic Wine 11.18 bundle for full APK
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
         run: |
           mkdir -p android-app/app/src/full/assets/runtime
-          BASE="https://github.com/TRESPSSR/VagWine-Android/releases/download/runtime-bionic-11.18"
+          BASE="https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18"
           curl -fsSL --retry 5 -o android-app/app/src/full/assets/runtime/vagwine-11.18-bionic-arm64ec.tar.xz "$BASE/vagwine-11.18-bionic-arm64ec.tar.xz"
           curl -fsSL --retry 5 -o /tmp/runtime.sha256 "$BASE/vagwine-11.18-bionic-arm64ec.tar.xz.sha256"
           (cd android-app/app/src/full/assets/runtime && sha256sum -c /tmp/runtime.sha256)
@@ -303,22 +303,22 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
         run: |
           mkdir -p /tmp/apk-upload-lean-rel /tmp/apk-upload-full-rel
-          cp android-app/app/build/outputs/apk/lean/release/app-lean-release.apk "/tmp/apk-upload-lean-rel/VagWine-${VAGWINE_VERSION_NAME}-lean-release.apk"
-          cp android-app/app/build/outputs/apk/full/release/app-full-release.apk "/tmp/apk-upload-full-rel/VagWine-${VAGWINE_VERSION_NAME}-full-release.apk"
+          cp android-app/app/build/outputs/apk/lean/release/app-lean-release.apk "/tmp/apk-upload-lean-rel/OBDWine-${VAGWINE_VERSION_NAME}-lean-release.apk"
+          cp android-app/app/build/outputs/apk/full/release/app-full-release.apk "/tmp/apk-upload-full-rel/OBDWine-${VAGWINE_VERSION_NAME}-full-release.apk"
 
       - name: Upload lean release APK artifact
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
         uses: actions/upload-artifact@v4
         with:
-          name: vagwine-lean-release-apk
-          path: /tmp/apk-upload-lean-rel/VagWine-*.apk
+          name: obdwine-lean-release-apk
+          path: /tmp/apk-upload-lean-rel/OBDWine-*.apk
 
       - name: Upload full release APK artifact
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
         uses: actions/upload-artifact@v4
         with:
-          name: vagwine-full-release-apk
-          path: /tmp/apk-upload-full-rel/VagWine-*.apk
+          name: obdwine-full-release-apk
+          path: /tmp/apk-upload-full-rel/OBDWine-*.apk
 
       - name: Clean up temporary release keystore
         if: always()

@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VagWine-Android"
+rootProject.name = "OBDWine-Android"
 include(":app")

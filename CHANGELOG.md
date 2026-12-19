@@ -1,8 +1,16 @@
 # Changelog
 
-All notable changes to **VagWine** are documented in this file.
+All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed
+- **Renamed to OBDWine (`TRESPSSR/OBDWine-Android`):** Renamed the app display name (EN/RU/FR), GitHub repository, documentation, log export filenames, and API/runtime URLs from `VagWine` (`VagWine-Android`) to `OBDWine` (`OBDWine-Android`). Preserved `applicationId = io.github.trespssr.vagwine`, signing key, and runtime asset filename (`vagwine-11.18-bionic-arm64ec.tar.xz`) so future releases install in-place over `v0.2.0`.
+
+### Added
+- **French localization & Android 13+ language picker (PR #2):** Added `values-fr/strings.xml` (`212` keys, enforced by `StringResourcesParityTest`), native per-app language selection (`InterfaceLanguageCard` / `locale_config.xml`), split Settings sections (`Diagnostic Software` / `Wine Environment`), button wrapping fixes, and brand-neutral wallpaper labels (`Sport Wagon & Robot`, `Sport Coupe & Robot`).
 
 ## [0.2.0] - 2026-12-19
 

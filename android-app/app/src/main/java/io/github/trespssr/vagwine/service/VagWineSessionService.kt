@@ -113,7 +113,7 @@ class VagWineSessionService : Service() {
             ACTION_LAUNCH -> handleLaunch(installerHostPath = null)
             else -> {
                 if (activeJob?.isActive != true && killJob?.isActive != true) {
-                    startForegroundSession("VagWine service idle")
+                    startForegroundSession("OBDWine service idle")
                     releaseWakeLock()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelfResult(startId)

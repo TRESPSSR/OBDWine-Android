@@ -1,15 +1,15 @@
-# VagWine
+# OBDWine
 
 > ⚠️ **RELEASE `v0.2.0`** — Independent Android compatibility utility. FTDI `0403:FA24` is vehicle-tested; other USB adapters and untested phone kernels remain experimental. No guarantees.
 
-**VagWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
+**OBDWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
 
 ---
 
 ## Disclaimer & Safety
 
 - **Independent software:** This project is not affiliated with, endorsed by, or connected to **Ross-Tech, LLC** or **Volkswagen AG**. `"VCDS"`, `"VAG-COM"`, `"HEX-V2"`, and `"HEX-NET"` are registered trademarks of Ross-Tech, LLC.
-- **No proprietary files included:** VagWine contains no Windows diagnostic executables, installers, fault-code databases, label files (`.lbl`/`.clb`), or ODX/ROD data. You must supply your own licensed Windows software.
+- **No proprietary files included:** OBDWine contains no Windows diagnostic executables, installers, fault-code databases, label files (`.lbl`/`.clb`), or ODX/ROD data. You must supply your own licensed Windows software.
 - **ECU write risk:** ⚠️ Writing coding, adaptations, security access commands, or basic settings over a userspace USB bridge can corrupt module memory or leave an ECU inoperable. Keep vehicle battery voltage stable (`> 12.5 V`), never unplug the cable during writes, and back up original coding before changing anything. **Use at your own risk.**
 
 ---
@@ -18,7 +18,7 @@
 
 ```
 +-------------------------------------------------------------------+
-| VagWine APK (single UID, Android 9.0+ / API 28, arm64-v8a)        |
+| OBDWine APK (single UID, Android 9.0+ / API 28, arm64-v8a)        |
 |                                                                   |
 |  Kotlin UI (Material You)  <-->  VagWineSessionService (USB FGS)  |
 |        |                                   |                      |
@@ -53,7 +53,7 @@
 ## Status & Hardware Support
 
 ### Working
-- **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~26 MB` lean APK + `~81 MB` SHA-256-verified runtime archive, or `~104 MB` offline full APK), Material You dynamic theme, EN/RU interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
+- **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~26 MB` lean APK + `~81 MB` SHA-256-verified runtime archive, or `~104 MB` offline full APK), Material You dynamic theme, EN/RU/FR interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
 - **Fast 32-bit installer unpack (`bin/7zz`):** Extracts 32-bit Windows files directly into `drive_c` without running the Windows GUI setup wizard.
 - **FTDI D2XX cable `0403:FA24` (HEX-USB+CAN):** Vehicle-tested on an Audi Q5 (`8R`) — `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), full **Auto-Scan**, individual ECU modules (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`. Saving diagnostic logs/scans inside the prefix works and is viewable in the app.
 
@@ -64,7 +64,7 @@
 - **Genuine signed binaries with unsigned D2XX shim `[Untested]`:** Unmodified signed Windows executables that check Authenticode (`WinVerifyTrust`) on `RT-USB.dll` may reject the unsigned bridge DLL over D2XX.
 
 ### Not Included
-- **Native diagnostic protocols:** VagWine does not implement KWP1281, KWP2000, ISO 9141-2, TP2.0, UDS, or CAN in Kotlin or C. All vehicle protocol logic runs inside the user-supplied Windows software under Wine.
+- **Native diagnostic protocols:** OBDWine does not implement KWP1281, KWP2000, ISO 9141-2, TP2.0, UDS, or CAN in Kotlin or C. All vehicle protocol logic runs inside the user-supplied Windows software under Wine.
 
 ---
 
@@ -73,7 +73,7 @@
 - **Phone / Head Unit:** 64-bit ARM (`arm64-v8a`), Android 9.0+ (`minSdk = 28`, `targetSdk = 28`). Tested live on Google Pixel 8 Pro (Android 14–16). Root is not required.
 - **Cable plug order (FTDI adapters):** Plug the USB-OTG adapter into the phone first and accept Android's USB permission dialog, then connect to the vehicle OBD-II socket (ignition ON).
 - **OEM background & OTG notes:**
-  - **Android head units (FYT/Teyes/TS10) / Xiaomi / Huawei:** Set VagWine battery usage to **Unrestricted** (and allow Autostart / pop-up windows where applicable) so the system does not freeze background USB or X11 sessions.
+  - **Android head units (FYT/Teyes/TS10) / Xiaomi / Huawei:** Set OBDWine battery usage to **Unrestricted** (and allow Autostart / pop-up windows where applicable) so the system does not freeze background USB or X11 sessions.
   - **OnePlus / OPPO:** Enable **OTG Connection** in system settings and disable battery optimization to prevent the OS from turning off USB OTG after 10 minutes.
 
 ---
@@ -81,12 +81,12 @@
 ## Installation
 
 ### Pre-Built APK
-1. Download an APK from **[GitHub Releases](https://github.com/TRESPSSR/VagWine-Android/releases)**:
+1. Download an APK from **[GitHub Releases](https://github.com/TRESPSSR/OBDWine-Android/releases)**:
    - **Lean APK (`~26 MB`):** Smaller download; fetches and SHA-256-verifies the `~81 MB` Wine `11.18` runtime archive from GitHub Releases on first setup.
    - **Full APK (`~104 MB`):** Bundles the Wine `11.18` + FEXCore + `7zz` archive inside the APK for completely offline installs.
-2. **Upgrading from `0.1.0-alpha.*` or pre-release `0.2.0-alpha.*` CI builds:** Uninstall the older APK once before installing `v0.2.0` (this release uses a private persistent signing key). Subsequent releases install in-place and preserve your Wine prefix, and the built-in update checker notifies you when a newer version is published.
+2. **Upgrading from `0.1.0-alpha.*`, pre-release `0.2.0-alpha.*` CI builds, or `VagWine v0.2.0`:** Uninstall `0.1.0-alpha.*` or CI debug builds once before installing signed releases. Formerly published as `VagWine` (`v0.2.0`), **OBDWine** keeps the same private signing key and internal package ID (`io.github.trespssr.vagwine`), so future `OBDWine` releases install in-place over `v0.2.0` and preserve your Wine prefix. The built-in update checker notifies you when a newer version is published.
 3. Allow **"Install from Unknown Sources"** if Android prompts.
-4. Open VagWine and run the two one-time setup steps on Home:
+4. Open OBDWine and run the two one-time setup steps on Home:
    - **Step 1:** Tap **Install Runtime Engine**.
    - **Step 2:** Tap **Install App (.exe)** to pick your Windows installer, add a helper `.exe` if your adapter requires one, connect your USB-OTG cable, and tap **Launch**.
 
@@ -95,8 +95,8 @@
 Requires **JDK 17**, Android SDK Platform 35, Android NDK, `mingw-w64` (`i686-w64-mingw32-gcc`, `x86_64-w64-mingw32-gcc`), `bison`, `ninja`, and `xkb-data` (see [android-apk.yml](.github/workflows/android-apk.yml)):
 
 ```bash
-git clone https://github.com/TRESPSSR/VagWine-Android.git
-cd VagWine-Android
+git clone https://github.com/TRESPSSR/OBDWine-Android.git
+cd OBDWine-Android
 ./scripts/build-xlorie.sh                  # Builds embedded arm64-v8a libXlorie.so + XKB data
 ./android-app/native-shims/build-shims.sh  # Cross-compiles rt-usb.dll and rtus64.dll
 cd android-app
@@ -111,8 +111,8 @@ The Wine `11.18` Bionic ARM64EC + FEXCore + `7zz` bundle is built by [build-wine
 
 Bug reports, untested adapter results (working or failing), feature/hardware requests, and pull requests are welcome:
 
-- **Bugs & USB adapter reports:** Open a [Bug / Cable Report](https://github.com/TRESPSSR/VagWine-Android/issues/new?template=bug_report.yml) with your phone/head-unit model, Android version, adapter `VID:PID`, and session log (`Settings -> Advanced -> Log Detail Level` -> `USB Traffic` or `Crash Details`, then `Logs -> Share`).
-- **New adapters or features:** Open a [Feature / Hardware Request](https://github.com/TRESPSSR/VagWine-Android/issues/new?template=feature_request.yml) with the hardware `VID:PID`/chipset or use case.
+- **Bugs & USB adapter reports:** Open a [Bug / Cable Report](https://github.com/TRESPSSR/OBDWine-Android/issues/new?template=bug_report.yml) with your phone/head-unit model, Android version, adapter `VID:PID`, and session log (`Settings -> Advanced -> Log Detail Level` -> `USB Traffic` or `Crash Details`, then `Logs -> Share`).
+- **New adapters or features:** Open a [Feature / Hardware Request](https://github.com/TRESPSSR/OBDWine-Android/issues/new?template=feature_request.yml) with the hardware `VID:PID`/chipset or use case.
 - **Pull requests & log guide:** See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---

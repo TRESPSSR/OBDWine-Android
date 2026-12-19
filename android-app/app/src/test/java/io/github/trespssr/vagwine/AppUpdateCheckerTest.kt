@@ -29,7 +29,7 @@ class AppUpdateCheckerTest {
                 "name": "Wine 11.18 Bionic ARM64EC Runtime",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/runtime-bionic-11.18",
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/runtime-bionic-11.18",
                 "assets": []
               },
               {
@@ -37,23 +37,23 @@ class AppUpdateCheckerTest {
                 "name": "Draft Release",
                 "draft": true,
                 "prerelease": false,
-                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.3.0",
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.3.0",
                 "assets": []
               },
               {
                 "tag_name": "v0.2.0-alpha.10",
-                "name": "VagWine 0.2.0-alpha.10",
+                "name": "OBDWine 0.2.0-alpha.10",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.0-alpha.10",
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.2.0-alpha.10",
                 "assets": [
                   {
-                    "name": "VagWine-0.2.0-alpha.10-full-release.apk",
-                    "browser_download_url": "https://github.com/TRESPSSR/VagWine-Android/releases/download/v0.2.0-alpha.10/VagWine-0.2.0-alpha.10-full-release.apk"
+                    "name": "OBDWine-0.2.0-alpha.10-full-release.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.2.0-alpha.10/OBDWine-0.2.0-alpha.10-full-release.apk"
                   },
                   {
-                    "name": "VagWine-0.2.0-alpha.10-lean-debug.apk",
-                    "browser_download_url": "https://github.com/TRESPSSR/VagWine-Android/releases/download/v0.2.0-alpha.10/VagWine-0.2.0-alpha.10-lean-debug.apk"
+                    "name": "OBDWine-0.2.0-alpha.10-lean-debug.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.2.0-alpha.10/OBDWine-0.2.0-alpha.10-lean-debug.apk"
                   }
                 ]
               },
@@ -62,7 +62,7 @@ class AppUpdateCheckerTest {
                 "name": "Older",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.0-alpha.8",
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.2.0-alpha.8",
                 "assets": []
               }
             ]
@@ -76,7 +76,7 @@ class AppUpdateCheckerTest {
         assertNotNull(leanUpdate)
         assertEquals("0.2.0-alpha.10", leanUpdate!!.latestVersion)
         assertEquals("v0.2.0-alpha.10", leanUpdate.tagName)
-        assertEquals("VagWine-0.2.0-alpha.10-lean-debug.apk", leanUpdate.apkAssetName)
+        assertEquals("OBDWine-0.2.0-alpha.10-lean-debug.apk", leanUpdate.apkAssetName)
 
         val fullUpdate = AppUpdateChecker.findNewerRelease(
             releasesJson = json,
@@ -84,7 +84,7 @@ class AppUpdateCheckerTest {
             bundledRuntime = true,
         )
         assertNotNull(fullUpdate)
-        assertEquals("VagWine-0.2.0-alpha.10-full-release.apk", fullUpdate!!.apkAssetName)
+        assertEquals("OBDWine-0.2.0-alpha.10-full-release.apk", fullUpdate!!.apkAssetName)
 
         assertNull(
             AppUpdateChecker.findNewerRelease(
@@ -111,7 +111,7 @@ class AppUpdateCheckerTest {
                 "name": "Release \"0.2.1\"\nNotes",
                 "draft": false,
                 "prerelease": false,
-                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.1",
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.2.1",
                 "assets": []
               }
             ]
@@ -126,7 +126,7 @@ class AppUpdateCheckerTest {
         assertEquals("v0.2.1", update!!.tagName)
         assertEquals("Release \"0.2.1\"\nNotes", update.releaseTitle)
         assertNull(update.apkDownloadUrl)
-        assertEquals("https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.1", update.releasePageUrl)
+        assertEquals("https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.2.1", update.releasePageUrl)
     }
 
     @Test
@@ -138,11 +138,11 @@ class AppUpdateCheckerTest {
                 "name": "Alpha",
                 "draft": false,
                 "prerelease": true,
-                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.1-alpha.1",
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.2.1-alpha.1",
                 "assets": [
                   {
-                    "name": "VagWine-0.2.1-alpha.1-lean-release.apk",
-                    "browser_download_url": "https://github.com/TRESPSSR/VagWine-Android/releases/download/v0.2.1-alpha.1/VagWine-0.2.1-alpha.1-lean-release.apk"
+                    "name": "OBDWine-0.2.1-alpha.1-lean-release.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.2.1-alpha.1/OBDWine-0.2.1-alpha.1-lean-release.apk"
                   }
                 ]
               },
@@ -151,11 +151,11 @@ class AppUpdateCheckerTest {
                 "name": "Stable Lean Only",
                 "draft": false,
                 "prerelease": false,
-                "html_url": "https://github.com/TRESPSSR/VagWine-Android/releases/tag/v0.2.1",
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.2.1",
                 "assets": [
                   {
-                    "name": "VagWine-0.2.1-lean-release.apk",
-                    "browser_download_url": "https://github.com/TRESPSSR/VagWine-Android/releases/download/v0.2.1/VagWine-0.2.1-lean-release.apk"
+                    "name": "OBDWine-0.2.1-lean-release.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.2.1/OBDWine-0.2.1-lean-release.apk"
                   }
                 ]
               }

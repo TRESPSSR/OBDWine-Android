@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 
 object BionicRuntimeBootstrapper {
     const val RUNTIME_RELEASE_BASE =
-        "https://github.com/TRESPSSR/VagWine-Android/releases/download/runtime-bionic-11.18"
+        "https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18"
     const val RUNTIME_TAR_NAME = "vagwine-11.18-bionic-arm64ec.tar.xz"
     const val RUNTIME_TAR_URL = "$RUNTIME_RELEASE_BASE/$RUNTIME_TAR_NAME"
     const val RUNTIME_SHA_URL = "$RUNTIME_TAR_URL.sha256"

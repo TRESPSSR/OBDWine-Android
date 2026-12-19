@@ -2,7 +2,7 @@
 
 ## Combined Distribution License
 
-The Kotlin, Java, Compose UI, and C shim source code authored for **VagWine** in this repository is licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
+The Kotlin, Java, Compose UI, and C shim source code authored for **OBDWine** in this repository is licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
 
 Compiled APKs distribute **Termux:X11 (`libXlorie` / `LorieView`)**, which is licensed under **GNU General Public License v3.0 (GPLv3)**. In accordance with GPLv3, combined APK distributions (and `full` builds that bundle the runtime archive) are governed by **GPLv3** as a whole; see [`COPYING.GPLv3`](COPYING.GPLv3) for the full license text and source correspondence terms.
 

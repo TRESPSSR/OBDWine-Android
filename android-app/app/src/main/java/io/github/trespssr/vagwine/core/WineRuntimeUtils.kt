@@ -564,7 +564,7 @@ object WineRuntimeUtils {
             instanceFollowRedirects = true
             connectTimeout = 20_000
             readTimeout = 120_000
-            setRequestProperty("User-Agent", "VagWine-Android/1.0")
+            setRequestProperty("User-Agent", "OBDWine-Android/1.0")
         }
         try {
             conn.connect()
@@ -593,7 +593,7 @@ object WineRuntimeUtils {
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 30_000
-            setRequestProperty("User-Agent", "VagWine-Android/1.0")
+            setRequestProperty("User-Agent", "OBDWine-Android/1.0")
         }
         return try {
             conn.connect()
