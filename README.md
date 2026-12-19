@@ -55,10 +55,9 @@
 ### Working
 - **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~26 MB` lean APK + `~81 MB` SHA-256-verified runtime archive, or `~104 MB` offline full APK), Material You dynamic theme, EN/RU interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
 - **Fast 32-bit installer unpack (`bin/7zz`):** Extracts 32-bit Windows files directly into `drive_c` without running the Windows GUI setup wizard.
-- **FTDI D2XX cable `0403:FA24` (HEX-USB+CAN):** Vehicle-tested on an Audi Q5 (`8R`) — `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), individual ECU modules (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`. Saving diagnostic logs/scans inside the prefix works and is viewable in the app.
+- **FTDI D2XX cable `0403:FA24` (HEX-USB+CAN):** Vehicle-tested on an Audi Q5 (`8R`) — `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), full **Auto-Scan**, individual ECU modules (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`. Saving diagnostic logs/scans inside the prefix works and is viewable in the app.
 
 ### Experimental / `[Untested]`
-- **Auto-Scan over `0403:FA24` `[Pending vehicle re-test]`:** 64 KB RX prefetch, bulk IN drain, and non-blocking log writes are included to address CAN Gateway TP2.0 stalls during full Auto-Scan and await live vehicle verification.
 - **Other FTDI D2XX PIDs (`0403:FA20`, `0403:FA23`, `0403:FA25`, `0403:FA30`) `[Untested]`**
 - **VCP USB-Serial adapters (`COM1`) `[Untested]`:** FTDI `0403:6001` / `6010` / `6011` / `6014` / `6015`, WCH `CH340/CH341/CH9102` (`1A86:7523`, `5523`, `55D4`), Silicon Labs `CP210x/CP2105` (`10C4:EA60`, `EA70`).
 - **USB-HID adapters (`0483:A0CB`, `0483:A00F`, `0483:5750`, `0403:FA2E`, `0403:FA2F`, USB HID class `0x03`) `[Untested on vehicles]`:** Verified with loopback HID probing and USB keepalive handling; not yet field-tested on a live car or physical STM32 adapter.
@@ -110,7 +109,11 @@ The Wine `11.18` Bionic ARM64EC + FEXCore + `7zz` bundle is built by [build-wine
 
 ## Contributing
 
-Vehicle/adapter test logs (`Logs -> Share`), bug reports, and pull requests are welcome via GitHub Issues and PRs.
+Bug reports, untested adapter results (working or failing), feature/hardware requests, and pull requests are welcome:
+
+- **Bugs & USB adapter reports:** Open a [Bug / Cable Report](https://github.com/TRESPSSR/VagWine-Android/issues/new?template=bug_report.yml) with your phone/head-unit model, Android version, adapter `VID:PID`, and session log (`Settings -> Advanced -> Log Detail Level` -> `USB Traffic` or `Crash Details`, then `Logs -> Share`).
+- **New adapters or features:** Open a [Feature / Hardware Request](https://github.com/TRESPSSR/VagWine-Android/issues/new?template=feature_request.yml) with the hardware `VID:PID`/chipset or use case.
+- **Pull requests & log guide:** See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 

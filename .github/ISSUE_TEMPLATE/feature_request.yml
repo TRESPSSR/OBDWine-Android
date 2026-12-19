@@ -1,0 +1,31 @@
+name: Feature / Hardware Request
+description: Request support for a USB adapter, another Win32 VAG tool, or a UI/head-unit improvement
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - "USB Adapter / Cable Support"
+        - "Other Win32 Diagnostic Tool"
+        - "UI / X11 / Head Unit"
+        - "Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: For hardware requests, include USB VID:PID, chipset, and protocol (D2XX / VCP / HID / J2534). For features, describe the problem and expected behavior.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: testing
+    attributes:
+      label: Testing Availability
+      options:
+        - label: I own the hardware and can test debug APKs and share logs.
+          required: false

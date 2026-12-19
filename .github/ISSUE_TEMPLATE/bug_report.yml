@@ -1,0 +1,66 @@
+name: Bug / Cable Report
+description: Report a crash, display issue, or USB adapter test result (working or failing)
+labels: ["bug"]
+body:
+  - type: input
+    id: app_version
+    attributes:
+      label: VagWine Version & Flavor
+      description: Version shown in Settings and APK flavor (lean or full)
+      placeholder: "v0.2.0 lean"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Phone / Head Unit & Android Version
+      description: Model, Android version, and ROM/firmware
+      placeholder: "Pixel 8 Pro, Android 16 (stock) / Teyes CC3, Android 10"
+    validations:
+      required: true
+
+  - type: input
+    id: adapter
+    attributes:
+      label: USB Adapter (VID:PID & Chipset)
+      description: Copy the VID:PID shown on Home, plus chipset/type (or write None)
+      placeholder: "0403:FA24 ATmega / 0483:A0CB STM32 / CH340 / CP210x / genuine HEX-V2"
+    validations:
+      required: true
+
+  - type: input
+    id: software
+    attributes:
+      label: Windows Software Version & Helper
+      placeholder: "23.3.1 ENG + VCDSLoader / 25.3.2 RUS"
+    validations:
+      required: false
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What Happened & Steps to Reproduce
+      description: Describe what worked or failed (or report a working untested adapter) and the steps to reproduce.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Session Log
+      description: "Set Settings -> Advanced -> Log Detail Level to USB Traffic (adapter issues) or Crash Details (startup/exit failures), reproduce, then paste or attach vagwine-session-latest.log from Logs -> Share. Remove VIN or serial numbers before posting if you want."
+      placeholder: "Paste log excerpt or attach vagwine-session-latest.log here..."
+      render: text
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checks
+      options:
+        - label: Android battery usage is set to Unrestricted (and OTG Connection is enabled on OnePlus/OPPO).
+          required: true
+        - label: No proprietary Windows executables, installers, or label files (.lbl/.clb/.rod) are attached.
+          required: true
