@@ -12,31 +12,40 @@ class StringResourcesParityTest {
 
     @Test
     fun `english and russian string resources have identical keys and format placeholders`() {
+        assertParity("values-ru/strings.xml")
+    }
+
+    @Test
+    fun `english and french string resources have identical keys and format placeholders`() {
+        assertParity("values-fr/strings.xml")
+    }
+
+    private fun assertParity(translatedPath: String) {
         val enFile = resolveResourceFile("values/strings.xml")
-        val ruFile = resolveResourceFile("values-ru/strings.xml")
+        val translatedFile = resolveResourceFile(translatedPath)
         assertTrue("Missing EN strings.xml at ${enFile.absolutePath}", enFile.isFile)
-        assertTrue("Missing RU strings.xml at ${ruFile.absolutePath}", ruFile.isFile)
+        assertTrue("Missing translation at ${translatedFile.absolutePath}", translatedFile.isFile)
 
         val enMap = parseStringMap(enFile)
-        val ruMap = parseStringMap(ruFile)
+        val translatedMap = parseStringMap(translatedFile)
 
         assertTrue("EN strings.xml should define UI strings", enMap.size >= 50)
         assertEquals(
-            "Key mismatch between values/strings.xml and values-ru/strings.xml",
+            "Key mismatch between values/strings.xml and $translatedPath",
             enMap.keys,
-            ruMap.keys,
+            translatedMap.keys,
         )
 
         for ((key, enValue) in enMap) {
-            val ruValue = ruMap.getValue(key)
+            val translatedValue = translatedMap.getValue(key)
             assertTrue("Empty EN string for $key", enValue.isNotBlank())
-            assertTrue("Empty RU string for $key", ruValue.isNotBlank())
+            assertTrue("Empty translation for $key", translatedValue.isNotBlank())
             val enPlaceholders = formatSpecRegex.findAll(enValue).map { it.value }.toList()
-            val ruPlaceholders = formatSpecRegex.findAll(ruValue).map { it.value }.toList()
+            val translatedPlaceholders = formatSpecRegex.findAll(translatedValue).map { it.value }.toList()
             assertEquals(
-                "Format placeholder mismatch for key '$key'",
+                "Format placeholder mismatch for key '$key' in $translatedPath",
                 enPlaceholders,
-                ruPlaceholders,
+                translatedPlaceholders,
             )
         }
     }
