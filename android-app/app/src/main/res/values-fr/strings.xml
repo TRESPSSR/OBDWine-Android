@@ -240,4 +240,12 @@
     <string name="picker_grant_storage">Autoriser l’accès</string>
     <string name="picker_all_files">Tous les fichiers</string>
     <string name="picker_empty_dir">Aucun élément correspondant dans ce dossier.</string>
+    <string name="ui_language_title">Langue de VagWine</string>
+    <string name="ui_language_system">Langue du système</string>
+    <string name="ui_language_english">English</string>
+    <string name="ui_language_french">Français</string>
+    <string name="ui_language_russian">Русский</string>
+    <string name="ui_language_hint">Modifie uniquement la langue de VagWine, pas l’encodage du logiciel Windows.</string>
+    <string name="ui_language_busy">Arrêtez la session active ou attendez la fin de la configuration avant de changer de langue.</string>
+    <string name="ui_language_legacy">Sous Android 9 à 12, VagWine utilise la langue du système. Modifiez-la dans les paramètres Android.</string>
 </resources>

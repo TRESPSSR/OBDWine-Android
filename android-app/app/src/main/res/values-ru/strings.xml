@@ -240,4 +240,12 @@
     <string name="picker_grant_storage">Разрешить</string>
     <string name="picker_all_files">Все файлы</string>
     <string name="picker_empty_dir">В этой папке нет подходящих файлов.</string>
+    <string name="ui_language_title">Язык VagWine</string>
+    <string name="ui_language_system">Язык системы</string>
+    <string name="ui_language_english">English</string>
+    <string name="ui_language_french">Français</string>
+    <string name="ui_language_russian">Русский</string>
+    <string name="ui_language_hint">Меняет только язык интерфейса VagWine, а не кодировку программы Windows.</string>
+    <string name="ui_language_busy">Перед сменой языка остановите активный сеанс или дождитесь завершения настройки.</string>
+    <string name="ui_language_legacy">На Android 9–12 VagWine использует язык системы. Измените его в настройках Android.</string>
 </resources>

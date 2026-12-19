@@ -117,6 +117,8 @@ fun SettingsScreen(
             .padding(horizontal = if (isLandscape) 12.dp else 16.dp, vertical = if (isLandscape) 8.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 12.dp),
     ) {
+        InterfaceLanguageCard(canChange = !session.isBusy && !bootstrapping)
+
         // Display, Wallpaper & Network
         Card(
             shape = MaterialTheme.shapes.large,
