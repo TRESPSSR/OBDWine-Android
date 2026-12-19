@@ -1,6 +1,6 @@
 # VagWine
 
-> ⚠️ **STATUS: ALPHA (`v0.2.0-alpha.11`)** — Active field-testing build. No guarantees. Expect UI rough edges and incomplete support on untested USB adapters or phone kernels.
+> ⚠️ **RELEASE `v0.2.0`** — Independent Android compatibility utility. FTDI `0403:FA24` is vehicle-tested; other USB adapters and untested phone kernels remain experimental. No guarantees.
 
 **VagWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
 
@@ -53,7 +53,7 @@
 ## Status & Hardware Support
 
 ### Working
-- **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~22.5 MB` lean APK + `~82 MB` SHA-256-verified runtime archive, or `~105 MB` offline full APK), Material You dynamic theme, EN/RU interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
+- **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~26 MB` lean APK + `~81 MB` SHA-256-verified runtime archive, or `~104 MB` offline full APK), Material You dynamic theme, EN/RU interface (`CP1251` auto-detection for Russian software builds), in-app Files & Reports browser (`Logs`, `Debug`, `Scans`), 6-stage system check, and GitHub Releases update checker.
 - **Fast 32-bit installer unpack (`bin/7zz`):** Extracts 32-bit Windows files directly into `drive_c` without running the Windows GUI setup wizard.
 - **FTDI D2XX cable `0403:FA24` (HEX-USB+CAN):** Vehicle-tested on an Audi Q5 (`8R`) — `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), individual ECU modules (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`. Saving diagnostic logs/scans inside the prefix works and is viewable in the app.
 
@@ -83,9 +83,9 @@
 
 ### Pre-Built APK
 1. Download an APK from **[GitHub Releases](https://github.com/TRESPSSR/VagWine-Android/releases)**:
-   - **Lean APK (`~22.5 MB`):** Smaller download; fetches and SHA-256-verifies the `~82 MB` Wine `11.18` runtime archive from GitHub Releases on first setup.
-   - **Full APK (`~105 MB`):** Bundles the Wine `11.18` + FEXCore + `7zz` archive inside the APK for completely offline installs.
-2. **Upgrading from `0.1.0-alpha.1` or `0.1.0-alpha.2`:** Uninstall the older `0.1.0` app once before installing `0.2.0` (earlier builds lacked a persistent signing key). Starting with `0.2.0`, CI builds use a persistent signing configuration so future updates install in-place and preserve your prefix, and the built-in update checker notifies you when a new version is posted.
+   - **Lean APK (`~26 MB`):** Smaller download; fetches and SHA-256-verifies the `~81 MB` Wine `11.18` runtime archive from GitHub Releases on first setup.
+   - **Full APK (`~104 MB`):** Bundles the Wine `11.18` + FEXCore + `7zz` archive inside the APK for completely offline installs.
+2. **Upgrading from `0.1.0-alpha.*` or pre-release `0.2.0-alpha.*` CI builds:** Uninstall the older APK once before installing `v0.2.0` (this release uses a private persistent signing key). Subsequent releases install in-place and preserve your Wine prefix, and the built-in update checker notifies you when a newer version is published.
 3. Allow **"Install from Unknown Sources"** if Android prompts.
 4. Open VagWine and run the two one-time setup steps on Home:
    - **Step 1:** Tap **Install Runtime Engine**.
