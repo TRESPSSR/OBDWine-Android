@@ -110,8 +110,8 @@
     <string name="diag_usb_label">Trafic USB</string>
     <string name="diag_usb_desc">Enregistre les paquets USB en hexadécimal, les changements de débit et d’état DTR/RTS FTDI, ainsi que l’activité HID.</string>
 
-    <string name="wallpaper_default_label">Avant et Droid</string>
-    <string name="wallpaper_garage_label">Coupé et Droid</string>
+    <string name="wallpaper_default_label">Break sportif et robot</string>
+    <string name="wallpaper_garage_label">Coupé sportif et robot</string>
     <string name="wallpaper_custom_label">Photo personnalisée</string>
     <string name="wallpaper_black_label">Noir intégral</string>
 

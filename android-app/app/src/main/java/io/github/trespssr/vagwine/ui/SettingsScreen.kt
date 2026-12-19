@@ -166,7 +166,7 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.wallpaperMode == mode,
                             onClick = { onSelectWallpaperMode(mode) },
-                            label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
+                            label = { Text(stringResource(mode.labelRes())) },
                         )
                     }
                 }
