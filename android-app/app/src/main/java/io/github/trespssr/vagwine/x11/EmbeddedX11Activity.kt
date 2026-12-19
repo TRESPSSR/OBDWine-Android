@@ -35,7 +35,6 @@ import android.widget.TextView
 import com.termux.x11.LorieView
 import com.termux.x11.MainActivity
 import io.github.trespssr.vagwine.R
-import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.WallpaperManager
 import io.github.trespssr.vagwine.model.WallpaperMode
 import io.github.trespssr.vagwine.service.VagWineSessionService
@@ -91,6 +90,9 @@ class EmbeddedX11Activity : MainActivity() {
 
     @Volatile
     private var lastPaintedMode: WallpaperMode? = null
+
+    @Volatile
+    private var lastPaintedCustomMtime = -1L
 
     private val sessionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -161,14 +163,23 @@ class EmbeddedX11Activity : MainActivity() {
             val rightInset: Int
             val imeBottom: Int
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val cutout = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
-                topInset = cutout.top
-                leftInset = cutout.left
-                rightInset = cutout.right
+                val mask = if (isInMultiWindowMode) {
+                    WindowInsets.Type.displayCutout() or
+                        WindowInsets.Type.captionBar() or
+                        WindowInsets.Type.statusBars()
+                } else {
+                    WindowInsets.Type.displayCutout()
+                }
+                val safeInsets = insets.getInsetsIgnoringVisibility(mask)
+                topInset = safeInsets.top
+                leftInset = safeInsets.left
+                rightInset = safeInsets.right
                 imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
             } else {
                 val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) insets.displayCutout else null
-                topInset = cutout?.safeInsetTop ?: 0
+                @Suppress("DEPRECATION")
+                val sysTop = if (isInMultiWindowMode) insets.systemWindowInsetTop else 0
+                topInset = maxOf(cutout?.safeInsetTop ?: 0, sysTop)
                 leftInset = cutout?.safeInsetLeft ?: 0
                 rightInset = cutout?.safeInsetRight ?: 0
                 @Suppress("DEPRECATION")
@@ -326,8 +337,7 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     private fun reloadDisplayPreferences() {
-        val preset = EmbeddedX11Runtime.readPersistedGeometryPreset(this)
-            ?: runCatching { SettingsStore(this).load().geometryPreset }.getOrDefault("")
+        val preset = EmbeddedX11Runtime.readPersistedGeometryPreset(this).orEmpty()
         val parts = preset.lowercase().split("x")
         if (parts.size == 2) {
             val w = parts[0].toIntOrNull()
@@ -372,7 +382,17 @@ class EmbeddedX11Activity : MainActivity() {
         val sockPath = PrebuiltLorieX11Host.expectedSocketPath(this, 0)
         if (!File(sockPath).exists()) return
         val mode = wallpaperMode
-        if (fbW == lastPaintedW && fbH == lastPaintedH && mode == lastPaintedMode && lastRootPixmapId != 0) {
+        val customMtime = if (mode == WallpaperMode.CUSTOM) {
+            WallpaperManager.customWallpaperFile(this).lastModified()
+        } else {
+            0L
+        }
+        if (fbW == lastPaintedW &&
+            fbH == lastPaintedH &&
+            mode == lastPaintedMode &&
+            customMtime == lastPaintedCustomMtime &&
+            lastRootPixmapId != 0
+        ) {
             return
         }
         runBg {
@@ -390,6 +410,7 @@ class EmbeddedX11Activity : MainActivity() {
                 lastPaintedW = fbW
                 lastPaintedH = fbH
                 lastPaintedMode = mode
+                lastPaintedCustomMtime = customMtime
             }
         }
     }
@@ -407,46 +428,48 @@ class EmbeddedX11Activity : MainActivity() {
             return
         }
         val cmd = EmbeddedX11Runtime.cmdEntryPoint
-        if (cmd == null) {
-            if (connectRetryCount == 0) {
-                runCatching {
-                    val tmpDir = PrebuiltLorieX11Host.tmpDirFor(this).apply { mkdirs() }
-                    val customLib = File(filesDir, "x11/libXlorie.so").takeIf { it.isFile && it.canRead() }
-                    startService(
-                        Intent(this, EmbeddedX11Service::class.java).apply {
-                            action = EmbeddedX11Service.ACTION_START
-                            putExtra(EmbeddedX11Service.EXTRA_DISPLAY_NUM, 0)
-                            putExtra(EmbeddedX11Service.EXTRA_TMP_DIR, tmpDir.absolutePath)
-                            if (customLib != null) {
-                                putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
-                            }
-                        },
-                    )
+        if (cmd != null) {
+            val connected = runCatching {
+                val pfd = cmd.getXConnection()
+                if (pfd != null) {
+                    cancelConnectRetry()
+                    lorieView.connectFd(pfd.detachFd())
+                    lorieView.sendSurface()
+                    lorieView.setTargetResolution(desktopW, desktopH)
+                    val fb = lorieView.framebufferSize
+                    if (fb.x > 0 && fb.y > 0) {
+                        scheduleX11Wallpaper(fb.x, fb.y)
+                    }
+                    true
+                } else {
+                    false
                 }
+            }.getOrDefault(false)
+            if (connected) return
+        } else if (connectRetryCount == 0) {
+            runCatching {
+                val tmpDir = PrebuiltLorieX11Host.tmpDirFor(this).apply { mkdirs() }
+                val customLib = File(filesDir, "x11/libXlorie.so").takeIf { it.isFile && it.canRead() }
+                startService(
+                    Intent(this, EmbeddedX11Service::class.java).apply {
+                        action = EmbeddedX11Service.ACTION_START
+                        putExtra(EmbeddedX11Service.EXTRA_DISPLAY_NUM, 0)
+                        putExtra(EmbeddedX11Service.EXTRA_TMP_DIR, tmpDir.absolutePath)
+                        if (customLib != null) {
+                            putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
+                        }
+                    },
+                )
             }
-            if (connectRetryCount < 40 && connectRetryRunnable == null) {
-                connectRetryCount++
-                val runnable = Runnable {
-                    connectRetryRunnable = null
-                    ensureConnectedToServer()
-                }
-                connectRetryRunnable = runnable
-                uiHandler.postDelayed(runnable, 250L)
-            }
-            return
         }
-        cancelConnectRetry()
-        runCatching {
-            val pfd = cmd.getXConnection()
-            if (pfd != null) {
-                lorieView.connectFd(pfd.detachFd())
-                lorieView.sendSurface()
-                lorieView.setTargetResolution(desktopW, desktopH)
-                val fb = lorieView.framebufferSize
-                if (fb.x > 0 && fb.y > 0) {
-                    scheduleX11Wallpaper(fb.x, fb.y)
-                }
+        if (connectRetryCount < 40 && connectRetryRunnable == null) {
+            connectRetryCount++
+            val runnable = Runnable {
+                connectRetryRunnable = null
+                ensureConnectedToServer()
             }
+            connectRetryRunnable = runnable
+            uiHandler.postDelayed(runnable, 250L)
         }
     }
 

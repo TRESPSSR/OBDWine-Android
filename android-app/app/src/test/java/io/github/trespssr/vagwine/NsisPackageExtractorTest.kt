@@ -35,6 +35,12 @@ class NsisPackageExtractorTest {
         """.trimIndent()
         assertTrue(NsisPackageExtractor.hasWin32TargetInSevenZipListing(sampleListing))
         assertTrue(NsisPackageExtractor.hasWin32TargetInSevenZipListing(singleArchRusListing))
+        assertTrue(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2024-07-01 ..... 3000000 1200000 VCDS-FRM-32.exe"))
+        assertTrue(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2024-07-01 ..... 3000000 1200000 VCDS-DRV.exe"))
+        assertTrue(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2024-07-01 ..... 2000000 900000 VCDSLite.exe"))
+        assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2024-07-01 ..... 3000000 1200000 VCDS-FRM-64.exe"))
+        assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2024-07-01 ..... 3000000 1200000 VCDS-FRM-ARM.exe"))
+        assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2024-07-01 ..... 64000000 64000000 VCDS-FRM-24.7.1-Installer.exe"))
         assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2023-06-05 ..... 1000 500 setup.exe"))
         assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2022-04-28 ..... 64000000 64000000 VCDS-RUS-22031-Installer.exe"))
     }
@@ -115,6 +121,24 @@ class NsisPackageExtractorTest {
         try {
             File(dir, "VCDS.exe").writeBytes(buildSyntheticPe(magic = 0x20B, imageBase = 0x140000000L, entryRva = 0x1000L))
             assertFalse(NsisPackageExtractor.finalizeExtractedAppDir(dir) {})
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun finalizeRenamesLocalizedSplit32AndRemoves64AndArm() {
+        val dir = Files.createTempDirectory("vagwine-nsis-frm32").toFile()
+        try {
+            File(dir, "VCDS-FRM-32.exe").writeBytes(buildSyntheticPe(magic = 0x10B, imageBase = 0x400000L, entryRva = 0x1000L))
+            File(dir, "VCDS-FRM-64.exe").writeText("64")
+            File(dir, "VCDS-FRM-ARM.exe").writeText("arm")
+            val ok = NsisPackageExtractor.finalizeExtractedAppDir(dir) {}
+            assertTrue(ok)
+            assertTrue(File(dir, "VCDS-FRM.exe").isFile)
+            assertFalse(File(dir, "VCDS-FRM-32.exe").exists())
+            assertFalse(File(dir, "VCDS-FRM-64.exe").exists())
+            assertFalse(File(dir, "VCDS-FRM-ARM.exe").exists())
         } finally {
             dir.deleteRecursively()
         }

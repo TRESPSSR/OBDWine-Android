@@ -288,20 +288,21 @@ object BionicArm64ecEngine : RuntimeEngine {
         var tempLinkMarker: File? = null
         val swappedDllBackups = mutableListOf<Pair<File, File>>()
         var dllDirForRestore: File = appDir
+        val isInstallerRun = !installerExeHostPath.isNullOrBlank() && File(installerExeHostPath).isFile
         try {
-            val targetExe: File = if (!installerExeHostPath.isNullOrBlank() && File(installerExeHostPath).isFile) {
-                File(installerExeHostPath)
+            val targetExe: File = if (isInstallerRun) {
+                File(installerExeHostPath!!)
             } else {
                 val chosen = when (effectiveMode) {
                     LaunchMode.HID_HELPER -> {
                         WineRuntimeUtils.findHidHelperExe(prefixDir, appDir)
-                            ?: WineRuntimeUtils.findSerialHelperExe(appDir)
                     }
                     LaunchMode.SERIAL_HELPER -> {
                         WineRuntimeUtils.findSerialHelperExe(appDir)
                     }
                     else -> null
-                } ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exe")
+                } ?: BionicRuntimeBootstrapper.resolvePrimaryExe(context, settings)
+                    ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exe")
                     ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exeL")
                     ?: run {
                         onLog("[bionic] ERROR: No target executable or helper found inside ${appDir.absolutePath}")
@@ -333,7 +334,8 @@ object BionicArm64ecEngine : RuntimeEngine {
             if (isLoader) {
                 onLog("[bionic] Resolved helper executable: ${targetExe.absolutePath}")
             }
-            if (effectiveMode == LaunchMode.DIRECT_EXE &&
+            if (!isInstallerRun &&
+                effectiveMode == LaunchMode.DIRECT_EXE &&
                 ftdiBrokerPort != null &&
                 ftdiBrokerPort > 0 &&
                 lower == "vcds.exe"
@@ -342,13 +344,23 @@ object BionicArm64ecEngine : RuntimeEngine {
                     "[usb] Note: unmodified genuine VCDS.exe verifies Authenticode (WinVerifyTrust) on RT-USB.dll; if refused, use a patched helper or STM32 HID cable.",
                 )
             }
+            if (!isInstallerRun &&
+                effectiveMode == LaunchMode.DIRECT_EXE &&
+                !hidSocketPath.isNullOrBlank() &&
+                !settings.allowNet
+            ) {
+                onLog(
+                    "[net] Note: Online Access is off in Settings; genuine HID interfaces may need it for registration or firmware checks.",
+                )
+            }
 
             BionicRuntimeBootstrapper.extractShims(context, wineDir)
-            val dllDir = targetExe.parentFile ?: appDir
+            val targetParent = targetExe.parentFile ?: appDir
+            val dllDir = if (!isInstallerRun && appDir.isDirectory) appDir else targetParent
             dllDirForRestore = dllDir
-            if (dllDir.canonicalPath != appDir.canonicalPath) {
-                WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDir, onLog)
-                cleanupOrphanTempExeMarker(dllDir)
+            if (targetParent.canonicalPath != appDir.canonicalPath) {
+                WineRuntimeUtils.restoreOrphanedFtdiBackups(targetParent, onLog)
+                cleanupOrphanTempExeMarker(targetParent)
             }
             val resolvedLocale = WineLocaleManager.resolveEffectiveLocale(
                 mode = settings.localeMode,
@@ -370,8 +382,9 @@ object BionicArm64ecEngine : RuntimeEngine {
             )
 
             if (isLoader) {
-                val primaryBin = WineRuntimeUtils.findCaseInsensitive(dllDir, "VCDS.exe")
-                    ?: WineRuntimeUtils.findCaseInsensitive(dllDir, "VCDS.exeL")
+                val primaryBin = BionicRuntimeBootstrapper.resolvePrimaryExe(context, settings)
+                    ?: WineRuntimeUtils.findCaseInsensitive(targetParent, "VCDS.exe")
+                    ?: WineRuntimeUtils.findCaseInsensitive(targetParent, "VCDS.exeL")
                 if (primaryBin != null && PeHeaderParser.parseEntryPage(primaryBin)?.is64Bit == true) {
                     onLog("[bionic] WARNING: ${primaryBin.name} is 64-bit; helpers require 32-bit x86.")
                 }
@@ -384,7 +397,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 listOf(targetExe.name)
             }
 
-            if (ftdiBrokerPort != null && ftdiBrokerPort > 0 && dllDir.isDirectory) {
+            if (!isInstallerRun && ftdiBrokerPort != null && ftdiBrokerPort > 0 && dllDir.isDirectory) {
                 WineRuntimeUtils.stageFtdiDllOverride(
                     dllDir,
                     File(wineDir, "vagwine-shims/win32/rt-usb.dll"),
@@ -427,7 +440,7 @@ object BionicArm64ecEngine : RuntimeEngine {
             return DirectLaunchOutcome(rc)
         } finally {
             if (swappedDllBackups.isNotEmpty()) {
-                WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDirForRestore, onLog)
+                WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDirForRestore, onLog, isCleanTeardown = true)
             }
             tempLink?.let { runCatching { it.delete() } }
             tempLinkMarker?.let { runCatching { it.delete() } }

@@ -146,8 +146,10 @@ class CableDetector(
             detectedCables: List<CableInfo>,
         ): LaunchMode {
             if (selectedMode != LaunchMode.AUTO) return selectedMode
-            val preferred = detectedCables.firstOrNull { it.cableType == CableType.STM32_HID }
-                ?: detectedCables.firstOrNull { it.cableType == CableType.FTDI_SERIAL }
+            val knownCables = detectedCables.filter { CableCatalog.lookup(it.vendorId, it.productId) != null }
+            val pool = knownCables.ifEmpty { detectedCables }
+            val preferred = pool.firstOrNull { it.cableType == CableType.STM32_HID }
+                ?: pool.firstOrNull { it.cableType == CableType.FTDI_SERIAL }
             return preferred?.recommendedMode ?: LaunchMode.DIRECT_EXE
         }
 

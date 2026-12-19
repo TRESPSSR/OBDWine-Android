@@ -43,6 +43,12 @@ class ExitCodeClassifierTest {
             recentLogLines = listOf("[wine] waiting for wineserver -w"),
         )
         assertEquals(BannerSeverity.INFO, cleanTeardown.single { it.code == "SIGKILL_137" }.severity)
+
+        val errWineserverNoise = ExitCodeClassifier.classify(
+            exitCode = 137,
+            recentLogLines = listOf("0024:err:wineserver: unexpected disconnect"),
+        )
+        assertEquals(BannerSeverity.WARNING, errWineserverNoise.single { it.code == "SIGKILL_137" }.severity)
     }
 
     @Test

@@ -515,11 +515,14 @@ static int find_viewable_index(const ViewableWin *list, int count, uint32_t win)
     return -1;
 }
 
+static int stop_requested(int stop_fd);
+
 static int enforce_transient_stacking(
     X11Conn *q,
     uint32_t container,
     int log_stack,
-    uint32_t newly_mapped_win) {
+    uint32_t newly_mapped_win,
+    int stop_fd) {
     uint32_t children[MAX_TREE_CHILDREN];
     int n_children = 0;
     int rc = x11_query_tree(q, container, NULL, children, MAX_TREE_CHILDREN, &n_children);
@@ -529,6 +532,7 @@ static int enforce_transient_stacking(
     ViewableWin viewable[MAX_TREE_CHILDREN];
     int vc = 0;
     for (int i = 0; i < n_children; i++) {
+        if (stop_requested(stop_fd)) return -1;
         uint16_t w = 0u, h = 0u;
         uint8_t or_flag = 0u;
         int vis = x11_is_viewable_nonzero(q, children[i], &w, &h, &or_flag);
@@ -615,7 +619,10 @@ static int enforce_transient_stacking(
                     break;
                 }
             }
-            if (seen) break;
+            if (seen) {
+                d = 0;
+                break;
+            }
             int owner_idx = find_viewable_index(viewable, vc, cur_owner);
             if (owner_idx < 0) break;
             visited[visited_cnt++] = cur_owner;
@@ -644,6 +651,7 @@ static int enforce_transient_stacking(
                 }
             }
             for (int k = 0; k < tier_count; k++) {
+                if (stop_requested(stop_fd)) return -1;
                 int idx = find_viewable_index(viewable, vc, tier[k]);
                 if (idx < 0) continue;
                 uint32_t owner_win = viewable[idx].transient_for;
@@ -701,18 +709,20 @@ static void add_dirty_container(
     }
 }
 
-static void subscribe_existing_windows(int ev_fd, X11Conn *q) {
+static void subscribe_existing_windows(int ev_fd, X11Conn *q, int stop_fd) {
     (void)x11_select_input_async(ev_fd, q->root_window, X_SUBSTRUCTURE_NOTIFY_MASK);
     uint32_t children[MAX_TREE_CHILDREN];
     int n_children = 0;
     if (x11_query_tree(q, q->root_window, NULL, children, MAX_TREE_CHILDREN, &n_children) > 0) {
         for (int i = 0; i < n_children; i++) {
+            if (stop_requested(stop_fd)) return;
             (void)x11_select_input_async(
                 ev_fd, children[i], X_SUBSTRUCTURE_NOTIFY_MASK | X_PROPERTY_CHANGE_MASK);
             uint32_t grand[MAX_TREE_CHILDREN];
             int n_grand = 0;
             if (x11_query_tree(q, children[i], NULL, grand, MAX_TREE_CHILDREN, &n_grand) > 0) {
                 for (int g = 0; g < n_grand; g++) {
+                    if (stop_requested(stop_fd)) return;
                     (void)x11_select_input_async(ev_fd, grand[g], X_PROPERTY_CHANGE_MASK);
                 }
             }
@@ -773,8 +783,13 @@ static void *guard_worker(void *arg) {
         consecutive_failures = 0;
         x11_set_rcv_timeout(&q_conn, 2000);
 
-        subscribe_existing_windows(ev_conn.fd, &q_conn);
-        (void)enforce_transient_stacking(&q_conn, q_conn.root_window, 0, 0u);
+        subscribe_existing_windows(ev_conn.fd, &q_conn, stop_fd);
+        if (stop_requested(stop_fd)) {
+            x11_close(&ev_conn);
+            x11_close(&q_conn);
+            break;
+        }
+        (void)enforce_transient_stacking(&q_conn, q_conn.root_window, 0, 0u, stop_fd);
         LOGI("Transient guard active on %s (root=0x%x)", sock_path, q_conn.root_window);
 
         int disconnected = 0;
@@ -867,7 +882,8 @@ static void *guard_worker(void *arg) {
                         &q_conn,
                         dirty[i].container,
                         dirty[i].saw_map,
-                        dirty[i].newly_mapped_win) != 0) {
+                        dirty[i].newly_mapped_win,
+                        stop_fd) != 0) {
                     disconnected = 1;
                     break;
                 }
@@ -1005,14 +1021,19 @@ Java_io_github_trespssr_vagwine_x11_NativeX11WindowGuard_nativeCycleTopWindow(
     jboolean result = JNI_FALSE;
     if (vc >= 2) {
         uint32_t bottom_win = viewable_wins[0];
+        pthread_mutex_lock(&g_guard_mu);
+        uint64_t prev_suppress = g_cycle_suppress_until_ms;
+        g_cycle_suppress_until_ms = monotonic_ms() + 1200u;
+        pthread_mutex_unlock(&g_guard_mu);
         if (x11_configure_above(&q, bottom_win, 0u) == 0 &&
             x11_set_input_focus(&q, bottom_win) == 0 &&
             x11_sync(&q) == 0) {
-            pthread_mutex_lock(&g_guard_mu);
-            g_cycle_suppress_until_ms = monotonic_ms() + 1200u;
-            pthread_mutex_unlock(&g_guard_mu);
             LOGI("Cycled bottom window 0x%x to top in container 0x%x", bottom_win, container);
             result = JNI_TRUE;
+        } else {
+            pthread_mutex_lock(&g_guard_mu);
+            g_cycle_suppress_until_ms = prev_suppress;
+            pthread_mutex_unlock(&g_guard_mu);
         }
     }
 

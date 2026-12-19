@@ -16,7 +16,12 @@ enum class NsisExtractOutcome {
 
 object NsisPackageExtractor {
     private val activeExtractProc = AtomicReference<Process?>(null)
-    private val WIN32_BIN_LINE_REGEX = Regex("(^|[\\s/\\\\=])VCDS(?:-32)?\\.exe$", RegexOption.IGNORE_CASE)
+    private val WIN32_BIN_LINE_REGEX = Regex(
+        "(^|[\\s/\\\\=])VCDS(?:(?:-(?!64\\b|ARM\\b)[A-Za-z0-9]+)|Lite)?(?:-32)?\\.exe$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SPLIT_32_REGEX = Regex("^(VCDS(?:-[A-Za-z0-9]+)?)-32\\.exe$", RegexOption.IGNORE_CASE)
+    private val LOCALIZED_PRIMARY_REGEX = Regex("^VCDS(?:-[A-Za-z0-9]+|Lite)?\\.exe$", RegexOption.IGNORE_CASE)
 
     fun abortActiveExtraction() {
         activeExtractProc.getAndSet(null)?.let { proc ->
@@ -26,7 +31,9 @@ object NsisPackageExtractor {
 
     val EXCLUDED_NSIS_PATTERNS: List<String> = listOf(
         "VCDS-64.exe",
+        "VCDS-*-64.exe",
         "VCDS-ARM.exe",
+        "VCDS-*-ARM.exe",
         "DPInst.EXE",
         "DPInst.exe",
         "DPInst64.exe",
@@ -43,25 +50,53 @@ object NsisPackageExtractor {
         WineRuntimeUtils.isHelperExeName(fileName)
 
     fun hasWin32TargetInSevenZipListing(listingStdout: String): Boolean =
-        listingStdout.lineSequence().any { line ->
-            WIN32_BIN_LINE_REGEX.containsMatchIn(line.trim())
+        listingStdout.lineSequence().any { raw ->
+            val line = raw.trim()
+            val lower = line.lowercase(Locale.US)
+            if (lower.contains("installer") ||
+                lower.contains("setup") ||
+                lower.contains("uninst") ||
+                lower.contains("loader") ||
+                lower.endsWith("-64.exe") ||
+                lower.endsWith("-arm.exe")
+            ) {
+                return@any false
+            }
+            WIN32_BIN_LINE_REGEX.containsMatchIn(line)
         }
 
     fun finalizeExtractedAppDir(
         appDir: File,
         onLog: (String) -> Unit,
     ): Boolean {
-        val win32Split = WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS-32.exe")
-        val targetExe = File(appDir, "VCDS.exe")
+        val splitPair = appDir.listFiles()?.firstNotNullOfOrNull { entry ->
+            if (!entry.isFile) return@firstNotNullOfOrNull null
+            val m = SPLIT_32_REGEX.matchEntire(entry.name) ?: return@firstNotNullOfOrNull null
+            val stem = m.groupValues[1]
+            if (stem.equals("VCDS-64", ignoreCase = true) || stem.equals("VCDS-ARM", ignoreCase = true)) {
+                return@firstNotNullOfOrNull null
+            }
+            entry to "${stem}.exe"
+        }
+        val targetExe: File
 
-        if (win32Split != null && win32Split.isFile) {
-            deleteConflictingPrimaryBinaries(appDir, keep = win32Split)
+        if (splitPair != null) {
+            val (win32Split, targetName) = splitPair
+            targetExe = File(appDir, targetName)
+            deleteConflictingPrimaryBinaries(appDir, keep = win32Split, targetBaseName = targetName)
             if (!win32Split.renameTo(targetExe)) {
                 win32Split.copyTo(targetExe, overwrite = true)
                 win32Split.delete()
             }
         } else {
             val singleArchExe = WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exe")
+                ?: appDir.listFiles()
+                    ?.filter { entry ->
+                        entry.isFile &&
+                            !WineRuntimeUtils.isExcludedFromAppDiscovery(entry.name) &&
+                            LOCALIZED_PRIMARY_REGEX.matches(entry.name)
+                    }
+                    ?.maxByOrNull { WineRuntimeUtils.primaryExeRank(it) }
             if (singleArchExe == null || !singleArchExe.isFile) {
                 onLog("[installer] ERROR: 32-bit target executable not found after extraction in ${appDir.absolutePath}")
                 return false
@@ -71,7 +106,13 @@ object NsisPackageExtractor {
                 onLog("[installer] ERROR: ${singleArchExe.name} is not a valid 32-bit Windows executable")
                 return false
             }
-            deleteConflictingPrimaryBinaries(appDir, keep = singleArchExe)
+            val targetName = if (singleArchExe.name.equals("VCDS.exe", ignoreCase = true)) {
+                "VCDS.exe"
+            } else {
+                singleArchExe.name
+            }
+            targetExe = File(appDir, targetName)
+            deleteConflictingPrimaryBinaries(appDir, keep = singleArchExe, targetBaseName = targetName)
             if (singleArchExe.name != targetExe.name) {
                 if (!singleArchExe.renameTo(targetExe)) {
                     singleArchExe.copyTo(targetExe, overwrite = true)
@@ -90,19 +131,29 @@ object NsisPackageExtractor {
         }
 
         val parsed = PeHeaderParser.parseEntryPage(targetExe)
-        val archLabel = if (parsed?.is64Bit == true) "64-bit" else "32-bit"
+        val archLabel = when (parsed?.is64Bit) {
+            true -> "64-bit"
+            false -> "32-bit"
+            null -> "unknown"
+        }
         onLog("[installer] Prepared ${targetExe.name} ($archLabel, ${targetExe.length()} bytes) in ${appDir.absolutePath}")
         return targetExe.isFile && parsed?.is64Bit == false
     }
 
-    private fun deleteConflictingPrimaryBinaries(appDir: File, keep: File? = null) {
+    private fun deleteConflictingPrimaryBinaries(
+        appDir: File,
+        keep: File? = null,
+        targetBaseName: String = "VCDS.exe",
+    ) {
         val keepPath = keep?.absolutePath
         appDir.listFiles()?.forEach { entry ->
             if (!entry.isFile || entry.absolutePath == keepPath) return@forEach
             if (
                 entry.name.equals("VCDS.exe", ignoreCase = true) ||
                 entry.name.equals("VCDS.exeL", ignoreCase = true) ||
-                entry.name.equals("VCDS-32.exe", ignoreCase = true)
+                entry.name.equals("VCDS-32.exe", ignoreCase = true) ||
+                entry.name.equals(targetBaseName, ignoreCase = true) ||
+                SPLIT_32_REGEX.matches(entry.name)
             ) {
                 entry.delete()
             }
@@ -122,7 +173,11 @@ object NsisPackageExtractor {
         )
         appDir.listFiles()?.forEach { entry ->
             val lower = entry.name.lowercase(Locale.US)
-            if (lower in exactRemovals || lower.startsWith("rt-usb64.") || lower.startsWith("rtus64.")) {
+            if (lower in exactRemovals ||
+                lower.startsWith("rt-usb64.") ||
+                lower.startsWith("rtus64.") ||
+                (lower.startsWith("vcds-") && (lower.endsWith("-64.exe") || lower.endsWith("-arm.exe")))
+            ) {
                 if (entry.isDirectory) {
                     entry.deleteRecursively()
                 } else {
@@ -162,8 +217,7 @@ object NsisPackageExtractor {
             return NsisExtractOutcome.NOT_NSIS_32BIT_APP
         }
 
-        val engine = RuntimeEngineRegistry.forSettings(settings)
-        val appDir = engine.appDir(context, settings).apply { mkdirs() }
+        val appDir = BionicRuntimeBootstrapper.resolveRossTechAppDir(context, settings).apply { mkdirs() }
         val stageDir = File(appDir, ".vagwine-nsis-stage")
         stageDir.deleteRecursively()
         stageDir.mkdirs()
@@ -202,10 +256,21 @@ object NsisPackageExtractor {
 
             // Locate 32-bit binary either at stage root or inside a nested subfolder (up to depth 3).
             val sourceRoot = findExtractedBinaryDir(stageDir) ?: run {
+                val has64BitOnly = stageDir.walkTopDown().maxDepth(3).any { entry ->
+                    entry.isFile &&
+                        !WineRuntimeUtils.isExcludedFromAppDiscovery(entry.name) &&
+                        LOCALIZED_PRIMARY_REGEX.matches(entry.name) &&
+                        PeHeaderParser.parseEntryPage(entry)?.is64Bit == true
+                }
+                if (has64BitOnly) {
+                    onLog("[installer] Package appears to be 64-bit-only; running via Wine installer")
+                    return NsisExtractOutcome.NOT_NSIS_32BIT_APP
+                }
                 onLog("[installer] ERROR: Valid 32-bit executable not found in extracted package")
                 return NsisExtractOutcome.EXTRACTION_FAILED
             }
             cleanupUnusedDriverAndArchFiles(sourceRoot)
+            WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, onLog)
             WineRuntimeUtils.clearFtdiBackupMarkers(appDir)
             WineRuntimeUtils.cleanInstalledAppFiles(
                 appDir = appDir,
@@ -237,14 +302,23 @@ object NsisPackageExtractor {
         candidateDirs.add(stageDir)
         stageDir.walkTopDown().maxDepth(3).filter { it.isDirectory }.forEach { candidateDirs.add(it) }
         for (dir in candidateDirs) {
-            val split32 = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS-32.exe")
-            if (split32 != null && split32.isFile && PeHeaderParser.parseEntryPage(split32)?.is64Bit == false) {
-                return dir
+            val split32 = dir.listFiles()?.firstOrNull { entry ->
+                entry.isFile &&
+                    SPLIT_32_REGEX.matches(entry.name) &&
+                    PeHeaderParser.parseEntryPage(entry)?.is64Bit == false
             }
+            if (split32 != null) return dir
             val plain = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exe")
             if (plain != null && plain.isFile && PeHeaderParser.parseEntryPage(plain)?.is64Bit == false) {
                 return dir
             }
+            val localized = dir.listFiles()?.firstOrNull { entry ->
+                entry.isFile &&
+                    !WineRuntimeUtils.isExcludedFromAppDiscovery(entry.name) &&
+                    LOCALIZED_PRIMARY_REGEX.matches(entry.name) &&
+                    PeHeaderParser.parseEntryPage(entry)?.is64Bit == false
+            }
+            if (localized != null) return dir
         }
         return null
     }

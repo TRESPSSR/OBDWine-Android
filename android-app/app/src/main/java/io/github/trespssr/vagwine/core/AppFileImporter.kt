@@ -128,8 +128,9 @@ class AppFileImporter {
         var tmpFile: File? = null
         try {
             val engine = RuntimeEngineRegistry.forSettings(settings)
+            val prefixDir = engine.winePrefixDir(context, settings)
             val targetDir = engine.appDir(context, settings).apply { mkdirs() }
-            WineRuntimeUtils.clearFtdiBackupMarkers(targetDir)
+            WineRuntimeUtils.restoreOrphanedFtdiBackups(targetDir, onLog)
 
             if (lower.endsWith(".zip") || lower.endsWith(".7z")) {
                 val archiveStage = File(context.cacheDir, "vagwine-helper-stage").apply {
@@ -155,26 +156,52 @@ class AppFileImporter {
                         extract7zSafely(context, settings, stagedArchive, extractRoot, onLog)
                     }
                     if (!extractedOk) return@withContext null
-                    val helperSourceDir = findHelperRootDir(extractRoot) ?: extractRoot
-                    val copied = copyLocalTree(helperSourceDir, targetDir)
-                    val resolved = WineRuntimeUtils.findSerialHelperExe(targetDir)
-                        ?: WineRuntimeUtils.findHidHelperExe(engine.winePrefixDir(context, settings), targetDir)
-                        ?: targetDir.listFiles()?.firstOrNull {
-                            it.isFile && WineRuntimeUtils.isHelperExeName(it.name)
+                    val helperSourceDir = findHelperRootDir(extractRoot)
+                    if (helperSourceDir != null) {
+                        val copied = copyLocalTree(helperSourceDir, targetDir)
+                        val resolved = WineRuntimeUtils.findSerialHelperExe(targetDir)
+                            ?: WineRuntimeUtils.findHidHelperExe(prefixDir, targetDir)
+                            ?: targetDir.listFiles()?.firstOrNull {
+                                it.isFile && WineRuntimeUtils.isHelperExeName(it.name)
+                            }
+                        if (copied == 0 || resolved == null) {
+                            onLog("No helper executable found inside $displayName")
+                            return@withContext null
                         }
-                    if (copied == 0 || resolved == null) {
-                        onLog("No helper executable found inside $displayName")
-                        return@withContext null
+                        onLog("Extracted $copied helper file(s) from $displayName -> ${resolved.name}")
+                        return@withContext resolved
                     }
-                    onLog("Extracted $copied helper file(s) from $displayName -> ${resolved.name}")
-                    return@withContext resolved
+
+                    val appSourceDir = findPrimaryAppRootDir(extractRoot)
+                    if (appSourceDir != null) {
+                        val stem = sanitizeDirStem(safeName)
+                        val portableDir = File(prefixDir, "drive_c/Apps/$stem").apply { mkdirs() }
+                        val copied = copyLocalTree(appSourceDir, portableDir)
+                        val resolvedApp = WineRuntimeUtils.findPrimaryExeInDir(portableDir)
+                        if (copied > 0 && resolvedApp != null) {
+                            onLog("Extracted $copied app file(s) from $displayName -> ${resolvedApp.absolutePath}")
+                            return@withContext resolvedApp
+                        }
+                    }
+
+                    onLog("No helper or diagnostic executable found inside $displayName")
+                    return@withContext null
                 } finally {
                     archiveStage.deleteRecursively()
                 }
             }
 
-            val dstFile = File(targetDir, safeName)
-            val staging = File(targetDir, ".$safeName.vagtmp").also { tmpFile = it }
+            val isHelper = WineRuntimeUtils.isHelperExeName(safeName)
+            val existingPrimary = WineRuntimeUtils.findPrimaryExeInDir(targetDir)
+            val destDir = if (!isHelper && lower.endsWith(".exe") && existingPrimary != null &&
+                !existingPrimary.name.equals(safeName, ignoreCase = true)
+            ) {
+                File(prefixDir, "drive_c/Apps/${sanitizeDirStem(safeName)}").apply { mkdirs() }
+            } else {
+                targetDir
+            }
+            val dstFile = File(destDir, safeName)
+            val staging = File(destDir, ".$safeName.vagtmp").also { tmpFile = it }
             openUriInputStream(context, fileUri)?.use { input ->
                 staging.outputStream().use { output -> input.copyTo(output) }
             } ?: run {
@@ -192,7 +219,7 @@ class AppFileImporter {
             if (lower.endsWith(".exe")) {
                 runCatching { Os.chmod(dstFile.absolutePath, 0b111_101_101) }
             }
-            onLog("Imported ${dstFile.name} (${dstFile.length()} bytes) into ${targetDir.absolutePath}")
+            onLog("Imported ${dstFile.name} (${dstFile.length()} bytes) into ${destDir.absolutePath}")
             dstFile
         } catch (t: Throwable) {
             onLog("Import failed ($displayName): ${t.message}")
@@ -205,10 +232,16 @@ class AppFileImporter {
     private fun extractZipSafely(archive: File, destDir: File, onLog: (String) -> Unit): Boolean {
         val rootCanon = destDir.canonicalPath
         val buf = ByteArray(16 * 1024)
+        val maxEntries = 20_000
+        val maxTotalBytes = 2L * 1024L * 1024L * 1024L
         var count = 0
+        var totalBytes = 0L
         ZipInputStream(FileInputStream(archive)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
+                if (count >= maxEntries) {
+                    throw SecurityException("ZIP archive exceeds maximum entry limit ($maxEntries)")
+                }
                 val raw = entry.name.replace('\\', '/')
                 if (raw.startsWith("/") || raw.contains("..") || raw.startsWith("__MACOSX/")) {
                     zis.closeEntry()
@@ -226,6 +259,10 @@ class AppFileImporter {
                     outFile.outputStream().use { os ->
                         var n: Int
                         while (zis.read(buf).also { n = it } > 0) {
+                            totalBytes += n
+                            if (totalBytes > maxTotalBytes) {
+                                throw SecurityException("ZIP archive exceeds maximum extracted size (2 GiB)")
+                            }
                             os.write(buf, 0, n)
                         }
                     }
@@ -254,7 +291,7 @@ class AppFileImporter {
             return false
         }
         val pb = ProcessBuilder(
-            listOf(sevenZipBin.absolutePath, "x", "-y", "-snl", "-o${destDir.absolutePath}", archive.absolutePath),
+            listOf(sevenZipBin.absolutePath, "x", "-y", "-o${destDir.absolutePath}", archive.absolutePath),
         ).apply {
             directory(destDir)
             val libDir = File(wineDir, "lib").absolutePath
@@ -281,6 +318,17 @@ class AppFileImporter {
             } == true
         }
 
+    private fun findPrimaryAppRootDir(extractRoot: File): File? =
+        extractRoot.walkTopDown().maxDepth(3).firstOrNull { dir ->
+            dir.isDirectory && WineRuntimeUtils.findPrimaryExeInDir(dir) != null
+        }
+
+    private fun sanitizeDirStem(fileName: String): String {
+        val stem = fileName.substringBeforeLast('.', fileName)
+        val cleaned = stem.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_', '.')
+        return cleaned.ifBlank { "PortableApp" }.take(48)
+    }
+
     suspend fun importRootfsTarball(
         context: Context,
         fileUri: Uri,
@@ -289,7 +337,8 @@ class AppFileImporter {
     ): Boolean = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(context, fileUri) ?: "runtime-archive.tar.xz"
         val safeName = sanitizeFileName(displayName, "runtime-archive.tar.xz")
-        val stageFile = File(context.cacheDir, safeName)
+        val stageDir = File(context.cacheDir, "vagwine-runtime-import").apply { mkdirs() }
+        val stageFile = File(stageDir, safeName)
         stageFile.delete()
         try {
             onLog("Copying archive $displayName to cache...")

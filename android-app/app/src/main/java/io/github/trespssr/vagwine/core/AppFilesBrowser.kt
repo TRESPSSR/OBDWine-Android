@@ -35,10 +35,11 @@ object AppFilesBrowser {
 
     private val PROTECTED_EXTENSIONS = setOf(
         "exe", "exel", "dll", "sys", "so", "nls", "ttf", "otf", "xz", "gz", "tar", "reg",
+        "rod", "clb", "lbl", "dat", "cfg", "idx",
     )
 
     private val PROTECTED_PATH_SEGMENTS = setOf(
-        "bionic-wine", "wine-tmp", "vagwine-shims", "dosdevices", "windows", "dl-cache",
+        "bionic-wine", "wine-tmp", "vagwine-shims", "dosdevices", "windows", "dl-cache", "xkb",
     )
 
     fun resolveSandboxRoot(context: Context): File = context.filesDir.canonicalFile
@@ -220,8 +221,38 @@ object AppFilesBrowser {
         return try {
             utf8Decoder.decode(ByteBuffer.wrap(utf8Candidate)).toString()
         } catch (_: Throwable) {
-            Charset.forName("windows-1251").decode(ByteBuffer.wrap(bytes)).toString()
+            val charsetName = if (looksLikeCp1251(bytes)) "windows-1251" else "windows-1252"
+            Charset.forName(charsetName).decode(ByteBuffer.wrap(bytes)).toString()
         }
+    }
+
+    private fun looksLikeCp1251(bytes: ByteArray): Boolean {
+        var cyrillicPairs = 0
+        var isolatedHigh = 0
+        var i = 0
+        while (i < bytes.size) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b in 0xC0..0xFF) {
+                var runLen = 1
+                var j = i + 1
+                while (j < bytes.size && (bytes[j].toInt() and 0xFF) in 0xC0..0xFF) {
+                    runLen++
+                    j++
+                }
+                if (runLen >= 2) {
+                    cyrillicPairs += runLen - 1
+                } else {
+                    isolatedHigh++
+                }
+                i = j
+            } else {
+                if (b in 0x80..0xBF) {
+                    isolatedHigh++
+                }
+                i++
+            }
+        }
+        return cyrillicPairs >= 2 && cyrillicPairs >= isolatedHigh
     }
 
     fun formatFileSize(bytes: Long): String = WineRuntimeUtils.formatFileSize(bytes)

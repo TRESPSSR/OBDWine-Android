@@ -9,6 +9,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -19,6 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 object UsbPermissionHelper {
     const val ACTION_USB_PERMISSION = "io.github.trespssr.vagwine.USB_PERMISSION"
+    private val inFlight = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
 
     suspend fun ensurePermission(context: Context, device: UsbDevice): Boolean {
         val appContext = context.applicationContext
@@ -26,6 +28,11 @@ object UsbPermissionHelper {
         if (manager.hasPermission(device)) return true
 
         val deferred = CompletableDeferred<Boolean>()
+        val existing = inFlight.putIfAbsent(device.deviceId, deferred)
+        if (existing != null) {
+            return withTimeoutOrNull(20_000L) { existing.await() } ?: manager.hasPermission(device)
+        }
+
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
@@ -35,7 +42,7 @@ object UsbPermissionHelper {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
                 }
-                if (target != null && target.deviceId != device.deviceId) return
+                if (target == null || target.deviceId != device.deviceId) return
                 val extraGranted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                 val granted = extraGranted && manager.hasPermission(device)
                 deferred.complete(granted)
@@ -54,13 +61,17 @@ object UsbPermissionHelper {
             appContext,
             receiver,
             IntentFilter(ACTION_USB_PERMISSION),
-            ContextCompat.RECEIVER_EXPORTED,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         return coroutineScope {
             val pollJob = launch(Dispatchers.IO) {
                 while (isActive && !deferred.isCompleted) {
                     if (manager.hasPermission(device)) {
                         deferred.complete(true)
+                        break
+                    }
+                    if (manager.deviceList.values.none { it.deviceId == device.deviceId }) {
+                        deferred.complete(false)
                         break
                     }
                     delay(300L)
@@ -72,6 +83,10 @@ object UsbPermissionHelper {
             } finally {
                 pollJob.cancel()
                 runCatching { appContext.unregisterReceiver(receiver) }
+                inFlight.remove(device.deviceId, deferred)
+                if (!deferred.isCompleted) {
+                    deferred.complete(manager.hasPermission(device))
+                }
             }
         }
     }

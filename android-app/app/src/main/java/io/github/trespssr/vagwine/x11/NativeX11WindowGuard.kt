@@ -65,14 +65,18 @@ internal object X11TransientStacking {
 
         for (i in order.indices) {
             var d = 0
+            val visited = mutableListOf(order[i].win)
             var curOwner = order[i].transientFor
-            val selfWin = order[i].win
-            while (curOwner != 0L && curOwner != selfWin && d < MAX_CHAIN_DEPTH) {
+            while (curOwner != 0L && d < MAX_CHAIN_DEPTH) {
+                if (curOwner in visited) {
+                    d = 0
+                    break
+                }
                 val ownerIdx = order.indexOfFirst { it.win == curOwner }
                 if (ownerIdx < 0) break
+                visited += curOwner
                 d++
                 curOwner = order[ownerIdx].transientFor
-                if (curOwner == selfWin) break
             }
             depths[i] = d
             if (d > maxDepth) maxDepth = d

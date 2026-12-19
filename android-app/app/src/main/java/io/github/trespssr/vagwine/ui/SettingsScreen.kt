@@ -56,7 +56,9 @@ import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
+import io.github.trespssr.vagwine.model.SessionStatus
 import io.github.trespssr.vagwine.model.WallpaperMode
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -74,6 +76,7 @@ fun SettingsScreen(
     onPickCustomWallpaper: () -> Unit,
     onPickInstallerExe: () -> Unit,
     onPickLoaderExe: () -> Unit,
+    onSelectTargetExe: (String) -> Unit,
     onConvertTo32Bit: () -> Unit,
     onCleanupCaches: () -> Unit,
     onResetAppFiles: () -> Unit,
@@ -108,7 +111,8 @@ fun SettingsScreen(
     val bootstrapping = session.bootstrapProgress != null
     val canEditFiles = runtimeReady && !session.isBusy && !bootstrapping
     val needs32BitWarning = install.primaryExeIs64Bit &&
-        (install.hasSerialHelper || install.hasHidHelper || settings.launchMode != LaunchMode.DIRECT_EXE)
+        (install.hasSerialHelper || install.hasHidHelper ||
+            settings.launchMode == LaunchMode.SERIAL_HELPER || settings.launchMode == LaunchMode.HID_HELPER)
 
     Column(
         modifier = Modifier
@@ -217,7 +221,15 @@ fun SettingsScreen(
                 )
                 val swSummary = if (install.hasAnyExecutable) {
                     val parts = buildList {
-                        if (install.hasPrimaryExe) add(stringResource(R.string.step2_bin_primary_exe, archTag))
+                        if (install.hasPrimaryExe) {
+                            add(
+                                if (install.primaryExeName.isNotBlank()) {
+                                    "${install.primaryExeName} ($archTag)"
+                                } else {
+                                    stringResource(R.string.step2_bin_primary_exe, archTag)
+                                },
+                            )
+                        }
                         if (install.hasBackupExe) add(stringResource(R.string.step2_bin_backup_exe, archTag))
                         if (install.hasSerialHelper) add(stringResource(R.string.step2_bin_serial_helper))
                         if (install.hasHidHelper) add(stringResource(R.string.step2_bin_hid_helper))
@@ -231,6 +243,35 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                if (session.status == SessionStatus.ERROR && session.statusMessage.isNotBlank()) {
+                    Text(
+                        text = session.statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                if (install.installedExePaths.size > 1) {
+                    Text(
+                        text = stringResource(R.string.settings_active_exe_title),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        install.installedExePaths.forEach { exePath ->
+                            FilterChip(
+                                selected = exePath == install.primaryExePath,
+                                onClick = { onSelectTargetExe(exePath) },
+                                enabled = canEditFiles,
+                                label = { Text(File(exePath).name, maxLines = 1, softWrap = false) },
+                            )
+                        }
+                    }
+                }
 
                 if (needs32BitWarning && install.bundledInstallerPath.isNotBlank()) {
                     Button(
@@ -295,6 +336,13 @@ fun SettingsScreen(
                         text = prog,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (session.status == SessionStatus.ERROR && session.statusMessage.isNotBlank()) {
+                    Text(
+                        text = session.statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
                 Button(

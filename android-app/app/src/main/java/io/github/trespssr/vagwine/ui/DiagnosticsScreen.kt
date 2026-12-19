@@ -55,6 +55,7 @@ import io.github.trespssr.vagwine.core.BrowserFileEntry
 import io.github.trespssr.vagwine.core.QuickFolder
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.SessionState
+import io.github.trespssr.vagwine.model.SessionStatus
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,6 +75,7 @@ fun DiagnosticsScreen(
     onShareFile: (File) -> Unit,
     onSaveFile: (File) -> Unit,
     onDeleteFile: (File) -> Boolean,
+    onSelectTargetExe: (String) -> Unit,
 ) {
     var modeTab by rememberSaveable { mutableIntStateOf(0) }
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
@@ -116,6 +118,7 @@ fun DiagnosticsScreen(
                 onShareFile = onShareFile,
                 onSaveFile = onSaveFile,
                 onDeleteFile = onDeleteFile,
+                onSelectTargetExe = onSelectTargetExe,
             )
         }
     }
@@ -155,7 +158,7 @@ private fun SessionLogView(
         ) {
             Button(
                 onClick = onRunProbe,
-                enabled = !session.isBusy && session.nonRootRuntimeReady,
+                enabled = !session.isBusy && session.nonRootRuntimeReady && session.bootstrapProgress == null,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Text(stringResource(R.string.diag_run_check), maxLines = 1, softWrap = false)
@@ -181,6 +184,14 @@ private fun SessionLogView(
             ) {
                 Text(stringResource(R.string.diag_clear), maxLines = 1, softWrap = false)
             }
+        }
+
+        if (session.status == SessionStatus.ERROR && session.statusMessage.isNotBlank()) {
+            Text(
+                text = session.statusMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
 
         if (session.probeStages.isNotEmpty()) {
@@ -278,16 +289,19 @@ private fun FilesBrowserView(
     onShareFile: (File) -> Unit,
     onSaveFile: (File) -> Unit,
     onDeleteFile: (File) -> Boolean,
+    onSelectTargetExe: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var selectedQuick by remember { mutableStateOf<QuickFolder?>(QuickFolder.VCDS_LOGS) }
-    var currentDir by remember { mutableStateOf<File?>(null) }
+    var selectedQuickId by rememberSaveable { mutableStateOf<String?>(QuickFolder.VCDS_LOGS.id) }
+    var currentDirPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedQuick = selectedQuickId?.let { id -> QuickFolder.entries.firstOrNull { it.id == id } }
+    val currentDir = currentDirPath?.let(::File)
     var refreshNonce by remember { mutableIntStateOf(0) }
     var dirState by remember { mutableStateOf(BrowserDirState()) }
     var viewingFile by remember { mutableStateOf<File?>(null) }
     var deletingFile by remember { mutableStateOf<File?>(null) }
 
-    LaunchedEffect(selectedQuick, currentDir?.absolutePath, refreshNonce) {
+    LaunchedEffect(selectedQuickId, currentDirPath, refreshNonce) {
         dirState = dirState.copy(loading = true)
         val loaded = withContext(Dispatchers.IO) {
             val targetDir = currentDir ?: resolveQuickFolder(selectedQuick ?: QuickFolder.VCDS_LOGS)
@@ -304,7 +318,7 @@ private fun FilesBrowserView(
                 loading = false,
             )
         }
-        currentDir = loaded.dir
+        currentDirPath = loaded.dir?.absolutePath
         dirState = loaded
     }
 
@@ -332,8 +346,8 @@ private fun FilesBrowserView(
                 FilterChip(
                     selected = selectedQuick == folder,
                     onClick = {
-                        selectedQuick = folder
-                        currentDir = null
+                        selectedQuickId = folder.id
+                        currentDirPath = null
                         refreshNonce++
                     },
                     label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
@@ -358,8 +372,8 @@ private fun FilesBrowserView(
                 onClick = {
                     val parent = dirState.dir?.parentFile
                     if (parent != null && dirState.canUp) {
-                        selectedQuick = null
-                        currentDir = parent
+                        selectedQuickId = null
+                        currentDirPath = parent.absolutePath
                         refreshNonce++
                     }
                 },
@@ -406,13 +420,20 @@ private fun FilesBrowserView(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(dirState.entries, key = { it.file.absolutePath }) { entry ->
+                    val lowerPath = entry.file.absolutePath.replace('\\', '/').lowercase(Locale.ROOT)
+                    val ext = entry.file.extension.lowercase(Locale.ROOT)
+                    val canSetAsLaunchApp = !entry.isDirectory &&
+                        (ext == "exe" || ext == "exel") &&
+                        lowerPath.contains("/wine-prefix/drive_c/") &&
+                        !lowerPath.contains("/wine-prefix/drive_c/windows/")
                     FileEntryRow(
                         entry = entry,
                         formattedDate = dateFmt.format(Date(entry.lastModifiedMs)),
+                        canSetAsLaunchApp = canSetAsLaunchApp,
                         onOpen = {
                             if (entry.isDirectory) {
-                                selectedQuick = null
-                                currentDir = entry.file
+                                selectedQuickId = null
+                                currentDirPath = entry.file.absolutePath
                                 refreshNonce++
                             } else if (entry.isViewableText) {
                                 viewingFile = entry.file
@@ -420,6 +441,7 @@ private fun FilesBrowserView(
                                 onShareFile(entry.file)
                             }
                         },
+                        onSetLaunchApp = { onSelectTargetExe(entry.file.absolutePath) },
                         onShare = { onShareFile(entry.file) },
                         onSave = { onSaveFile(entry.file) },
                         onDelete = { deletingFile = entry.file },
@@ -527,7 +549,9 @@ private fun FilesBrowserView(
 private fun FileEntryRow(
     entry: BrowserFileEntry,
     formattedDate: String,
+    canSetAsLaunchApp: Boolean,
     onOpen: () -> Unit,
+    onSetLaunchApp: () -> Unit,
     onShare: () -> Unit,
     onSave: () -> Unit,
     onDelete: () -> Unit,
@@ -573,6 +597,14 @@ private fun FileEntryRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    if (canSetAsLaunchApp) {
+                        OutlinedButton(
+                            onClick = onSetLaunchApp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(stringResource(R.string.files_set_launch_app), maxLines = 1, softWrap = false)
+                        }
+                    }
                     if (entry.isViewableText) {
                         OutlinedButton(
                             onClick = onOpen,

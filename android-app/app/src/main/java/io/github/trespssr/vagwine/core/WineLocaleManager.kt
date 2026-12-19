@@ -14,6 +14,7 @@ data class ResolvedLocale(
 object WineLocaleManager {
     private val CYRILLIC_CHAR_REGEX = Regex("[\\u0400-\\u04FF]")
     private val RUS_TOKEN_REGEX = Regex("(?:^|[\\s._-])rus(?:$|[\\s._-])", RegexOption.IGNORE_CASE)
+    private val VASYA_TOKEN_REGEX = Regex("(?:^|[\\s._-])vasya(?:$|[\\s._-])", RegexOption.IGNORE_CASE)
 
     private const val SECTION_CODEPAGE = "System\\\\ControlSet001\\\\Control\\\\Nls\\\\Codepage"
     private const val SECTION_LANGUAGE = "System\\\\ControlSet001\\\\Control\\\\Nls\\\\Language"
@@ -208,7 +209,9 @@ object WineLocaleManager {
     }
 
     private fun containsCyrillicOrRusMarker(name: String): Boolean =
-        CYRILLIC_CHAR_REGEX.containsMatchIn(name) || RUS_TOKEN_REGEX.containsMatchIn(name)
+        CYRILLIC_CHAR_REGEX.containsMatchIn(name) ||
+            RUS_TOKEN_REGEX.containsMatchIn(name) ||
+            VASYA_TOKEN_REGEX.containsMatchIn(name)
 
     private fun extractSectionName(line: String): String? {
         if (!line.startsWith("[")) return null

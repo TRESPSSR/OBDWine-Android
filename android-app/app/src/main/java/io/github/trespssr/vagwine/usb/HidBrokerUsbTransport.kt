@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class HidBrokerUsbTransport {
     private val lifecycleLock = Any()
     private val usbIoLock = Any()
+    private val clientFdLock = Any()
     private val running = AtomicBoolean(false)
     private val readerGen = AtomicInteger(0)
     private val keepaliveGen = AtomicInteger(0)
@@ -185,10 +186,12 @@ class HidBrokerUsbTransport {
         onLog("USB HID device detached; keeping socket bridge alive for replug")
     }
 
-    private fun joinThreadQuietly(t: Thread?) {
+    fun currentDeviceId(): Int? = synchronized(usbIoLock) { currentDevice?.deviceId }
+
+    private fun joinThreadQuietly(t: Thread?, timeoutMs: Long = 2_200L) {
         if (t != null && t !== Thread.currentThread() && t.isAlive) {
             runCatching { t.interrupt() }
-            runCatching { t.join(400L) }
+            runCatching { t.join(timeoutMs) }
         }
     }
 
@@ -405,7 +408,9 @@ class HidBrokerUsbTransport {
     private fun forwardInputReport(payload: ByteArray) {
         val frame = HidBrokerProtocol.encodeDataFrame(payload)
         for (clientFd in dataClientFds) {
-            val written = NativePty.writeAll(clientFd, frame, 0, frame.size)
+            val written = synchronized(clientFdLock) {
+                if (clientFd !in allClientFds) -1 else NativePty.writeAll(clientFd, frame, 0, frame.size)
+            }
             if (written < 0) {
                 closeClient(clientFd)
             }
@@ -596,18 +601,14 @@ class HidBrokerUsbTransport {
                 var totalSent = 0
                 while (totalSent < payload.size) {
                     val chunk = minOf(payload.size - totalSent, maxPkt)
-                    var n = conn.bulkTransfer(outEndpoint, payload, totalSent, chunk, 1000)
-                    if (n < 0 && running.get()) {
-                        runCatching { Thread.sleep(10) }
-                        n = conn.bulkTransfer(outEndpoint, payload, totalSent, chunk, 1000)
-                    }
+                    val n = conn.bulkTransfer(outEndpoint, payload, totalSent, chunk, 1000)
                     if (n < 0) {
-                        return@synchronized if (totalSent > 0) totalSent else -5
+                        return@synchronized -5
                     }
                     totalSent += n
                     if (n < chunk) break
                 }
-                totalSent
+                if (totalSent < payload.size) -5 else totalSent
             } else {
                 val reportId = UsbDescriptorHelper.normalizeControlOutReportId(payload, rdescMeta.usesReportIds)
                 conn.controlTransfer(0x21, 0x09, 0x0200 or reportId, intf.id, payload, payload.size, 1000)
@@ -687,9 +688,11 @@ class HidBrokerUsbTransport {
     }
 
     private fun closeClient(fd: Int) {
-        dataClientFds.remove(fd)
-        if (allClientFds.remove(fd)) {
-            NativePty.closeFd(fd)
+        synchronized(clientFdLock) {
+            dataClientFds.remove(fd)
+            if (allClientFds.remove(fd)) {
+                NativePty.closeFd(fd)
+            }
         }
     }
 

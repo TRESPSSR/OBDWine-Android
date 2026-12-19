@@ -128,7 +128,7 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeOpenPty(
         fcntl(master, F_SETFL, flags | O_NONBLOCK);
     }
 
-    chmod(slave_path, 0666);
+    chmod(slave_path, 0600);
 
     jclass strCls = (*env)->FindClass(env, "java/lang/String");
     jobjectArray result = strCls ? (*env)->NewObjectArray(env, 3, strCls, NULL) : NULL;
@@ -235,6 +235,12 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativePollRead(
     if (pr == 0) {
         return 0;
     }
+    if ((pfd.revents & (POLLERR | POLLNVAL)) != 0) {
+        return -EIO;
+    }
+    if ((pfd.revents & POLLHUP) != 0 && (pfd.revents & POLLIN) == 0) {
+        return -EIO;
+    }
 
     jbyte tmp[4096];
     size_t max_read = (size_t)cap < sizeof(tmp) ? (size_t)cap : sizeof(tmp);
@@ -287,6 +293,10 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWrite(
                     if (total == 0) total = -errno;
                     break;
                 }
+                if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                    if (total == 0) total = -EIO;
+                    break;
+                }
                 continue;
             }
             if (total == 0) total = -errno;
@@ -306,6 +316,15 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeClosePty(
     (void)clazz;
     if (master_fd >= 0) close(master_fd);
     if (slave_fd >= 0) close(slave_fd);
+}
+
+JNIEXPORT void JNICALL
+Java_io_github_trespssr_vagwine_usb_NativePty_nativeFlushPty(
+    JNIEnv *env, jclass clazz, jint master_fd, jint slave_fd) {
+    (void)env;
+    (void)clazz;
+    if (master_fd >= 0) tcflush(master_fd, TCIOFLUSH);
+    if (slave_fd >= 0) tcflush(slave_fd, TCIOFLUSH);
 }
 
 JNIEXPORT jint JNICALL
@@ -340,7 +359,7 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeBindUnixServer(
         (*env)->ReleaseStringUTFChars(env, socket_path, path);
         return err;
     }
-    chmod(path, 0666);
+    chmod(path, 0600);
 
     if (listen(fd, 8) != 0) {
         int err = -errno;
@@ -368,6 +387,9 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeAcceptUnixClient(
     }
     if (pr == 0) {
         return -EAGAIN;
+    }
+    if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+        return -EBADF;
     }
 
     int client = accept4(server_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -411,6 +433,14 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
             total = -ETIMEDOUT;
             break;
         }
+        if ((pfd.revents & (POLLERR | POLLNVAL)) != 0) {
+            total = -EIO;
+            break;
+        }
+        if ((pfd.revents & POLLHUP) != 0 && (pfd.revents & POLLIN) == 0) {
+            total = (total == 0) ? 0 : -ECONNRESET;
+            break;
+        }
         ssize_t n = read(fd, dst + offset + total, (size_t)(length - total));
         if (n < 0) {
             if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
@@ -428,7 +458,7 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
         total += (int)n;
     }
 
-    (*env)->ReleaseByteArrayElements(env, buffer, dst, 0);
+    (*env)->ReleaseByteArrayElements(env, buffer, dst, total > 0 ? 0 : JNI_ABORT);
     return total;
 }
 
@@ -466,6 +496,10 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWriteAll(
                 int pr = poll(&pfd, 1, rem);
                 if (pr < 0 && errno != EINTR) {
                     total = -errno;
+                    break;
+                }
+                if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                    total = -EPIPE;
                     break;
                 }
                 continue;

@@ -290,6 +290,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onPickCustomWallpaper = { launchPicker(LocalPickerKind.WALLPAPER_IMAGE) },
                 onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
                 onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
+                onSelectTargetExe = viewModel::setCustomTargetExe,
                 onConvertTo32Bit = onSwitch32Bit,
                 onCleanupCaches = viewModel::cleanupStorageCaches,
                 onResetAppFiles = viewModel::cleanInstalledAppFiles,
@@ -324,6 +325,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onShareFile = viewModel::shareFile,
                 onSaveFile = { file -> launchSaveBrowserFile(file) },
                 onDeleteFile = viewModel::deleteReportFile,
+                onSelectTargetExe = viewModel::setCustomTargetExe,
             )
         }
     }

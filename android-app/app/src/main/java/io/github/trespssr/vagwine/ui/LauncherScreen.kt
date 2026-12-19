@@ -106,7 +106,8 @@ fun LauncherScreen(
 
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val needs32BitWarning = install.primaryExeIs64Bit &&
-        (install.hasSerialHelper || install.hasHidHelper || settings.launchMode != LaunchMode.DIRECT_EXE)
+        (install.hasSerialHelper || install.hasHidHelper ||
+            effectiveMode == LaunchMode.SERIAL_HELPER || effectiveMode == LaunchMode.HID_HELPER)
 
     Column(
         modifier = Modifier
@@ -298,7 +299,13 @@ private fun DailyDashboardView(
                 if (install.primaryExeIs64Bit) R.string.step2_arch_64 else R.string.step2_arch_32,
             )
             val appValue = buildList {
-                add(archLabel)
+                add(
+                    if (install.primaryExeName.isNotBlank()) {
+                        "${install.primaryExeName} ($archLabel)"
+                    } else {
+                        archLabel
+                    },
+                )
                 if (install.hasSerialHelper) add(stringResource(R.string.step2_bin_serial_helper))
                 if (install.hasHidHelper) add(stringResource(R.string.step2_bin_hid_helper))
             }.joinToString(" + ")
@@ -312,7 +319,7 @@ private fun DailyDashboardView(
             if (needs32BitWarning && install.bundledInstallerPath.isNotBlank()) {
                 OutlinedButton(
                     onClick = onConvertTo32Bit,
-                    enabled = !session.isBusy,
+                    enabled = canEditFiles,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(stringResource(R.string.step2_switch_32bit))
@@ -344,10 +351,15 @@ private fun DailyDashboardView(
                 needsUsbPerm -> HealthTone.WARN
                 else -> HealthTone.GOOD
             }
+            val displayCable = if (needsUsbPerm) {
+                cables.firstOrNull { it.needsPermission } ?: firstCable
+            } else {
+                firstCable
+            }
             val cableValue = when {
-                firstCable == null -> stringResource(R.string.home_status_cable_none)
-                needsUsbPerm -> "${firstCable.vidPidHex} (${stringResource(R.string.home_status_cable_perm)})"
-                else -> "${firstCable.productName} (${firstCable.vidPidHex})"
+                displayCable == null -> stringResource(R.string.home_status_cable_none)
+                needsUsbPerm -> "${displayCable.vidPidHex} (${stringResource(R.string.home_status_cable_perm)})"
+                else -> "${displayCable.productName} (${displayCable.vidPidHex})"
             }
 
             StatusIndicatorRow(
@@ -582,6 +594,14 @@ private fun SetupWorkflowView(
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.action_refresh))
             }
         }
+    }
+
+    if (session.status == SessionStatus.ERROR && session.statusMessage.isNotBlank()) {
+        Text(
+            text = session.statusMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
     }
 
     // Step 1: Runtime Engine

@@ -2,6 +2,7 @@ package io.github.trespssr.vagwine
 
 import io.github.trespssr.vagwine.core.CableCatalog
 import io.github.trespssr.vagwine.core.CableDetector
+import io.github.trespssr.vagwine.core.SixStageProbeRunner
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CableType
@@ -187,6 +188,79 @@ class CableDetectorTest {
         assertNotNull(manualSerialMissing)
         assertEquals(LaunchMode.SERIAL_HELPER, manualSerialMissing!!.requiredMode)
         assertEquals(null, manualSerialMissing.detectedCable)
+    }
+
+    @Test
+    fun prefersKnownCatalogCableOverUnknownCustomHidInAutoMode() {
+        val unknownHid = CableInfo(
+            vendorId = 0x1234,
+            productId = 0x5678,
+            productName = "Unknown HID Device",
+            cableType = CableType.STM32_HID,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.HID_HELPER,
+        )
+        val knownFtdi = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xFA24,
+            productName = "FTDI Serial Interface (FA24)",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.SERIAL_HELPER,
+        )
+        assertEquals(
+            LaunchMode.SERIAL_HELPER,
+            CableDetector.resolveEffectiveMode(LaunchMode.AUTO, listOf(unknownHid, knownFtdi)),
+        )
+    }
+
+    @Test
+    fun evaluatesStage6ProbeVerdictStrictlyForPhysicalCables() {
+        assertTrue(
+            SixStageProbeRunner.evaluateStage6Verdict(
+                winebusOk = true,
+                ftdiDetected = false,
+                ftdiPhysicalOk = false,
+                hidDetected = false,
+                hidPhysicalOk = false,
+            ),
+        )
+        assertFalse(
+            SixStageProbeRunner.evaluateStage6Verdict(
+                winebusOk = false,
+                ftdiDetected = false,
+                ftdiPhysicalOk = false,
+                hidDetected = false,
+                hidPhysicalOk = false,
+            ),
+        )
+        assertFalse(
+            SixStageProbeRunner.evaluateStage6Verdict(
+                winebusOk = true,
+                ftdiDetected = true,
+                ftdiPhysicalOk = false,
+                hidDetected = false,
+                hidPhysicalOk = false,
+            ),
+        )
+        assertFalse(
+            SixStageProbeRunner.evaluateStage6Verdict(
+                winebusOk = true,
+                ftdiDetected = false,
+                ftdiPhysicalOk = false,
+                hidDetected = true,
+                hidPhysicalOk = false,
+            ),
+        )
+        assertTrue(
+            SixStageProbeRunner.evaluateStage6Verdict(
+                winebusOk = true,
+                ftdiDetected = true,
+                ftdiPhysicalOk = true,
+                hidDetected = false,
+                hidPhysicalOk = false,
+            ),
+        )
     }
 
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {

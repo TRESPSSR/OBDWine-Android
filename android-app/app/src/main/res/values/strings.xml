@@ -250,4 +250,6 @@
     <string name="ui_language_busy">Stop the active session or wait for setup to finish before changing language.</string>
     <string name="ui_language_legacy">On Android 9–12, OBDWine follows the system language. Change it in Android settings.</string>
     <string name="step2_add_helper_optional">Add launcher (.exe) – optional</string>
+    <string name="settings_active_exe_title">Launch executable</string>
+    <string name="files_set_launch_app">Use as app</string>
 </resources>

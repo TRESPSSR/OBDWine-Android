@@ -22,6 +22,8 @@ class FtdiPtyUsbTransport {
     @Volatile
     private var lastUsbActivityMs: Long = SystemClock.elapsedRealtime()
     @Volatile
+    private var activeDevice: UsbDevice? = null
+    @Volatile
     private var connection: UsbDeviceConnection? = null
     @Volatile
     private var port: UsbSerialPort? = null
@@ -39,6 +41,8 @@ class FtdiPtyUsbTransport {
 
     val slavePath: String?
         get() = ptyHandle?.slavePath
+
+    fun currentDeviceId(): Int? = synchronized(lifecycleLock) { activeDevice?.deviceId }
 
     fun start(
         context: Context,
@@ -80,6 +84,7 @@ class FtdiPtyUsbTransport {
             return false
         }
 
+        var assigned = false
         return try {
             serialPort.open(conn)
             serialPort.setParameters(9600, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
@@ -97,10 +102,12 @@ class FtdiPtyUsbTransport {
             }
             Os.symlink(pty.slavePath, com1.absolutePath)
 
+            activeDevice = device
             connection = conn
             port = serialPort
             ptyHandle = pty
             com1Symlink = com1
+            assigned = true
             running.set(true)
             lastUsbActivityMs = SystemClock.elapsedRealtime()
 
@@ -115,9 +122,13 @@ class FtdiPtyUsbTransport {
             true
         } catch (t: Throwable) {
             onLog("FTDI PTY setup failed: ${t.message}")
-            stop()
-            runCatching { conn.close() }
-            runCatching { NativePty.closePty(pty) }
+            if (assigned) {
+                stop()
+            } else {
+                runCatching { serialPort.close() }
+                runCatching { conn.close() }
+                runCatching { NativePty.closePty(pty) }
+            }
             false
         }
     }
@@ -141,8 +152,10 @@ class FtdiPtyUsbTransport {
         val prevThreads = threads
         threads = emptyList()
         joinWorkersQuietly(prevThreads)
+        ptyHandle?.let { runCatching { NativePty.flushPty(it) } }
         runCatching { port?.close() }
         runCatching { connection?.close() }
+        activeDevice = null
         port = null
         connection = null
         onLog("USB serial cable detached; keeping COM1 PTY bridge alive for replug")
@@ -190,9 +203,11 @@ class FtdiPtyUsbTransport {
             val prevThreads = threads
             threads = emptyList()
             joinWorkersQuietly(prevThreads)
+            runCatching { NativePty.flushPty(pty) }
             runCatching { port?.close() }
             runCatching { connection?.close() }
 
+            activeDevice = device
             connection = conn
             port = serialPort
             lastUsbActivityMs = SystemClock.elapsedRealtime()
@@ -414,6 +429,7 @@ class FtdiPtyUsbTransport {
         ptyHandle?.let { runCatching { NativePty.closePty(it) } }
         com1Symlink?.let { runCatching { it.delete() } }
         port = null
+        activeDevice = null
         connection = null
         ptyHandle = null
         com1Symlink = null

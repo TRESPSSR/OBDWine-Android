@@ -374,12 +374,86 @@ class WineRuntimeUtilsTest {
     }
 
     @Test
+    fun discoversAndRanksLocalizedAndGenericDiagnosticApps() {
+        val prefix = tempFolder.newFolder("discover-prefix")
+        val pe32 = buildMinimalPe32Bytes()
+        fun writeExe(rel: String): File = File(prefix, rel).apply {
+            parentFile?.mkdirs()
+            writeBytes(pe32)
+        }
+
+        val vcdsFrm = writeExe("drive_c/Ross-Tech/VCDS-FRM/VCDS-FRM.exe")
+        val vasyaMain = writeExe("drive_c/ВАСЯ диагност/Вася Диагност.exe")
+        val vasyaVd = writeExe("drive_c/ВАСЯ диагност/VD.exe")
+        val forscan = writeExe("drive_c/Apps/FORScan/FORScan.exe")
+        val vagcom = writeExe("drive_c/Program Files/VAG-COM/VagCom.exe")
+
+        // Excluded system, sub-utility, redistributable, and helper binaries
+        writeExe("drive_c/windows/explorer.exe")
+        writeExe("drive_c/Ross-Tech/VCDS-FRM/VCScope.exe")
+        writeExe("drive_c/Ross-Tech/VCDS-FRM/LCode.exe")
+        writeExe("drive_c/Ross-Tech/VCDS-FRM/unins000.exe")
+        writeExe("drive_c/Ross-Tech/VCDS-FRM/vcredist_x86.exe")
+        writeExe("drive_c/Ross-Tech/VCDS-FRM/VCDSLoader.exe")
+
+        assertEquals(vcdsFrm.absolutePath, WineRuntimeUtils.findPrimaryExeInDir(vcdsFrm.parentFile!!)?.absolutePath)
+        val discovered = WineRuntimeUtils.discoverInstalledApps(prefix).map { it.absolutePath }
+        assertTrue(discovered.contains(vcdsFrm.absolutePath))
+        assertTrue(discovered.contains(vasyaMain.absolutePath))
+        assertTrue(discovered.contains(vasyaVd.absolutePath))
+        assertTrue(discovered.contains(forscan.absolutePath))
+        assertTrue(discovered.contains(vagcom.absolutePath))
+        assertEquals(vcdsFrm.absolutePath, discovered.first())
+        assertFalse(discovered.any { it.contains("explorer.exe") })
+        assertFalse(discovered.any { it.contains("VCScope.exe") })
+        assertFalse(discovered.any { it.contains("LCode.exe") })
+        assertFalse(discovered.any { it.contains("unins000.exe") })
+        assertFalse(discovered.any { it.contains("vcredist_x86.exe") })
+        assertFalse(discovered.any { it.contains("VCDSLoader.exe") })
+    }
+
+    @Test
+    fun cleanInstalledAppFilesRefusesProtectedTopLevelDriveC() {
+        val driveC = tempFolder.newFolder("drive_c")
+        val sentinel = File(driveC, "Apps/FORScan/FORScan.exe").apply {
+            parentFile?.mkdirs()
+            writeText("keep")
+        }
+        val logs = mutableListOf<String>()
+        val freed = WineRuntimeUtils.cleanInstalledAppFiles(
+            appDir = driveC,
+            keepHelpers = false,
+            onLog = { logs.add(it) },
+        )
+        assertEquals(0L, freed)
+        assertTrue(sentinel.isFile)
+        assertTrue(logs.any { it.contains("Refused to clean protected top-level directory") })
+    }
+
+    @Test
     fun formatFileSizeFormatsUnitsConsistently() {
         assertEquals("0 B", WineRuntimeUtils.formatFileSize(0L))
         assertEquals("512 B", WineRuntimeUtils.formatFileSize(512L))
         assertEquals("1.5 KB", WineRuntimeUtils.formatFileSize(1536L))
         assertEquals("2.0 MB", WineRuntimeUtils.formatFileSize(2L * 1024L * 1024L))
         assertEquals("1.25 GB", WineRuntimeUtils.formatFileSize((1.25 * 1024.0 * 1024.0 * 1024.0).toLong()))
+    }
+
+    private fun buildMinimalPe32Bytes(): ByteArray {
+        val buf = ByteArray(512)
+        buf[0] = 0x4D
+        buf[1] = 0x5A
+        val peOff = 0x80
+        buf[60] = (peOff and 0xFF).toByte()
+        buf[peOff] = 'P'.code.toByte()
+        buf[peOff + 1] = 'E'.code.toByte()
+        val optOff = peOff + 24
+        buf[optOff] = 0x0B
+        buf[optOff + 1] = 0x01
+        buf[optOff + 16] = 0x00
+        buf[optOff + 17] = 0x10
+        buf[optOff + 30] = 0x40
+        return buf
     }
 
     private fun buildTarBytes(populate: (TarArchiveOutputStream) -> Unit): ByteArray {

@@ -11,6 +11,7 @@ import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
 import io.github.trespssr.vagwine.usb.HidBrokerProtocol
 import io.github.trespssr.vagwine.usb.HidBrokerUsbTransport
 import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
+import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import io.github.trespssr.vagwine.x11.X11Host
 import java.io.File
 import java.nio.ByteBuffer
@@ -27,6 +28,11 @@ object SixStageProbeRunner {
         onLog: (String) -> Unit,
     ): List<ProbeStageResult> {
         val stages = mutableListOf<ProbeStageResult>()
+        onLog(
+            "[probe] Device: ${Build.MANUFACTURER} ${Build.MODEL}; " +
+                "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}); " +
+                "ABI=${Build.SUPPORTED_ABIS.joinToString()}",
+        )
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings).apply { mkdirs() }
         val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
@@ -57,26 +63,28 @@ object SixStageProbeRunner {
         // Stage 2: 64-bit & 32-bit WoW64 execution (FEXCore)
         BionicArm64ecEngine.killWineserver(context, settings)
         val wow64Out = mutableListOf<String>()
-        BionicArm64ecEngine.runWineCommandWithDebug(
+        val rc64 = BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
             settings = settings,
             wineArgs = listOf("C:\\windows\\system32\\cmd.exe", "/c", "echo", "WOW64_OK"),
+            wineDebugOverride = "err+all,fixme-all",
             timeoutMs = 45_000L,
             onLog = { wow64Out += it; onLog(it) },
         )
         val wow32FexOut = mutableListOf<String>()
-        BionicArm64ecEngine.runWineCommandWithDebug(
+        val rc32 = BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
             settings = settings,
             wineArgs = listOf("C:\\windows\\syswow64\\cmd.exe", "/c", "echo", "FEX32_OK"),
+            wineDebugOverride = "err+all,fixme-all",
             timeoutMs = 45_000L,
             onLog = { wow32FexOut += it; onLog(it) },
         )
         BionicArm64ecEngine.killWineserver(context, settings)
-        val ok64 = wow64Out.any { it.contains("WOW64_OK") }
-        val okFex32 = wow32FexOut.any { it.contains("FEX32_OK") }
+        val ok64 = rc64 == 0 && wow64Out.any { it.contains("WOW64_OK") }
+        val okFex32 = rc32 == 0 && wow32FexOut.any { it.contains("FEX32_OK") }
         val s2Ok = ok64 && okFex32
-        val s2Detail = "64bit=$ok64 wow64fex=$okFex32"
+        val s2Detail = "64bit=$ok64(rc=$rc64) wow64fex=$okFex32(rc=$rc32)"
         stages += ProbeStageResult(2, "ARM64EC WoW64 + FEXCore", s2Ok, s2Detail)
         onLog("[probe] Stage 2 (${if (s2Ok) "PASS" else "FAIL"}): $s2Detail")
 
@@ -92,42 +100,44 @@ object SixStageProbeRunner {
         )
         BionicArm64ecEngine.killWineserver(context, settings)
         val dnsBlockedTrace = dnsOut.any { it.contains("blocked update host", ignoreCase = true) }
+        val dnsMissingToolOrDll = dnsOut.any {
+            it.contains("command not found", ignoreCase = true) ||
+                it.contains("could not load", ignoreCase = true)
+        }
         val dnsNotFoundMsg = dnsOut.any {
             it.contains("could not find host", ignoreCase = true) ||
                 it.contains("not found", ignoreCase = true)
         }
-        val s3Ok = s3Rc != 0 && (dnsBlockedTrace || dnsNotFoundMsg)
+        val s3Ok = s3Rc != 0 && (dnsBlockedTrace || (dnsNotFoundMsg && !dnsMissingToolOrDll))
         val s3Detail = when {
-            dnsBlockedTrace -> "VCDS_BLOCK_ROSSTECH blocked update.ross-tech.com (rc=$s3Rc)"
-            dnsNotFoundMsg -> "Host blocked/unresolved (rc=$s3Rc)"
+            dnsBlockedTrace -> "Ross-Tech host filter active (rc=$s3Rc)"
+            dnsMissingToolOrDll -> "ping.exe or dependency missing (rc=$s3Rc)"
+            dnsNotFoundMsg -> "Offline/unresolved (connect to network to verify DNS filter, rc=$s3Rc)"
             else -> "Unexpected response rc=$s3Rc"
         }
         stages += ProbeStageResult(3, "Offline Host Filter", s3Ok, s3Detail)
         onLog("[probe] Stage 3 (${if (s3Ok) "PASS" else "FAIL"}): $s3Detail")
 
         // Stage 4: PE header / entry-point check
-        val appDirFile = BionicArm64ecEngine.appDir(context, settings)
-        val realBinary = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exe")
-            ?: WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exeL")
-            ?: appDirFile.listFiles()?.firstOrNull {
-                val lower = it.name.lowercase(Locale.US)
-                it.isFile && lower.endsWith(".exe") &&
-                    !lower.contains("installer") &&
-                    !lower.contains("setup") &&
-                    !lower.contains("uninst")
-            }
+        val realBinary = BionicRuntimeBootstrapper.resolvePrimaryExe(context, settings)
         val realPe = realBinary?.let { PeHeaderParser.parseEntryPage(it) }
         val syntheticPe = PeHeaderParser.parseEntryPage(syntheticPe32Sample())
-        val s4Ok = realPe != null || syntheticPe != null
-        val s4Detail = if (realPe != null && realBinary != null) {
-            val bits = if (realPe.is64Bit) "64-bit" else "32-bit"
-            "${realBinary.name}: $bits entryVa=0x%x".format(Locale.US, realPe.entryVa)
-        } else {
-            val bits = if (syntheticPe?.is64Bit == true) "64-bit" else "32-bit"
-            "PE parser OK (synthetic $bits entryVa=0x%x; install app to inspect binary)".format(
-                Locale.US,
-                syntheticPe?.entryVa ?: 0L,
-            )
+        val s4Ok = if (realBinary != null) realPe != null else syntheticPe != null
+        val s4Detail = when {
+            realBinary != null && realPe != null -> {
+                val bits = if (realPe.is64Bit) "64-bit" else "32-bit"
+                "${realBinary.name}: $bits entryVa=0x%x".format(Locale.US, realPe.entryVa)
+            }
+            realBinary != null -> {
+                "${realBinary.name}: invalid or unreadable PE header"
+            }
+            else -> {
+                val bits = if (syntheticPe?.is64Bit == true) "64-bit" else "32-bit"
+                "PE parser OK (synthetic $bits entryVa=0x%x; install app to inspect binary)".format(
+                    Locale.US,
+                    syntheticPe?.entryVa ?: 0L,
+                )
+            }
         }
         stages += ProbeStageResult(4, "PE Binary Check", s4Ok, s4Detail)
         onLog("[probe] Stage 4 (${if (s4Ok) "PASS" else "FAIL"}): $s4Detail")
@@ -136,11 +146,11 @@ object SixStageProbeRunner {
         val x11Available = x11Host.isAvailable(context)
         val xkbOk = EmbeddedX11Runtime.resolveOrExtractXkbDir(context) { onLog("[probe] $it") } != null
         val x11Sock = x11Host.expectedSocketPath(context, 0)
-        var sockReady = File(x11Sock).exists()
+        var sockReady = PrebuiltLorieX11Host.isUnixSocketAlive(File(x11Sock))
         if (x11Available && !sockReady) {
             val probeSession = x11Host.startDisplay(context, 0) { onLog("[probe] $it") }
             try {
-                sockReady = probeSession != null && File(x11Sock).exists()
+                sockReady = probeSession != null && PrebuiltLorieX11Host.isUnixSocketAlive(File(x11Sock))
             } finally {
                 if (probeSession != null) {
                     x11Host.stopDisplay(context, probeSession)
@@ -171,6 +181,7 @@ object SixStageProbeRunner {
         val ftdiD2xx = FtdiD2xxBroker(ByteArray(16).also { SecureRandom().nextBytes(it) })
         var s6Detail = "USB=$cableSummary"
         var s6Ok = false
+        var ftdiPhysicalOk = false
 
         try {
             val ftdiCable = cables.firstOrNull { it.cableType == CableType.FTDI_SERIAL }
@@ -181,7 +192,8 @@ object SixStageProbeRunner {
                     val info = ftdiD2xx.descriptorInfo()
                     val ee0 = ftdiD2xx.readEepromWord(0)
                     ftdiD2xx.stop()
-                    s6Detail = if (port != null && info != null) {
+                    ftdiPhysicalOk = port != null && info != null
+                    s6Detail = if (ftdiPhysicalOk && info != null) {
                         "$s6Detail | FTDI D2XX=OK (chip=${info.chipType} bcd=0x%04x ee0=%s)".format(
                             info.bcdDevice,
                             ee0?.let { "0x%04x".format(it) } ?: "none",
@@ -192,6 +204,7 @@ object SixStageProbeRunner {
                 } else {
                     val ok = ftdi.start(context, ftdiDev, prefixDir.absolutePath, settings.diagnosticPreset, onLog)
                     ftdi.stop()
+                    ftdiPhysicalOk = ok
                     s6Detail = "$s6Detail | FTDI PTY com1=${if (ok) "OK" else "FAIL"}"
                 }
             }
@@ -199,11 +212,13 @@ object SixStageProbeRunner {
             BionicArm64ecEngine.killWineserver(context, settings)
             val hidCable = cables.firstOrNull { it.cableType == CableType.STM32_HID }
             val hidDev = hidCable?.let { androidUsb.findDeviceForCable(it) }
-            val started = if (hidDev != null && androidUsb.hasPermission(hidDev)) {
+            val physicalHid = hidDev != null && androidUsb.hasPermission(hidDev)
+            val started = if (physicalHid && hidDev != null) {
                 hidBroker.start(context, hidDev, hidTestSock, settings.diagnosticPreset, onLog)
             } else {
                 hidBroker.startLoopbackTestServer(hidTestSock, onLog = onLog)
             }
+            s6Detail += if (physicalHid) " | HID source=physical" else " | HID source=loopback (simulated)"
             if (started) {
                 val hidOut = mutableListOf<String>()
                 val hRc = BionicArm64ecEngine.runWineCommandWithDebug(
@@ -217,7 +232,14 @@ object SixStageProbeRunner {
                 )
                 BionicArm64ecEngine.killWineserver(context, settings)
                 val regLine = hidOut.firstOrNull { it.contains("Registered Android USB HID device", ignoreCase = true) }
-                s6Ok = hRc == 0 && regLine != null && sa134Ok
+                val winebusOk = hRc == 0 && regLine != null && sa134Ok
+                s6Ok = evaluateStage6Verdict(
+                    winebusOk = winebusOk,
+                    ftdiDetected = ftdiCable != null,
+                    ftdiPhysicalOk = ftdiPhysicalOk,
+                    hidDetected = hidCable != null,
+                    hidPhysicalOk = physicalHid && started,
+                )
                 s6Detail = if (regLine != null) {
                     "$s6Detail | sa134=$sa134Ok | $regLine"
                 } else {
@@ -231,10 +253,31 @@ object SixStageProbeRunner {
             ftdiD2xx.stop()
             hidBroker.stop()
         }
+        s6Detail += if (cables.isEmpty()) {
+            " | No cable attached (simulated loopback check only)"
+        } else if (s6Ok) {
+            " | Physical bridge check passed; ECU communication not verified"
+        } else {
+            " | Physical USB or Wine bus check failed; verify permission and cable"
+        }
         stages += ProbeStageResult(6, "USB + Bionic winebus Gate", s6Ok, s6Detail)
         onLog("[probe] Stage 6 (${if (s6Ok) "PASS" else "FAIL"}): $s6Detail")
 
         return stages
+    }
+
+    internal fun evaluateStage6Verdict(
+        winebusOk: Boolean,
+        ftdiDetected: Boolean,
+        ftdiPhysicalOk: Boolean,
+        hidDetected: Boolean,
+        hidPhysicalOk: Boolean,
+    ): Boolean {
+        if (!winebusOk) return false
+        if (!ftdiDetected && !hidDetected) return true
+        if (ftdiDetected && !ftdiPhysicalOk) return false
+        if (hidDetected && !hidPhysicalOk) return false
+        return true
     }
 
     private fun verify134ByteSecurityAccessFrames(): Boolean {

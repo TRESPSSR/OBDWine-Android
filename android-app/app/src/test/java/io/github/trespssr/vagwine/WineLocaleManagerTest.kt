@@ -56,6 +56,17 @@ class WineLocaleManagerTest {
                     File(dir, "VCDS-RUS-22031-Installer.exe"),
                 ).useCyrillic,
             )
+
+            // Vasya Diagnost Latin & Cyrillic naming
+            val vasyaDir = File(dir, "Vasya-Diagnost").apply { mkdirs() }
+            assertTrue(WineLocaleManager.resolveEffectiveLocale(AppLocaleMode.AUTO, vasyaDir).useCyrillic)
+            assertTrue(
+                WineLocaleManager.resolveEffectiveLocale(
+                    AppLocaleMode.AUTO,
+                    enDir,
+                    File(dir, "Вася Диагност.exe"),
+                ).useCyrillic,
+            )
         } finally {
             dir.deleteRecursively()
         }

@@ -37,6 +37,9 @@ data class AppInstallSummary(
     val hasHidHelper: Boolean = false,
     val primaryExeIs64Bit: Boolean = false,
     val bundledInstallerPath: String = "",
+    val primaryExeName: String = "",
+    val primaryExePath: String = "",
+    val installedExePaths: List<String> = emptyList(),
 ) {
     val hasAnyExecutable: Boolean
         get() = hasPrimaryExe || hasBackupExe || hasSerialHelper || hasHidHelper

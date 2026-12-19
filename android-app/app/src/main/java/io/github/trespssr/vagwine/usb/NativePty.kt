@@ -51,6 +51,10 @@ object NativePty {
         nativeClosePty(handle.masterFd, handle.slaveFd)
     }
 
+    fun flushPty(handle: PtyHandle) {
+        nativeFlushPty(handle.masterFd, handle.slaveFd)
+    }
+
     fun bindUnixServer(socketPath: String): Int = nativeBindUnixServer(socketPath)
 
     fun acceptUnixClient(serverFd: Int, timeoutMs: Int): Int =
@@ -78,6 +82,9 @@ object NativePty {
 
     @JvmStatic
     private external fun nativeClosePty(masterFd: Int, slaveFd: Int)
+
+    @JvmStatic
+    private external fun nativeFlushPty(masterFd: Int, slaveFd: Int)
 
     @JvmStatic
     private external fun nativeBindUnixServer(socketPath: String): Int

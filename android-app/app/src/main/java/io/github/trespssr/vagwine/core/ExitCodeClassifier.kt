@@ -38,9 +38,11 @@ object ExitCodeClassifier {
         }
 
         if (exitCode == 137 || joined.contains("SIGKILL") || joined.contains("\nKilled")) {
+            val cleanServerTeardown = joined.contains("wineserver -w", ignoreCase = true) ||
+                joined.contains("wineserver -k", ignoreCase = true)
             val looksLikePhantomOrOom = joined.contains("phantom", ignoreCase = true) ||
                 joined.contains("Out of memory", ignoreCase = true) ||
-                (!joined.contains("wineserver") && exitCode == 137)
+                (!cleanServerTeardown && exitCode == 137)
             banners += DiagnosticBanner(
                 code = "SIGKILL_137",
                 title = if (looksLikePhantomOrOom) {

@@ -71,6 +71,13 @@ class AppFilesBrowserTest {
             val (splitCyr, cyrTrunc) = AppFilesBrowser.readTextSmart(cyrFile, maxBytes = 5)
             assertTrue(cyrTrunc)
             assertEquals("Пр", splitCyr)
+
+            val frFile = File(root, "french-cp1252.log")
+            val frenchText = "Système vérifié: réglage défaut moteur — Température: 90°C"
+            frFile.writeBytes(frenchText.toByteArray(Charset.forName("windows-1252")))
+            val (frDecoded, frTrunc) = AppFilesBrowser.readTextSmart(frFile, maxBytes = 4096)
+            assertFalse(frTrunc)
+            assertEquals(frenchText, frDecoded)
         } finally {
             root.deleteRecursively()
         }
@@ -91,12 +98,29 @@ class AppFilesBrowserTest {
             val sharedLib = File(root, "libfoo.so").apply { writeText("elf") }
             val versionedLib = File(root, "libfoo.so.1").apply { writeText("elf") }
             val bareBinary = File(root, "wine").apply { writeText("bin") }
+            val cfgFile = File(root, "VCDS.cfg").apply { writeText("cfg") }
+            val rodFile = File(root, "data.rod").apply { writeText("rod") }
+            val lblFile = File(root, "engine.lbl").apply { writeText("lbl") }
+            val clbFile = File(root, "engine.clb").apply { writeText("clb") }
+            val datFile = File(root, "code.dat").apply { writeText("dat") }
+            val idxFile = File(root, "index.idx").apply { writeText("idx") }
+            val xkbFile = File(root, "xkb/rules/evdev").apply {
+                parentFile?.mkdirs()
+                writeText("xkb")
+            }
             val normalLog = File(root, "scan.log").apply { writeText("ok") }
 
             assertTrue(AppFilesBrowser.isProtectedBinary(systemReg, root))
             assertTrue(AppFilesBrowser.isProtectedBinary(sharedLib, root))
             assertTrue(AppFilesBrowser.isProtectedBinary(versionedLib, root))
             assertTrue(AppFilesBrowser.isProtectedBinary(bareBinary, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(cfgFile, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(rodFile, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(lblFile, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(clbFile, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(datFile, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(idxFile, root))
+            assertTrue(AppFilesBrowser.isProtectedBinary(xkbFile, root))
             assertFalse(AppFilesBrowser.isProtectedBinary(normalLog, root))
 
             val entries = AppFilesBrowser.listDirectory(root, root)
@@ -106,6 +130,12 @@ class AppFilesBrowserTest {
             assertFalse(byName.getValue("libfoo.so").canDelete)
             assertFalse(byName.getValue("libfoo.so.1").canDelete)
             assertFalse(byName.getValue("wine").canDelete)
+            assertFalse(byName.getValue("VCDS.cfg").canDelete)
+            assertFalse(byName.getValue("data.rod").canDelete)
+            assertFalse(byName.getValue("engine.lbl").canDelete)
+            assertFalse(byName.getValue("engine.clb").canDelete)
+            assertFalse(byName.getValue("code.dat").canDelete)
+            assertFalse(byName.getValue("index.idx").canDelete)
             assertTrue(byName.getValue("scan.log").canDelete)
         } finally {
             outer.deleteRecursively()

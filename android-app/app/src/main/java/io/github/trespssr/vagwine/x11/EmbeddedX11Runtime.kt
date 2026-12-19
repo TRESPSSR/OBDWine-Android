@@ -34,10 +34,22 @@ object EmbeddedX11Runtime {
 
     val serverStartClaimed: AtomicBoolean = AtomicBoolean(false)
 
+    private fun writeFileAtomically(file: File, content: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(content, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+
     fun persistUsbBanner(context: Context, label: String, connected: Boolean) {
         runCatching {
-            File(context.cacheDir, FILE_USB_BANNER)
-                .writeText("${if (connected) 1 else 0}|$label", Charsets.UTF_8)
+            writeFileAtomically(
+                File(context.cacheDir, FILE_USB_BANNER),
+                "${if (connected) 1 else 0}|$label",
+            )
         }
     }
 
@@ -55,7 +67,7 @@ object EmbeddedX11Runtime {
 
     fun persistGeometryPreset(context: Context, preset: String) {
         runCatching {
-            File(context.cacheDir, FILE_GEOMETRY).writeText(preset, Charsets.UTF_8)
+            writeFileAtomically(File(context.cacheDir, FILE_GEOMETRY), preset)
         }
     }
 
@@ -66,7 +78,7 @@ object EmbeddedX11Runtime {
 
     fun persistWallpaperConfig(context: Context, mode: WallpaperMode) {
         runCatching {
-            File(context.cacheDir, FILE_WALLPAPER).writeText(mode.id, Charsets.UTF_8)
+            writeFileAtomically(File(context.cacheDir, FILE_WALLPAPER), mode.id)
         }
     }
 

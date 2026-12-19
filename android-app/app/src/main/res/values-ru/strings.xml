@@ -250,4 +250,6 @@
     <string name="ui_language_busy">Перед сменой языка остановите активный сеанс или дождитесь завершения настройки.</string>
     <string name="ui_language_legacy">На Android 9–12 OBDWine использует язык системы. Измените его в настройках Android.</string>
     <string name="step2_add_helper_optional">Добавить загрузчик (.exe) — необязательно</string>
+    <string name="settings_active_exe_title">Запускаемый файл (.exe)</string>
+    <string name="files_set_launch_app">Выбрать</string>
 </resources>

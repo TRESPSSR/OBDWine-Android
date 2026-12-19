@@ -89,6 +89,18 @@ class AndroidUsbManagerTransport(
         fun hasCustomHidInterface(device: UsbDevice): Boolean {
             var foundCustomHid = false
             for (i in 0 until device.interfaceCount) {
+                val cls = device.getInterface(i).interfaceClass
+                // Ignore composite hubs, audio DACs/headsets, printers, mass storage, and video devices.
+                if (cls == UsbConstants.USB_CLASS_AUDIO ||
+                    cls == UsbConstants.USB_CLASS_PRINTER ||
+                    cls == UsbConstants.USB_CLASS_MASS_STORAGE ||
+                    cls == UsbConstants.USB_CLASS_HUB ||
+                    cls == UsbConstants.USB_CLASS_VIDEO
+                ) {
+                    return false
+                }
+            }
+            for (i in 0 until device.interfaceCount) {
                 val intf = device.getInterface(i)
                 if (intf.interfaceClass == UsbConstants.USB_CLASS_HID) {
                     // Reject standard boot keyboards/mice/pointing devices so unrelated peripherals are ignored.
@@ -128,7 +140,9 @@ class AndroidUsbManagerTransport(
         }
 
         fun isHidDevice(device: UsbDevice, spec: io.github.trespssr.vagwine.core.CableSpec? = CableCatalog.lookup(device.vendorId, device.productId)): Boolean {
-            if (spec?.type == CableType.STM32_HID) return true
+            if (spec?.type == CableType.STM32_HID) {
+                return device.interfaceCount == 0 || hasHidInterface(device)
+            }
             if (spec != null) return false
             return hasCustomHidInterface(device) && !hasVendorBulkInterface(device)
         }

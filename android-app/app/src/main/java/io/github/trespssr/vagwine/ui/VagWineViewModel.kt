@@ -43,6 +43,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,9 +63,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
 
     private var refreshJob: Job? = null
     private var cableRefreshJob: Job? = null
-    private val launchInProgress = AtomicBoolean(false)
-    private val bootstrapInProgress = AtomicBoolean(false)
-    private val importInProgress = AtomicBoolean(false)
+    private val busyOperation = AtomicBoolean(false)
     private val updateCheckInProgress = AtomicBoolean(false)
 
     private val _hasCustomWallpaper = MutableStateFlow(false)
@@ -81,6 +80,13 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         LogRepository.init(appContext)
+        viewModelScope.launch {
+            VagWineSessionService.lastDetectedTargetExe.collect { detected ->
+                if (detected != null && detected != _settings.value.customTargetExePath) {
+                    _settings.update { it.copy(customTargetExePath = detected) }
+                }
+            }
+        }
         refreshEnvironment()
         checkForUpdates(manual = false)
     }
@@ -102,46 +108,58 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun tryAcquireBusy(): Boolean {
+        if (sessionState.value.isBusy || sessionState.value.bootstrapProgress != null) return false
+        return busyOperation.compareAndSet(false, true)
+    }
+
     fun requestUsbPermissions() {
+        if (!tryAcquireBusy()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val devs = androidUsb.findMatchingUsbDevices()
-            if (devs.isEmpty()) {
-                LogRepository.append("usb", "No matching USB OTG diagnostic device attached")
-                return@launch
-            }
-            for (dev in devs) {
-                if (!androidUsb.hasPermission(dev)) {
-                    val ok = UsbPermissionHelper.ensurePermission(appContext, dev)
-                    LogRepository.append(
-                        "usb",
-                        "USB permission %04x:%04x -> %s".format(dev.vendorId, dev.productId, if (ok) "GRANTED" else "DENIED"),
-                    )
+            try {
+                val devs = androidUsb.findMatchingUsbDevices()
+                if (devs.isEmpty()) {
+                    LogRepository.append("usb", "No matching USB OTG diagnostic device attached")
+                    return@launch
                 }
+                for (dev in devs) {
+                    if (!androidUsb.hasPermission(dev)) {
+                        val ok = UsbPermissionHelper.ensurePermission(appContext, dev)
+                        LogRepository.append(
+                            "usb",
+                            "USB permission %04x:%04x -> %s".format(dev.vendorId, dev.productId, if (ok) "GRANTED" else "DENIED"),
+                        )
+                    }
+                }
+                refreshCablesOnly()
+            } finally {
+                busyOperation.set(false)
             }
-            refreshCablesOnly()
         }
     }
 
     fun bootstrapNonRootRuntime() {
-        if (!bootstrapInProgress.compareAndSet(false, true)) return
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress(
+            if (BuildConfig.BUNDLED_RUNTIME) "Starting offline runtime setup..." else "Starting runtime download...",
+        )
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             val engine = RuntimeEngineRegistry.forSettings(s)
             try {
-                VagWineSessionService.updateBootstrapProgress(
-                    if (BuildConfig.BUNDLED_RUNTIME) "Starting offline runtime setup..." else "Starting runtime download...",
-                )
                 val ok = engine.bootstrapFromNetwork(
                     context = appContext,
                     settings = s,
                     onProgress = { msg -> VagWineSessionService.updateBootstrapProgress(msg) },
                     onLog = { line -> LogRepository.append("bootstrap", line) },
                 )
-                if (!ok) {
+                if (ok) {
+                    VagWineSessionService.clearErrorIfIdle()
+                } else {
                     VagWineSessionService.updateStatusError("Runtime setup failed — check Logs")
                 }
             } finally {
-                bootstrapInProgress.set(false)
+                busyOperation.set(false)
                 VagWineSessionService.updateBootstrapProgress(null)
                 VagWineSessionService.refreshStatusNow(appContext, s)
             }
@@ -165,14 +183,20 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importCustomWallpaper(uri: Uri) {
+        if (!tryAcquireBusy()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = WallpaperManager.importCustomWallpaper(appContext, uri)
-            if (ok) {
-                _hasCustomWallpaper.value = true
-                LogRepository.append("wallpaper", "Imported custom background image")
-                setWallpaperMode(WallpaperMode.CUSTOM)
-            } else {
-                LogRepository.append("wallpaper", "Failed to decode custom background image")
+            try {
+                val ok = WallpaperManager.importCustomWallpaper(appContext, uri)
+                if (ok) {
+                    _hasCustomWallpaper.value = true
+                    LogRepository.append("wallpaper", "Imported custom background image")
+                    setWallpaperMode(WallpaperMode.CUSTOM)
+                } else {
+                    LogRepository.append("wallpaper", "Failed to decode custom background image")
+                    VagWineSessionService.updateStatusError("Failed to read custom wallpaper — check Logs")
+                }
+            } finally {
+                busyOperation.set(false)
             }
         }
     }
@@ -183,15 +207,20 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setUseBuiltInFilePicker(enabled: Boolean) = updateSettings { it.copy(useBuiltInFilePicker = enabled) }
     fun setCheckUpdatesOnStartup(enabled: Boolean) = updateSettings { it.copy(checkUpdatesOnStartup = enabled) }
 
+    fun setCustomTargetExe(exePath: String) {
+        updateSettings { it.copy(customTargetExePath = exePath) }
+        LogRepository.append("ui", "Selected launch executable: $exePath")
+        VagWineSessionService.clearErrorIfIdle()
+        refreshEnvironment()
+    }
+
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = _settings.updateAndGet(transform)
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsStore.save(next)
-        }
+        settingsStore.save(next)
     }
 
     fun launchSession(launcherContext: Context = appContext) {
-        if (!launchInProgress.compareAndSet(false, true)) return
+        if (!tryAcquireBusy()) return
         val currentSettings = _settings.value
         LogRepository.append(
             "ui",
@@ -216,12 +245,16 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 _cables.value = cableDetector.detectAll()
                 EmbeddedX11Runtime.persistGeometryPreset(appContext, currentSettings.geometryPreset)
                 EmbeddedX11Runtime.persistWallpaperConfig(appContext, currentSettings.wallpaperMode)
-                VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_LAUNCH)
+                VagWineSessionService.startAction(
+                    context = appContext,
+                    action = VagWineSessionService.ACTION_LAUNCH,
+                    skipUsbPrompt = true,
+                )
                 withContext(Dispatchers.Main) {
                     PrebuiltLorieX11Host.bringToForeground(launcherContext)
                 }
             } finally {
-                launchInProgress.set(false)
+                busyOperation.set(false)
             }
         }
     }
@@ -232,6 +265,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun runProbe() {
+        if (sessionState.value.isBusy || sessionState.value.bootstrapProgress != null || busyOperation.get()) return
         LogRepository.append("ui", "6-stage Probe requested")
         VagWineSessionService.startAction(appContext, VagWineSessionService.ACTION_RUN_PROBE)
     }
@@ -252,8 +286,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cleanupStorageCaches() {
-        if (sessionState.value.isBusy) return
-        if (!importInProgress.compareAndSet(false, true)) return
+        if (!tryAcquireBusy()) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             try {
@@ -272,14 +305,13 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 LogRepository.append("storage", "Cache cleanup error: ${err.message}")
                 VagWineSessionService.updateStatusError("Cache cleanup failed — check Logs")
             } finally {
-                importInProgress.set(false)
+                busyOperation.set(false)
             }
         }
     }
 
     fun cleanInstalledAppFiles() {
-        if (sessionState.value.isBusy) return
-        if (!importInProgress.compareAndSet(false, true)) return
+        if (!tryAcquireBusy()) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             try {
@@ -290,20 +322,23 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     keepHelpers = false,
                     onLog = { LogRepository.append("storage", it) },
                 )
-                VagWineSessionService.refreshStatusNow(appContext, s)
+                if (s.customTargetExePath.isNotBlank() && !java.io.File(s.customTargetExePath).isFile) {
+                    updateSettings { it.copy(customTargetExePath = "") }
+                }
+                VagWineSessionService.refreshStatusNow(appContext, _settings.value)
                 val mb = freed / (1024 * 1024)
                 VagWineSessionService.updateStatusMessage("App files reset ($mb MB reclaimed)")
             } catch (err: Throwable) {
                 LogRepository.append("storage", "App reset error: ${err.message}")
                 VagWineSessionService.updateStatusError("App reset failed — check Logs")
             } finally {
-                importInProgress.set(false)
+                busyOperation.set(false)
             }
         }
     }
 
     fun launchInstallerExe(fileUri: Uri) {
-        if (!importInProgress.compareAndSet(false, true)) return
+        if (!tryAcquireBusy()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 runCatching {
@@ -312,24 +347,27 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }.onSuccess { staged ->
                     if (staged != null) {
+                        VagWineSessionService.clearErrorIfIdle()
                         VagWineSessionService.startAction(
                             context = appContext,
                             action = VagWineSessionService.ACTION_LAUNCH_INSTALLER,
                             installerPath = staged.absolutePath,
                         )
+                    } else {
+                        VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
                     }
                 }.onFailure { err ->
                     LogRepository.append("installer", "Installer stage error: ${err.message}")
                     VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
                 }
             } finally {
-                importInProgress.set(false)
+                busyOperation.set(false)
             }
         }
     }
 
     fun importLoaderFile(fileUri: Uri) {
-        if (!importInProgress.compareAndSet(false, true)) return
+        if (!tryAcquireBusy()) return
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             try {
@@ -339,22 +377,28 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }.onSuccess { imported ->
                     if (imported != null) {
+                        val isHelper = WineRuntimeUtils.isHelperExeName(imported.name)
+                        if (!isHelper && imported.name.endsWith(".exe", ignoreCase = true)) {
+                            updateSettings { it.copy(customTargetExePath = imported.absolutePath) }
+                        }
+                        VagWineSessionService.clearErrorIfIdle()
                         refreshEnvironment()
                     } else {
-                        VagWineSessionService.updateStatusError("Helper import failed — check Logs")
+                        VagWineSessionService.updateStatusError("Import failed — check Logs")
                     }
                 }.onFailure { err ->
                     LogRepository.append("import", "Helper import error: ${err.message}")
-                    VagWineSessionService.updateStatusError("Helper import failed — check Logs")
+                    VagWineSessionService.updateStatusError("Import failed — check Logs")
                 }
             } finally {
-                importInProgress.set(false)
+                busyOperation.set(false)
             }
         }
     }
 
     fun installFromLocalExe(exePath: String) {
         if (exePath.isBlank()) return
+        if (sessionState.value.isBusy || sessionState.value.bootstrapProgress != null || busyOperation.get()) return
         VagWineSessionService.startAction(
             context = appContext,
             action = VagWineSessionService.ACTION_LAUNCH_INSTALLER,
@@ -363,7 +407,8 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importRootfsTarball(fileUri: Uri) {
-        if (!importInProgress.compareAndSet(false, true)) return
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Importing runtime archive...")
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             try {
@@ -375,13 +420,19 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                         onLog = { LogRepository.append("runtime", it) },
                     )
                 }.onSuccess { ok ->
-                    if (ok) VagWineSessionService.refreshStatusNow(appContext, s)
+                    if (ok) {
+                        VagWineSessionService.clearErrorIfIdle()
+                        VagWineSessionService.refreshStatusNow(appContext, s)
+                    } else {
+                        VagWineSessionService.updateStatusError("Runtime archive import failed — check Logs")
+                    }
                 }.onFailure { err ->
                     LogRepository.append("rootfs", "Archive import error: ${err.message}")
                     VagWineSessionService.updateStatusError("Backup import failed — check Logs")
                 }
             } finally {
-                importInProgress.set(false)
+                busyOperation.set(false)
+                VagWineSessionService.updateBootstrapProgress(null)
             }
         }
     }
@@ -548,11 +599,13 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteReportFile(file: File): Boolean {
+        if (sessionState.value.isBusy) return false
         val sandbox = AppFilesBrowser.resolveSandboxRoot(appContext)
         if (AppFilesBrowser.isProtectedBinary(file, sandbox)) return false
         val deleted = runCatching { file.delete() }.getOrDefault(false)
         if (deleted) {
             LogRepository.append("ui", "Deleted ${file.name}")
+            refreshEnvironment()
         }
         return deleted
     }

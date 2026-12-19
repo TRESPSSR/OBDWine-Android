@@ -97,7 +97,7 @@ class FtdiD2xxBroker(
     val listenPort: Int
         get() = serverSocket?.localPort ?: 0
 
-    fun currentDeviceId(): Int? = device?.deviceId
+    fun currentDeviceId(): Int? = synchronized(usbIoLock) { device?.deviceId }
 
     fun descriptorInfo(): FtdiBrokerDeviceDescriptor? = device?.let {
         FtdiBrokerDeviceDescriptor(
@@ -183,6 +183,7 @@ class FtdiD2xxBroker(
         serverSocket = srv
         running.set(true)
 
+        lastUsbActivityMs = SystemClock.elapsedRealtime()
         val gen = readerGen.incrementAndGet()
         readerThread = Thread({ bulkInLoop(gen, conn, inEp, onLog) }, "vagwine-ftdi-d2xx-in-$gen").apply {
             isDaemon = true
@@ -275,16 +276,19 @@ class FtdiD2xxBroker(
             ?: UsbDescriptorHelper.readUsbStringDescriptor(conn, raw, 15)
             ?: descStr
         locId = usbDevice.deviceId.takeIf { it > 0 } ?: locId
-        ftdiChannelIndex = intf.id + 1
-        lastUsbActivityMs = SystemClock.elapsedRealtime()
-
-        device = usbDevice
-        connection = conn
-        usbInterface = intf
-        epIn = inEp
-        epOut = outEp
+        openHandle.set(0)
         ring.purge()
+        ring.wakeAll()
+        synchronized(usbIoLock) {
+            device = usbDevice
+            connection = conn
+            usbInterface = intf
+            epIn = inEp
+            epOut = outEp
+            ftdiChannelIndex = intf.id + 1
+        }
 
+        lastUsbActivityMs = SystemClock.elapsedRealtime()
         val gen = readerGen.incrementAndGet()
         readerThread = Thread({ bulkInLoop(gen, conn, inEp, onLog) }, "vagwine-ftdi-d2xx-in-$gen").apply {
             isDaemon = true
@@ -328,7 +332,7 @@ class FtdiD2xxBroker(
     private fun joinThreadQuietly(t: Thread?) {
         if (t != null && t !== Thread.currentThread() && t.isAlive) {
             runCatching { t.interrupt() }
-            runCatching { t.join(400L) }
+            runCatching { t.join(1_000L) }
         }
     }
 

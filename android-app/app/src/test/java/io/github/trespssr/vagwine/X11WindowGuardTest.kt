@@ -46,7 +46,7 @@ class X11WindowGuardTest {
 
     @Test
     fun `handles transient cycles safely without infinite loop`() {
-        val (finalOrder, _) = X11TransientStacking.computeRaises(
+        val (finalOrder, raises) = X11TransientStacking.computeRaises(
             listOf(
                 X11StackEntry(win = 0x100L, transientFor = 0x200L),
                 X11StackEntry(win = 0x200L, transientFor = 0x100L),
@@ -54,6 +54,7 @@ class X11WindowGuardTest {
         )
         assertEquals(2, finalOrder.size)
         assertTrue(finalOrder.containsAll(listOf(0x100L, 0x200L)))
+        assertTrue(raises.isEmpty())
     }
 
     @Test

@@ -8,6 +8,7 @@ import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -31,21 +32,81 @@ object BionicRuntimeBootstrapper {
 
     fun resolveWineserverBinary(wineDir: File): File = File(wineDir, "bin/wineserver")
 
-    fun resolveVcdsDir(context: Context, settings: AppSettings): File {
+    fun resolvePrimaryExe(context: Context, settings: AppSettings): File? {
+        val prefixDir = winePrefixDir(context, settings)
+        val driveC = File(prefixDir, "drive_c")
+        val driveCCanon = runCatching { driveC.canonicalPath }.getOrNull()
+        if (settings.customTargetExePath.isNotBlank() && driveCCanon != null) {
+            val custom = File(settings.customTargetExePath)
+            val customCanon = runCatching { custom.canonicalPath }.getOrNull()
+            if (custom.isFile && customCanon != null &&
+                customCanon.startsWith(driveCCanon + File.separator)
+            ) {
+                return custom
+            }
+        }
+
+        val rossRoot = File(driveC, "Ross-Tech")
+        if (rossRoot.isDirectory) {
+            val candidates = rossRoot.listFiles()
+                ?.filter { it.isDirectory }
+                ?.mapNotNull { WineRuntimeUtils.findPrimaryExeInDir(it) }
+                .orEmpty()
+            if (candidates.isNotEmpty()) {
+                return candidates.maxWithOrNull(
+                    compareBy<File> { WineRuntimeUtils.primaryExeRank(it, driveC) }
+                        .thenBy { it.lastModified() },
+                )
+            }
+            val legacyCandidates = rossRoot.listFiles()
+                ?.filter { it.isDirectory && WineRuntimeUtils.hasVcdsExe(it) }
+                .orEmpty()
+            if (legacyCandidates.isNotEmpty()) {
+                val dir = legacyCandidates.maxByOrNull { d ->
+                    val primary = WineRuntimeUtils.findCaseInsensitive(d, "VCDS.exe")
+                    val backup = WineRuntimeUtils.findCaseInsensitive(d, "VCDS.exeL")
+                    maxOf(primary?.lastModified() ?: 0L, backup?.lastModified() ?: 0L)
+                }
+                if (dir != null) {
+                    return WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exe")
+                        ?: WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exeL")
+                }
+            }
+        }
+
+        return WineRuntimeUtils.discoverInstalledApps(prefixDir).firstOrNull()
+    }
+
+    private val PROTECTED_TOP_DIR_NAMES = setOf(
+        "drive_c", "program files", "program files (x86)", "windows", "users", "ross-tech", "apps",
+    )
+
+    fun resolveRossTechAppDir(context: Context, settings: AppSettings): File {
         val rossRoot = File(winePrefixDir(context, settings), "drive_c/Ross-Tech")
         val defaultDir = File(rossRoot, "VCDS")
         if (!rossRoot.isDirectory) return defaultDir
-
+        val rossCanon = runCatching { rossRoot.canonicalPath }.getOrNull()
+        val curParent = resolvePrimaryExe(context, settings)?.parentFile
+        val curCanon = curParent?.let { runCatching { it.canonicalPath }.getOrNull() }
+        if (curParent != null && rossCanon != null && curCanon != null &&
+            curCanon.startsWith(rossCanon + File.separator)
+        ) {
+            return curParent
+        }
         val candidates = rossRoot.listFiles()
             ?.filter { it.isDirectory && WineRuntimeUtils.hasVcdsExe(it) }
             .orEmpty()
-        if (candidates.isEmpty()) return defaultDir
-
         return candidates.maxByOrNull { dir ->
             val primary = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exe")
             val backup = WineRuntimeUtils.findCaseInsensitive(dir, "VCDS.exeL")
-            maxOf(primary?.lastModified() ?: 0L, backup?.lastModified() ?: 0L)
+            maxOf(primary?.lastModified() ?: 0L, backup?.lastModified() ?: 0L, dir.lastModified())
         } ?: defaultDir
+    }
+
+    fun resolveVcdsDir(context: Context, settings: AppSettings): File {
+        val defaultDir = File(winePrefixDir(context, settings), "drive_c/Ross-Tech/VCDS")
+        val parent = resolvePrimaryExe(context, settings)?.parentFile ?: return defaultDir
+        return if (parent.name.lowercase(Locale.US) in PROTECTED_TOP_DIR_NAMES) defaultDir else parent
     }
 
     fun areRuntimeBinariesReady(context: Context, settings: AppSettings): Boolean {
@@ -78,15 +139,28 @@ object BionicRuntimeBootstrapper {
             return AppInstallSummary(rootfsPresent = false)
         }
         val prefixDir = winePrefixDir(context, settings)
-        val appDirFile = resolveVcdsDir(context, settings)
-        val primaryExeFile = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exe")
-        val backupExeFile = WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exeL")
+        val resolvedExe = resolvePrimaryExe(context, settings)
+        val appDirFile = resolvedExe?.parentFile ?: resolveVcdsDir(context, settings)
+        val isBackupExe = resolvedExe?.name?.endsWith(".exeL", ignoreCase = true) == true
+        val primaryExeFile = if (isBackupExe) {
+            WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exe")
+        } else {
+            resolvedExe
+        }
+        val backupExeFile = if (isBackupExe) {
+            resolvedExe
+        } else {
+            WineRuntimeUtils.findCaseInsensitive(appDirFile, "VCDS.exeL")
+        }
         val parsedExe = (primaryExeFile ?: backupExeFile)?.let { PeHeaderParser.parseEntryPage(it) }
         val installerFile = appDirFile.listFiles()?.firstOrNull { file ->
             file.isFile &&
                 file.name.endsWith(".exe", ignoreCase = true) &&
                 file.name.contains("installer", ignoreCase = true)
         }
+        val discoveredApps = WineRuntimeUtils.discoverInstalledApps(prefixDir)
+            .map { it.absolutePath }
+            .take(20)
         return AppInstallSummary(
             rootfsPresent = true,
             appDir = appDirFile.absolutePath,
@@ -96,6 +170,9 @@ object BionicRuntimeBootstrapper {
             hasHidHelper = WineRuntimeUtils.findHidHelperExe(prefixDir, appDirFile) != null,
             primaryExeIs64Bit = parsedExe?.is64Bit ?: false,
             bundledInstallerPath = installerFile?.absolutePath ?: "",
+            primaryExeName = (primaryExeFile ?: backupExeFile)?.name ?: "",
+            primaryExePath = (primaryExeFile ?: backupExeFile)?.absolutePath ?: "",
+            installedExePaths = discoveredApps,
         )
     }
 

@@ -39,8 +39,111 @@ object WineRuntimeUtils {
         return dir.listFiles()?.firstOrNull { it.name.equals(targetName, ignoreCase = true) }
     }
 
+    private val SUB_UTILITY_NAMES = setOf(
+        "vcds-64.exe",
+        "vcds-arm.exe",
+        "vcscope.exe",
+        "lcode.exe",
+        "tdigraph.exe",
+        "rt-updater.exe",
+        "vcds-config.exe",
+        "vcdsconfig.exe",
+    )
+
+    private val REDIST_TOKENS = listOf(
+        "installer", "setup", "uninst", "unins0", "dpinst", "vcredist", "vc_redist", "dxsetup", "ndp", "dotnet", "crash", "update",
+    )
+
+    private val SKIP_DRIVE_C_DIRS = setOf(
+        "windows", "users", "dosdevices", "programdata",
+    )
+
+    private val SKIP_PROGRAM_FILES_DIRS = setOf(
+        "common files", "internet explorer",
+    )
+
+    fun isExcludedFromAppDiscovery(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.US)
+        if (!lower.endsWith(".exe") && !lower.endsWith(".exel")) return true
+        if (isHelperExeName(fileName)) return true
+        if (lower in SUB_UTILITY_NAMES) return true
+        if (lower.endsWith("-64.exe") && lower.startsWith("vcds-")) return true
+        if (lower.endsWith("-arm.exe") && lower.startsWith("vcds-")) return true
+        if (REDIST_TOKENS.any { lower.contains(it) }) return true
+        return false
+    }
+
+    fun primaryExeRank(file: File, prefixDriveC: File? = null): Int {
+        val lower = file.name.lowercase(Locale.US)
+        return when {
+            lower == "vcds.exe" || lower == "vcds.exel" -> 100
+            (lower.startsWith("vcds-") && lower.endsWith(".exe")) || lower == "vcdslite.exe" -> 95
+            lower.startsWith("вася") ||
+                lower == "vd.exe" ||
+                lower.startsWith("vasya") ||
+                lower.startsWith("vagcom") ||
+                lower.startsWith("vag-com") ||
+                lower.startsWith("forscan") ||
+                lower.startsWith("carport") -> 90
+            else -> {
+                if (prefixDriveC != null) {
+                    val parentName = file.parentFile?.name?.lowercase(Locale.US).orEmpty()
+                    if (parentName.contains("ross-tech")) 80 else 50
+                } else {
+                    50
+                }
+            }
+        }
+    }
+
+    fun findPrimaryExeInDir(dir: File): File? {
+        if (!dir.isDirectory) return null
+        val candidates = dir.listFiles()?.filter { file ->
+            file.isFile &&
+                !isExcludedFromAppDiscovery(file.name) &&
+                PeHeaderParser.parseEntryPage(file) != null
+        }.orEmpty()
+        return candidates.maxWithOrNull(
+            compareBy<File> { primaryExeRank(it) }
+                .thenBy { it.lastModified() },
+        )
+    }
+
+    fun discoverInstalledApps(prefixDir: File): List<File> {
+        val driveC = File(prefixDir, "drive_c")
+        if (!driveC.isDirectory) return emptyList()
+        val found = mutableListOf<File>()
+
+        fun walk(dir: File, depth: Int, inProgramFiles: Boolean) {
+            if (depth > 3) return
+            val children = dir.listFiles() ?: return
+            for (child in children) {
+                if (runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)) continue
+                val lower = child.name.lowercase(Locale.US)
+                if (child.isDirectory) {
+                    if (lower.startsWith(".vagwine-")) continue
+                    if (depth == 0 && lower in SKIP_DRIVE_C_DIRS) continue
+                    if (inProgramFiles && (lower in SKIP_PROGRAM_FILES_DIRS || lower.startsWith("windows"))) continue
+                    val nextInPf = inProgramFiles || (depth == 0 && (lower == "program files" || lower == "program files (x86)"))
+                    walk(child, depth + 1, nextInPf)
+                } else if (child.isFile && !isExcludedFromAppDiscovery(child.name)) {
+                    if (PeHeaderParser.parseEntryPage(child) != null) {
+                        found += child
+                    }
+                }
+            }
+        }
+
+        walk(driveC, depth = 0, inProgramFiles = false)
+        return found.sortedWith(
+            compareByDescending<File> { primaryExeRank(it, driveC) }
+                .thenByDescending { it.lastModified() },
+        )
+    }
+
     fun hasVcdsExe(dir: File): Boolean =
-        findCaseInsensitive(dir, "VCDS.exe")?.isFile == true ||
+        findPrimaryExeInDir(dir) != null ||
+            findCaseInsensitive(dir, "VCDS.exe")?.isFile == true ||
             findCaseInsensitive(dir, "VCDS.exeL")?.isFile == true
 
     fun isHelperExeName(fileName: String): Boolean {
@@ -137,6 +240,7 @@ object WineRuntimeUtils {
     fun restoreOrphanedFtdiBackups(
         targetDir: File,
         onLog: (String) -> Unit,
+        isCleanTeardown: Boolean = false,
     ) {
         if (!targetDir.isDirectory) return
         val backups = targetDir.listFiles()?.filter {
@@ -165,7 +269,11 @@ object WineRuntimeUtils {
             if (restored) {
                 backup.delete()
                 marker.delete()
-                onLog("[usb] Restored original $origName after interrupted session")
+                if (isCleanTeardown) {
+                    onLog("[usb] Restored original $origName")
+                } else {
+                    onLog("[usb] Restored original $origName after interrupted session")
+                }
             }
         }
 
@@ -829,6 +937,23 @@ object WineRuntimeUtils {
         excludeNames: Set<String> = emptySet(),
     ): Long {
         if (!appDir.isDirectory) return 0L
+        val protectedTopDirs = setOf(
+            "drive_c",
+            "program files",
+            "program files (x86)",
+            "windows",
+            "users",
+            "ross-tech",
+            "apps",
+            "wine-prefix",
+            "files",
+        )
+        if (appDir.name.lowercase(Locale.US) in protectedTopDirs ||
+            (File(appDir, "windows").isDirectory && File(appDir, "users").isDirectory)
+        ) {
+            onLog("[storage] Refused to clean protected top-level directory: ${appDir.absolutePath}")
+            return 0L
+        }
         val protectedExactLower = setOf(
             "vcds.cfg",
             "myautoscan.txt",

@@ -37,6 +37,7 @@ class SettingsStore(context: Context) {
             ),
             useBuiltInFilePicker = prefs.getBoolean(KEY_USE_BUILTIN_PICKER, false),
             checkUpdatesOnStartup = prefs.getBoolean(KEY_CHECK_UPDATES, true),
+            customTargetExePath = prefs.getString(KEY_CUSTOM_TARGET_EXE, "") ?: "",
         )
     }
 
@@ -51,6 +52,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_LOCALE_MODE, settings.localeMode.id)
             .putBoolean(KEY_USE_BUILTIN_PICKER, settings.useBuiltInFilePicker)
             .putBoolean(KEY_CHECK_UPDATES, settings.checkUpdatesOnStartup)
+            .putString(KEY_CUSTOM_TARGET_EXE, settings.customTargetExePath)
             .apply()
     }
 
@@ -80,5 +82,6 @@ class SettingsStore(context: Context) {
         const val KEY_DISMISSED_UPDATE_TAG = "dismissed_update_tag"
         const val KEY_USE_BUILTIN_PICKER = "use_builtin_file_picker"
         const val KEY_CHECK_UPDATES = "check_updates_on_startup"
+        const val KEY_CUSTOM_TARGET_EXE = "custom_target_exe"
     }
 }

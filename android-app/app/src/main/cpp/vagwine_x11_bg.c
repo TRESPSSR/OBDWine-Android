@@ -213,15 +213,18 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     }
 
     uint16_t seq = 0u;
-    uint16_t kill_seq = 0u;
+    uint16_t free_seq = 0u;
     if (prev_pixmap_id != 0) {
-        uint8_t kill_req[8];
-        kill_req[0] = 113; /* KillClient */
-        kill_req[1] = 0;
-        put_u16_le(kill_req + 2, 2);
-        put_u32_le(kill_req + 4, (uint32_t)prev_pixmap_id);
-        kill_seq = (uint16_t)(++seq);
-        (void)write_all_fd(fd, kill_req, sizeof(kill_req));
+        uint8_t free_req[8];
+        free_req[0] = 54; /* FreePixmap */
+        free_req[1] = 0;
+        put_u16_le(free_req + 2, 2);
+        put_u32_le(free_req + 4, (uint32_t)prev_pixmap_id);
+        free_seq = (uint16_t)(++seq);
+        if (write_all_fd(fd, free_req, sizeof(free_req)) != 0) {
+            close(fd);
+            return 0;
+        }
     }
 
     uint32_t pixmap_id = res_id_base | 1u;
@@ -363,8 +366,8 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
         return 0;
     }
 
-    /* FreeGC(8) + ChangeWindowAttributes(16) + ClearArea(16) + SetCloseDownMode(4) + GetInputFocus(4) */
-    uint8_t finish_reqs[48];
+    /* Phase A: FreeGC(8) + ChangeWindowAttributes(16) + ClearArea(16) + GetInputFocus(4) */
+    uint8_t finish_reqs[44];
     memset(finish_reqs, 0, sizeof(finish_reqs));
 
     finish_reqs[0] = 60; /* FreeGC */
@@ -382,14 +385,10 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     put_u16_le(finish_reqs + 26, 4);
     put_u32_le(finish_reqs + 28, root_window);
 
-    finish_reqs[40] = 112; /* SetCloseDownMode */
-    finish_reqs[41] = 1;   /* RetainPermanent */
+    finish_reqs[40] = 43; /* GetInputFocus (sync before RetainPermanent) */
     put_u16_le(finish_reqs + 42, 1);
 
-    finish_reqs[44] = 43; /* GetInputFocus (sync) */
-    put_u16_le(finish_reqs + 46, 1);
-
-    uint16_t sync_seq = (uint16_t)(seq + 5u); /* FreeGC + ChangeWin + ClearArea + SetCloseDown + GetInputFocus */
+    uint16_t sync_seq = (uint16_t)(seq + 4u); /* FreeGC + ChangeWin + ClearArea + GetInputFocus */
 
     if (write_all_fd(fd, finish_reqs, sizeof(finish_reqs)) != 0) {
         close(fd);
@@ -406,8 +405,8 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
         uint8_t pkt_type = pkt[0];
         uint16_t pkt_seq = get_u16_le(pkt + 2);
         if (pkt_type == 0u) {
-            if (kill_seq != 0u && pkt_seq == kill_seq) {
-                /* Stale prev_pixmap_id KillClient error is expected and harmless. */
+            if (free_seq != 0u && pkt_seq == free_seq) {
+                /* Stale prev_pixmap_id BadPixmap error is expected and harmless. */
                 continue;
             }
             sync_ok = 0;
@@ -433,6 +432,58 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
             if (pkt_seq == sync_seq) {
                 sync_ok = 1;
                 break;
+            }
+        }
+    }
+
+    if (sync_ok) {
+        /* Phase B: RetainPermanent only after zero X11 errors so failures never leak the pixmap. */
+        uint8_t retain_reqs[8];
+        memset(retain_reqs, 0, sizeof(retain_reqs));
+        retain_reqs[0] = 112; /* SetCloseDownMode */
+        retain_reqs[1] = 1;   /* RetainPermanent */
+        put_u16_le(retain_reqs + 2, 1);
+
+        retain_reqs[4] = 43; /* GetInputFocus (sync) */
+        put_u16_le(retain_reqs + 6, 1);
+
+        uint16_t retain_seq = (uint16_t)(sync_seq + 2u);
+        sync_ok = 0;
+        if (write_all_fd(fd, retain_reqs, sizeof(retain_reqs)) == 0) {
+            for (int pkt_i = 0; pkt_i < 16; pkt_i++) {
+                uint8_t pkt[32];
+                if (read_all_fd(fd, pkt, sizeof(pkt)) != 0) {
+                    sync_ok = 0;
+                    break;
+                }
+                uint8_t pkt_type = pkt[0];
+                uint16_t pkt_seq = get_u16_le(pkt + 2);
+                if (pkt_type == 0u) {
+                    sync_ok = 0;
+                    break;
+                }
+                if (pkt_type == 1u) {
+                    uint32_t extra_words = get_u32_le(pkt + 4);
+                    size_t rem = (size_t)extra_words * 4u;
+                    uint8_t scratch[256];
+                    int drain_ok = 1;
+                    while (rem > 0u) {
+                        size_t chunk = rem < sizeof(scratch) ? rem : sizeof(scratch);
+                        if (read_all_fd(fd, scratch, chunk) != 0) {
+                            drain_ok = 0;
+                            break;
+                        }
+                        rem -= chunk;
+                    }
+                    if (!drain_ok) {
+                        sync_ok = 0;
+                        break;
+                    }
+                    if (pkt_seq == retain_seq) {
+                        sync_ok = 1;
+                        break;
+                    }
+                }
             }
         }
     }
