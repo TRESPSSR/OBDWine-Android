@@ -334,7 +334,7 @@ private fun DailyDashboardView(
                     enabled = canEditFiles,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.step2_add_helper_optional))
                 }
             }
 
@@ -423,7 +423,7 @@ private fun DailyDashboardView(
                         enabled = canEditFiles,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.step2_add_helper))
                     }
                     if (settings.launchMode == LaunchMode.AUTO) {
                         OutlinedButton(
@@ -668,24 +668,19 @@ private fun SetupWorkflowView(
                     Text(stringResource(R.string.step2_switch_32bit), maxLines = 1, softWrap = false)
                 }
             }
-            Row(
+            Button(
+                onClick = onPickInstallerExe,
+                enabled = canEditFiles,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
-                    onClick = onPickInstallerExe,
-                    enabled = canEditFiles,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.step2_install_exe), maxLines = 1, softWrap = false)
-                }
-                OutlinedButton(
-                    onClick = onPickLoaderExe,
-                    enabled = canEditFiles,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
-                }
+                Text(stringResource(R.string.step2_install_exe))
+            }
+            OutlinedButton(
+                onClick = onPickLoaderExe,
+                enabled = canEditFiles,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.step2_add_helper_optional))
             }
         }
     }

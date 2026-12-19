@@ -55,8 +55,8 @@
     <string name="step2_arch_32">32-бит</string>
     <string name="step2_arch_64">64-бит</string>
     <string name="step2_switch_32bit">Переключить на 32-бит</string>
-    <string name="step2_install_exe">Установить (.exe)</string>
-    <string name="step2_add_helper">Добавить загрузчик</string>
+    <string name="step2_install_exe">Установить VCDS (.exe)</string>
+    <string name="step2_add_helper">Добавить загрузчик (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Разрешить USB</string>
@@ -79,7 +79,7 @@
     <string name="guide_title">Пошаговая инструкция</string>
     <string name="guide_step1">1. Нажмите «Установить движок» на шаге 1.</string>
     <string name="guide_step2">2. На шаге 2 выберите установщик .exe.</string>
-    <string name="guide_step3">3. Если вашему кабелю нужен загрузчик (VCDSLoader / VIIPlusLoader), добавьте его кнопкой «Добавить загрузчик».</string>
+    <string name="guide_step3">3. Добавьте совместимый загрузчик (.exe), только если он требуется вашему интерфейсу.</string>
     <string name="guide_step4">4. Сначала подключите кабель к телефону и разрешите доступ, затем подключите к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
     <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить в Настройки -&gt; Расширенные.</string>
     <string name="guide_safety_note">Важно: поддерживайте напряжение АКБ выше 12,5 В и не отключайте кабель во время кодирования или адаптации.</string>
@@ -248,4 +248,5 @@
     <string name="ui_language_hint">Меняет только язык интерфейса VagWine, а не кодировку программы Windows.</string>
     <string name="ui_language_busy">Перед сменой языка остановите активный сеанс или дождитесь завершения настройки.</string>
     <string name="ui_language_legacy">На Android 9–12 VagWine использует язык системы. Измените его в настройках Android.</string>
+    <string name="step2_add_helper_optional">Добавить загрузчик (.exe) — необязательно</string>
 </resources>

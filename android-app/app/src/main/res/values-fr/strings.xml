@@ -55,8 +55,8 @@
     <string name="step2_arch_32">32 bits</string>
     <string name="step2_arch_64">64 bits</string>
     <string name="step2_switch_32bit">Passer à l’exécutable 32 bits</string>
-    <string name="step2_install_exe">Installer le logiciel (.exe)</string>
-    <string name="step2_add_helper">Ajouter un auxiliaire (.exe)</string>
+    <string name="step2_install_exe">Installer VCDS (.exe)</string>
+    <string name="step2_add_helper">Ajouter un lanceur (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
     <string name="step3_allow_usb">Autoriser l’accès USB</string>
@@ -79,7 +79,7 @@
     <string name="guide_title">Guide pas à pas</string>
     <string name="guide_step1">1. Appuyez sur Installer le moteur Wine à l’étape 1.</string>
     <string name="guide_step2">2. À l’étape 2, sélectionnez votre programme d’installation .exe.</string>
-    <string name="guide_step3">3. Si votre câble nécessite un lanceur (VCDSLoader / VIIPlusLoader), ajoutez-le via Ajouter un auxiliaire (.exe).</string>
+    <string name="guide_step3">3. Ajoutez un lanceur compatible (.exe) uniquement si votre interface en nécessite un.</string>
     <string name="guide_step4">4. Branchez d’abord le câble USB au téléphone et autorisez l’accès, puis connectez-le au véhicule (contact mis) et appuyez sur Lancer.</string>
     <string name="guide_step5">5. Les versions russes (RUS) sont détectées automatiquement. Vous pouvez modifier l’encodage du texte dans Paramètres → Avancé.</string>
     <string name="guide_safety_note">Important : maintenez la tension de la batterie du véhicule au-dessus de 12,5 V et ne débranchez jamais le câble pendant un codage ou une adaptation.</string>
@@ -141,7 +141,7 @@
     <string name="settings_software_engine_title">Logiciel et moteur</string>
     <string name="settings_storage_used">Espace utilisé : %1$d Mo</string>
     <string name="settings_clean_caches">Vider les caches</string>
-    <string name="settings_reset_app_files">Réinitialiser les fichiers du logiciel</string>
+    <string name="settings_reset_app_files">Réinitialiser les fichiers</string>
     <string name="settings_reset_app_dialog_title">Réinitialiser les fichiers du logiciel ?</string>
     <string name="settings_reset_app_dialog_body">Supprime les exécutables et les auxiliaires installés pour permettre une réinstallation propre. Vos journaux, analyses, fichiers de débogage, Labels/User, VCDS.CFG et le moteur Wine sont conservés.</string>
     <string name="settings_reset_app_dialog_confirm">Réinitialiser</string>
@@ -248,4 +248,5 @@
     <string name="ui_language_hint">Modifie uniquement la langue de VagWine, pas l’encodage du logiciel Windows.</string>
     <string name="ui_language_busy">Arrêtez la session active ou attendez la fin de la configuration avant de changer de langue.</string>
     <string name="ui_language_legacy">Sous Android 9 à 12, VagWine utilise la langue du système. Modifiez-la dans les paramètres Android.</string>
+    <string name="step2_add_helper_optional">Ajouter un lanceur (.exe) – facultatif</string>
 </resources>

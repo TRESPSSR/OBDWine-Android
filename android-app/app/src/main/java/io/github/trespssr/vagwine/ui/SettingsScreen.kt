@@ -252,14 +252,14 @@ fun SettingsScreen(
                         enabled = !session.isBusy && !bootstrapping,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text(stringResource(R.string.settings_clean_caches), maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.settings_clean_caches))
                     }
                     OutlinedButton(
                         onClick = { showResetAppDialog = true },
                         enabled = canEditFiles && install.hasAnyExecutable,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text(stringResource(R.string.settings_reset_app_files), maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.settings_reset_app_files))
                     }
                 }
 
@@ -273,24 +273,19 @@ fun SettingsScreen(
                     }
                 }
 
-                Row(
+                OutlinedButton(
+                    onClick = onPickInstallerExe,
+                    enabled = canEditFiles,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = onPickInstallerExe,
-                        enabled = canEditFiles,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.step2_install_exe), maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(
-                        onClick = onPickLoaderExe,
-                        enabled = canEditFiles,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.step2_add_helper), maxLines = 1, softWrap = false)
-                    }
+                    Text(stringResource(R.string.step2_install_exe))
+                }
+                OutlinedButton(
+                    onClick = onPickLoaderExe,
+                    enabled = canEditFiles,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.step2_add_helper_optional))
                 }
 
                 HorizontalDivider()
