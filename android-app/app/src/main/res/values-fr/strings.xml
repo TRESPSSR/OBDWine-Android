@@ -125,6 +125,9 @@
     <string name="display_next_window">Fenêtre</string>
     <string name="display_stop">Arrêter</string>
     <string name="display_open_builtin">Ouvrir l’écran</string>
+    <string name="display_usb_none">Aucun USB</string>
+    <string name="display_usb_lost_restart">USB perdu — redémarrer</string>
+    <string name="display_usb_lost_notice">Adaptateur USB déconnecté. Arrêtez la session, rebranchez le câble et relancez.</string>
 
     <!-- Settings Screen -->
     <string name="settings_general_title">Affichage et connexion</string>
@@ -136,7 +139,7 @@
     <string name="settings_wallpaper_custom_none">Aucune image sélectionnée.</string>
     <string name="settings_wallpaper_choose">Choisir une photo</string>
     <string name="settings_allow_net_title">Autoriser les vérifications de mises à jour en ligne</string>
-    <string name="settings_allow_net_desc">Bloque par défaut les domaines de mise à jour Ross-Tech. Activez cette option uniquement si votre interface d’origine nécessite des vérifications en ligne.</string>
+    <string name="settings_allow_net_desc">Bloque par défaut les domaines de mise à jour des logiciels de diagnostic. Activez cette option uniquement si votre interface d’origine nécessite des vérifications en ligne.</string>
 
     <string name="settings_diagnostic_software_title">Logiciel de diagnostic</string>
     <string name="settings_wine_environment_title">Environnement Wine</string>
@@ -195,7 +198,6 @@
     <string name="oem_oneplus_otg_tip">OnePlus / OPPO : activez la connexion OTG dans les paramètres système et désactivez l’optimisation de la batterie pour éviter une coupure USB après 10 minutes.</string>
     <string name="settings_oem_otg_action">Ouvrir les paramètres OTG / système</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei : autorisez le démarrage automatique, définissez la batterie sur Sans restriction et autorisez les fenêtres contextuelles si nécessaire.</string>
-    <string name="error_no_file_picker">Aucun sélecteur de fichiers disponible sur cet appareil.</string>
     <string name="error_no_browser">Aucun navigateur disponible pour ouvrir le lien.</string>
     <string name="files_loading">Chargement…</string>
 

@@ -263,6 +263,15 @@ class CableDetectorTest {
         )
     }
 
+    @Test
+    fun excludesUnknownNonHidAndNonHidStm32Devices() {
+        assertFalse(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x0483, 0xA0CB, hidMode = false))
+        assertTrue(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x0483, 0xA0CB, hidMode = true))
+        assertFalse(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x1234, 0x5678, hidMode = false))
+        assertTrue(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x1234, 0x5678, hidMode = true))
+        assertTrue(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x0403, 0xFA24, hidMode = false))
+    }
+
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {
         override val name: String = "fake"
         override suspend fun detectCables(): List<CableInfo> = cables

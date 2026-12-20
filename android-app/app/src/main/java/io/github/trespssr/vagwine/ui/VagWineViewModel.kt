@@ -29,6 +29,7 @@ import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
+import io.github.trespssr.vagwine.model.SessionStatus
 import io.github.trespssr.vagwine.model.WallpaperMode
 import io.github.trespssr.vagwine.service.VagWineSessionService
 import io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport
@@ -37,16 +38,22 @@ import io.github.trespssr.vagwine.x11.EmbeddedX11Runtime
 import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import java.io.File
 import java.io.OutputStream
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class VagWineViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
@@ -64,6 +71,10 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     private var refreshJob: Job? = null
     private var cableRefreshJob: Job? = null
     private val busyOperation = AtomicBoolean(false)
+    private val _isUiOperationBusy = MutableStateFlow(false)
+    val isUiOperationBusy: StateFlow<Boolean> = _isUiOperationBusy.asStateFlow()
+    private val _uiNotices = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val uiNotices: SharedFlow<String> = _uiNotices.asSharedFlow()
     private val updateCheckInProgress = AtomicBoolean(false)
 
     private val _hasCustomWallpaper = MutableStateFlow(false)
@@ -82,7 +93,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         LogRepository.init(appContext)
         viewModelScope.launch {
             VagWineSessionService.lastDetectedTargetExe.collect { detected ->
-                if (detected != null && detected != _settings.value.customTargetExePath) {
+                if (detected.isNotBlank() && detected != _settings.value.customTargetExePath) {
                     _settings.update { it.copy(customTargetExePath = detected) }
                 }
             }
@@ -110,7 +121,14 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
 
     private fun tryAcquireBusy(): Boolean {
         if (sessionState.value.isBusy || sessionState.value.bootstrapProgress != null) return false
-        return busyOperation.compareAndSet(false, true)
+        val acquired = busyOperation.compareAndSet(false, true)
+        if (acquired) _isUiOperationBusy.value = true
+        return acquired
+    }
+
+    private fun releaseBusy() {
+        busyOperation.set(false)
+        _isUiOperationBusy.value = false
     }
 
     fun requestUsbPermissions() {
@@ -133,7 +151,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 }
                 refreshCablesOnly()
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
             }
         }
     }
@@ -159,7 +177,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     VagWineSessionService.updateStatusError("Runtime setup failed — check Logs")
                 }
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
                 VagWineSessionService.updateBootstrapProgress(null)
                 VagWineSessionService.refreshStatusNow(appContext, s)
             }
@@ -196,7 +214,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     VagWineSessionService.updateStatusError("Failed to read custom wallpaper — check Logs")
                 }
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
             }
         }
     }
@@ -210,6 +228,9 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setCustomTargetExe(exePath: String) {
         updateSettings { it.copy(customTargetExePath = exePath) }
         LogRepository.append("ui", "Selected launch executable: $exePath")
+        if (exePath.isNotBlank()) {
+            _uiNotices.tryEmit("Launch app: ${File(exePath).name}")
+        }
         VagWineSessionService.clearErrorIfIdle()
         refreshEnvironment()
     }
@@ -250,11 +271,20 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     action = VagWineSessionService.ACTION_LAUNCH,
                     skipUsbPrompt = true,
                 )
-                withContext(Dispatchers.Main) {
-                    PrebuiltLorieX11Host.bringToForeground(launcherContext)
+                val nextState = withTimeoutOrNull(1500L) {
+                    sessionState.first {
+                        it.status == SessionStatus.STARTING ||
+                            it.status == SessionStatus.RUNNING ||
+                            it.status == SessionStatus.ERROR
+                    }
+                }
+                if (nextState?.status != SessionStatus.ERROR) {
+                    withContext(Dispatchers.Main) {
+                        PrebuiltLorieX11Host.bringToForeground(launcherContext)
+                    }
                 }
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
             }
         }
     }
@@ -300,12 +330,14 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 )
                 VagWineSessionService.refreshStatusNow(appContext, s)
                 val mb = freed / (1024 * 1024)
-                VagWineSessionService.updateStatusMessage("Cleaned caches ($mb MB reclaimed)")
+                val msg = "Cleaned caches ($mb MB reclaimed)"
+                VagWineSessionService.updateStatusMessage(msg)
+                _uiNotices.tryEmit(msg)
             } catch (err: Throwable) {
                 LogRepository.append("storage", "Cache cleanup error: ${err.message}")
                 VagWineSessionService.updateStatusError("Cache cleanup failed — check Logs")
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
             }
         }
     }
@@ -316,23 +348,45 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
             val s = _settings.value
             try {
                 val engine = RuntimeEngineRegistry.forSettings(s)
-                val appDir = engine.appDir(appContext, s)
-                val freed = WineRuntimeUtils.cleanInstalledAppFiles(
-                    appDir = appDir,
-                    keepHelpers = false,
-                    onLog = { LogRepository.append("storage", it) },
+                val protectedTopDirs = setOf(
+                    "drive_c", "program files", "program files (x86)", "windows", "users", "ross-tech", "apps",
                 )
-                if (s.customTargetExePath.isNotBlank() && !java.io.File(s.customTargetExePath).isFile) {
+                val primary = BionicRuntimeBootstrapper.resolvePrimaryExe(appContext, s)
+                val parent = primary?.parentFile
+                val freed = if (primary != null && parent != null &&
+                    parent.name.lowercase(Locale.US) in protectedTopDirs
+                ) {
+                    WineRuntimeUtils.restoreOrphanedFtdiBackups(
+                        parent,
+                        onLog = { LogRepository.append("storage", it) },
+                    )
+                    val fileSize = primary.length()
+                    if (runCatching { primary.delete() }.getOrDefault(false)) {
+                        LogRepository.append("storage", "Removed standalone executable ${primary.name}")
+                        fileSize
+                    } else {
+                        0L
+                    }
+                } else {
+                    WineRuntimeUtils.cleanInstalledAppFiles(
+                        appDir = parent ?: engine.appDir(appContext, s),
+                        keepHelpers = false,
+                        onLog = { LogRepository.append("storage", it) },
+                    )
+                }
+                if (s.customTargetExePath.isNotBlank() && !File(s.customTargetExePath).isFile) {
                     updateSettings { it.copy(customTargetExePath = "") }
                 }
                 VagWineSessionService.refreshStatusNow(appContext, _settings.value)
                 val mb = freed / (1024 * 1024)
-                VagWineSessionService.updateStatusMessage("App files reset ($mb MB reclaimed)")
+                val msg = "App files reset ($mb MB reclaimed)"
+                VagWineSessionService.updateStatusMessage(msg)
+                _uiNotices.tryEmit(msg)
             } catch (err: Throwable) {
                 LogRepository.append("storage", "App reset error: ${err.message}")
                 VagWineSessionService.updateStatusError("App reset failed — check Logs")
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
             }
         }
     }
@@ -361,7 +415,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
                 }
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
             }
         }
     }
@@ -391,7 +445,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     VagWineSessionService.updateStatusError("Import failed — check Logs")
                 }
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
             }
         }
     }
@@ -431,7 +485,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     VagWineSessionService.updateStatusError("Backup import failed — check Logs")
                 }
             } finally {
-                busyOperation.set(false)
+                releaseBusy()
                 VagWineSessionService.updateBootstrapProgress(null)
             }
         }
@@ -449,6 +503,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 } ?: error("Could not open destination URI")
             }.onSuccess {
                 LogRepository.append("ui", "Exported diagnostic log")
+                _uiNotices.tryEmit("Exported diagnostic log")
             }.onFailure { err ->
                 LogRepository.append("ui", "Export failed: ${err.message}")
             }
@@ -478,6 +533,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 outFile
             }.onSuccess { outFile ->
                 LogRepository.append("ui", "Saved to ${outFile.absolutePath}")
+                _uiNotices.tryEmit("Saved ${outFile.name}")
             }.onFailure { err ->
                 LogRepository.append("ui", "Export failed: ${err.message}")
                 VagWineSessionService.updateStatusError("Export failed — check storage permission")
@@ -501,6 +557,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 outFile
             }.onSuccess { outFile ->
                 LogRepository.append("ui", "Saved to ${outFile.absolutePath}")
+                _uiNotices.tryEmit("Saved ${outFile.name}")
             }.onFailure { err ->
                 LogRepository.append("ui", "Save failed (${sourceFile.name}): ${err.message}")
                 VagWineSessionService.updateStatusError("Save failed — check storage permission")
@@ -592,6 +649,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 } ?: error("Could not open destination URI")
             }.onSuccess {
                 LogRepository.append("ui", "Saved ${sourceFile.name}")
+                _uiNotices.tryEmit("Saved ${sourceFile.name}")
             }.onFailure { err ->
                 LogRepository.append("ui", "Save failed (${sourceFile.name}): ${err.message}")
             }

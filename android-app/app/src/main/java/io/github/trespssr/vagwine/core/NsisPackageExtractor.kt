@@ -52,14 +52,12 @@ object NsisPackageExtractor {
     fun hasWin32TargetInSevenZipListing(listingStdout: String): Boolean =
         listingStdout.lineSequence().any { raw ->
             val line = raw.trim()
-            val lower = line.lowercase(Locale.US)
-            if (lower.contains("installer") ||
-                lower.contains("setup") ||
-                lower.contains("uninst") ||
-                lower.contains("loader") ||
-                lower.endsWith("-64.exe") ||
-                lower.endsWith("-arm.exe")
-            ) {
+            val baseName = line.substringAfterLast(' ').substringAfterLast('/').substringAfterLast('\\')
+            if (WineRuntimeUtils.isExcludedFromAppDiscovery(baseName)) {
+                return@any false
+            }
+            val lower = baseName.lowercase(Locale.US)
+            if (lower.endsWith("-64.exe") || lower.endsWith("-arm.exe")) {
                 return@any false
             }
             WIN32_BIN_LINE_REGEX.containsMatchIn(line)

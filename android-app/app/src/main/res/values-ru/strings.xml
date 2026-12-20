@@ -101,7 +101,7 @@
     <string name="locale_latin_label">Западная (CP1252)</string>
     <string name="locale_latin_desc">Английская и западноевропейская кодировка (C.UTF-8, ACP 1252).</string>
     <string name="locale_cyrillic_label">Русская (CP1251)</string>
-    <string name="locale_cyrillic_desc">Принудительно включает кириллицу (ru_RU.UTF-8, ACP 1251), чтобы не было «?????». </string>
+    <string name="locale_cyrillic_desc">Принудительно включает кириллицу (ru_RU.UTF-8, ACP 1251), чтобы не было «?????».</string>
 
     <string name="diag_normal_label">Обычный</string>
     <string name="diag_normal_desc">Стандартный журнал ошибок для повседневной диагностики.</string>
@@ -125,6 +125,9 @@
     <string name="display_next_window">Окно</string>
     <string name="display_stop">Стоп</string>
     <string name="display_open_builtin">Открыть экран</string>
+    <string name="display_usb_none">Нет USB</string>
+    <string name="display_usb_lost_restart">USB отключён — перезапуск</string>
+    <string name="display_usb_lost_notice">USB-адаптер отключён. Остановите сессию, переподключите кабель и запустите снова.</string>
 
     <!-- Settings Screen -->
     <string name="settings_general_title">Экран и сеть</string>
@@ -136,7 +139,7 @@
     <string name="settings_wallpaper_custom_none">Изображение ещё не выбрано.</string>
     <string name="settings_wallpaper_choose">Выбрать фото</string>
     <string name="settings_allow_net_title">Разрешить проверку обновлений</string>
-    <string name="settings_allow_net_desc">По умолчанию блокирует домены обновлений Ross-Tech. Включайте только если вашему оригинальному адаптеру нужна сетевая проверка.</string>
+    <string name="settings_allow_net_desc">По умолчанию блокирует домены проверки обновлений диагностического ПО. Включайте только если вашему оригинальному адаптеру нужна сетевая проверка.</string>
 
     <string name="settings_diagnostic_software_title">Диагностическое ПО</string>
     <string name="settings_wine_environment_title">Среда Wine</string>
@@ -195,7 +198,6 @@
     <string name="oem_oneplus_otg_tip">OnePlus / OPPO: включите OTG-подключение в системных настройках и отключите оптимизацию батареи, чтобы USB не отключался через 10 мин.</string>
     <string name="settings_oem_otg_action">Открыть настройки OTG / системы</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: разрешите автозапуск, выберите режим батареи «Без ограничений» и разрешите всплывающие окна.</string>
-    <string name="error_no_file_picker">На этом устройстве нет системного файлового менеджера для выбора файлов.</string>
     <string name="error_no_browser">На устройстве нет браузера для открытия ссылки.</string>
     <string name="files_loading">Загрузка...</string>
 

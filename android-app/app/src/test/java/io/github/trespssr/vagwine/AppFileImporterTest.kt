@@ -1,0 +1,125 @@
+package io.github.trespssr.vagwine
+
+import io.github.trespssr.vagwine.core.AppFileImporter
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.Charset
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class AppFileImporterTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun sanitizeFileNameAndStemPreserveUnicodeAndStripUnsafeChars() {
+        val importer = AppFileImporter()
+        assertEquals("Вася Диагност.exe", importer.sanitizeFileName("Вася Диагност.exe", "fallback.exe"))
+        assertEquals("Diagnostic éà (v2).exe", importer.sanitizeFileName("dir/sub\\Diagnostic éà (v2).exe", "fallback.exe"))
+        assertEquals("bad_name_.exe", importer.sanitizeFileName("bad:name?.exe", "fallback.exe"))
+        assertEquals("clean.exe", importer.sanitizeFileName("\u0000clean.exe", "fallback.exe"))
+        assertEquals("fallback.exe", importer.sanitizeFileName("...", "fallback.exe"))
+
+        assertEquals("Вася Диагност (RUS)", importer.sanitizeDirStem("Вася Диагност (RUS).zip"))
+        assertEquals("PortableApp", importer.sanitizeDirStem("..."))
+        assertEquals("name_with_spaces", importer.sanitizeDirStem("  name_with_spaces.  .zip"))
+    }
+
+    @Test
+    fun extractZipSafelySupportsUtf8AndCp866AndSkipsTraversal() {
+        val importer = AppFileImporter()
+        val root = tempFolder.newFolder("zip-test")
+
+        val utf8Zip = File(root, "utf8.zip")
+        writeZip(
+            utf8Zip,
+            Charsets.UTF_8,
+            listOf(
+                "Вася/readme.txt" to "ok",
+                "../evil.exe" to "blocked",
+            ),
+        )
+        val utf8Dest = File(root, "utf8-out").apply { mkdirs() }
+        assertTrue(importer.extractZipSafely(utf8Zip, utf8Dest) {})
+        assertTrue(File(utf8Dest, "Вася/readme.txt").isFile)
+        assertFalse(File(root, "evil.exe").exists())
+
+        val cp866Zip = File(root, "cp866.zip")
+        writeZip(
+            cp866Zip,
+            Charset.forName("IBM866"),
+            listOf("Вася/файл.txt" to "cp866"),
+        )
+        val cp866Dest = File(root, "cp866-out").apply { mkdirs() }
+        assertTrue(importer.extractZipSafely(cp866Zip, cp866Dest) {})
+        assertTrue(File(cp866Dest, "Вася/файл.txt").isFile)
+
+        val cp1251Zip = File(root, "cp1251.zip")
+        writeZip(
+            cp1251Zip,
+            Charset.forName("windows-1251"),
+            listOf("Вася/файл.txt" to "cp1251"),
+        )
+        val cp1251Dest = File(root, "cp1251-out").apply { mkdirs() }
+        assertTrue(importer.extractZipSafely(cp1251Zip, cp1251Dest) {})
+    }
+
+    @Test
+    fun findPrimaryAppRootDirRanksByPrimaryExeRankAndPrefersShallowerDepth() {
+        val importer = AppFileImporter()
+        val pe32 = buildMinimalPe32Bytes()
+        val extractRoot = tempFolder.newFolder("extract-root")
+
+        // Mixed archive: helper in root + primary app in Ross-Tech/VCDS and lower-ranked tool in tools/
+        File(extractRoot, "VCDSLoader.exe").writeBytes(pe32)
+        val toolsDir = File(extractRoot, "tools").apply { mkdirs() }
+        File(toolsDir, "GenericTool.exe").writeBytes(pe32)
+        val rossDir = File(extractRoot, "Ross-Tech/VCDS").apply { mkdirs() }
+        File(rossDir, "VCDS.exe").writeBytes(pe32)
+
+        assertEquals(rossDir.canonicalPath, importer.findPrimaryAppRootDir(extractRoot)?.canonicalPath)
+
+        // Equal rank: shallower extractRoot (depth 0) beats nested directory (depth 1).
+        val shallowRoot = tempFolder.newFolder("shallow-root")
+        File(shallowRoot, "FORScan.exe").writeBytes(pe32)
+        val nestedDir = File(shallowRoot, "sub").apply { mkdirs() }
+        File(nestedDir, "FORScan.exe").writeBytes(pe32)
+
+        assertEquals(shallowRoot.canonicalPath, importer.findPrimaryAppRootDir(shallowRoot)?.canonicalPath)
+    }
+
+    private fun writeZip(target: File, charset: Charset, entries: List<Pair<String, String>>) {
+        ZipOutputStream(FileOutputStream(target), charset).use { zos ->
+            for ((name, content) in entries) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(content.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+        }
+    }
+
+    private fun buildMinimalPe32Bytes(): ByteArray {
+        val buf = ByteArray(512)
+        buf[0] = 0x4D
+        buf[1] = 0x5A
+        val peOff = 0x80
+        buf[60] = (peOff and 0xFF).toByte()
+        buf[peOff] = 'P'.code.toByte()
+        buf[peOff + 1] = 'E'.code.toByte()
+        buf[peOff + 4] = 0x4C
+        buf[peOff + 5] = 0x01
+        val optOff = peOff + 24
+        buf[optOff] = 0x0B
+        buf[optOff + 1] = 0x01
+        buf[optOff + 16] = 0x00
+        buf[optOff + 17] = 0x10
+        buf[optOff + 30] = 0x40
+        return buf
+    }
+}

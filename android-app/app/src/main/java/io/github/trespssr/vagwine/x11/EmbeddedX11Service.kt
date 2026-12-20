@@ -216,6 +216,7 @@ class EmbeddedX11Service : Service() {
         EmbeddedX11Runtime.serverStarted = false
         EmbeddedX11Runtime.serverStartClaimed.set(false)
         EmbeddedX11Runtime.cmdEntryPoint = null
+        EmbeddedX11Runtime.resetWallpaperState()
         workerExecutor.execute {
             runCatching { NativeX11WindowGuard.stop() }
             val tmpDir = File(cacheDir, "tmp")

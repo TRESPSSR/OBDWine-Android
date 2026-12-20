@@ -104,16 +104,11 @@ object SixStageProbeRunner {
             it.contains("command not found", ignoreCase = true) ||
                 it.contains("could not load", ignoreCase = true)
         }
-        val dnsNotFoundMsg = dnsOut.any {
-            it.contains("could not find host", ignoreCase = true) ||
-                it.contains("not found", ignoreCase = true)
-        }
-        val s3Ok = s3Rc != 0 && (dnsBlockedTrace || (dnsNotFoundMsg && !dnsMissingToolOrDll))
+        val s3Ok = s3Rc != 0 && dnsBlockedTrace
         val s3Detail = when {
             dnsBlockedTrace -> "Ross-Tech host filter active (rc=$s3Rc)"
             dnsMissingToolOrDll -> "ping.exe or dependency missing (rc=$s3Rc)"
-            dnsNotFoundMsg -> "Offline/unresolved (connect to network to verify DNS filter, rc=$s3Rc)"
-            else -> "Unexpected response rc=$s3Rc"
+            else -> "Host filter trace missing (rc=$s3Rc)"
         }
         stages += ProbeStageResult(3, "Offline Host Filter", s3Ok, s3Detail)
         onLog("[probe] Stage 3 (${if (s3Ok) "PASS" else "FAIL"}): $s3Detail")
@@ -294,6 +289,7 @@ object SixStageProbeRunner {
         buf.putShort(0, 0x5A4D.toShort())
         buf.putInt(60, 0x80)
         buf.putInt(0x80, 0x00004550)
+        buf.putShort(0x80 + 4, 0x014C.toShort())
         val opt = 0x80 + 24
         buf.putShort(opt, 0x010B.toShort())
         buf.putInt(opt + 16, 0x00007C12)

@@ -264,7 +264,7 @@ public class LorieView extends FrameLayout {
 
     public void setOnFramebufferResizeListener(OnFramebufferResizeListener listener) {
         this.framebufferResizeListener = listener;
-        if (listener != null && framebufferSize.x > 0 && framebufferSize.y > 0) {
+        if (listener != null && fixedResolution && framebufferSize.x > 0 && framebufferSize.y > 0) {
             listener.onFramebufferResized(framebufferSize.x, framebufferSize.y);
         }
     }

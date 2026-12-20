@@ -86,6 +86,7 @@ fun SettingsScreen(
     onToggleCheckUpdates: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimizations: () -> Unit,
     onImportRootfsTarball: () -> Unit,
+    isOperationBusy: Boolean = false,
 ) {
     val context = LocalContext.current
     fun checkIgnoringBattery(): Boolean = context.getSystemService(PowerManager::class.java)
@@ -109,7 +110,7 @@ fun SettingsScreen(
     val install = session.installSummary
     val runtimeReady = session.nonRootRuntimeReady
     val bootstrapping = session.bootstrapProgress != null
-    val canEditFiles = runtimeReady && !session.isBusy && !bootstrapping
+    val canEditFiles = runtimeReady && !session.isBusy && !bootstrapping && !isOperationBusy
     val needs32BitWarning = install.primaryExeIs64Bit &&
         (install.hasSerialHelper || install.hasHidHelper ||
             settings.launchMode == LaunchMode.SERIAL_HELPER || settings.launchMode == LaunchMode.HID_HELPER)
@@ -252,7 +253,11 @@ fun SettingsScreen(
                     )
                 }
 
-                if (install.installedExePaths.size > 1) {
+                val selectableExes = (
+                    install.installedExePaths + listOfNotNull(install.primaryExePath.takeIf { it.isNotBlank() })
+                    ).distinct()
+                if (selectableExes.size > 1) {
+                    val nameCounts = selectableExes.groupingBy { File(it).name.lowercase() }.eachCount()
                     Text(
                         text = stringResource(R.string.settings_active_exe_title),
                         style = MaterialTheme.typography.bodySmall,
@@ -262,12 +267,18 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        install.installedExePaths.forEach { exePath ->
+                        selectableExes.forEach { exePath ->
+                            val exeFile = File(exePath)
+                            val label = if ((nameCounts[exeFile.name.lowercase()] ?: 0) > 1 && exeFile.parentFile != null) {
+                                "${exeFile.parentFile!!.name}/${exeFile.name}"
+                            } else {
+                                exeFile.name
+                            }
                             FilterChip(
                                 selected = exePath == install.primaryExePath,
                                 onClick = { onSelectTargetExe(exePath) },
                                 enabled = canEditFiles,
-                                label = { Text(File(exePath).name, maxLines = 1, softWrap = false) },
+                                label = { Text(label, maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -338,16 +349,9 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                if (session.status == SessionStatus.ERROR && session.statusMessage.isNotBlank()) {
-                    Text(
-                        text = session.statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
                 Button(
                     onClick = onBootstrapRuntime,
-                    enabled = !session.isBusy && !bootstrapping,
+                    enabled = !session.isBusy && !bootstrapping && !isOperationBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -358,7 +362,7 @@ fun SettingsScreen(
                 }
                 OutlinedButton(
                     onClick = onImportRootfsTarball,
-                    enabled = !session.isBusy && !bootstrapping,
+                    enabled = !session.isBusy && !bootstrapping && !isOperationBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.settings_runtime_import))
@@ -375,7 +379,7 @@ fun SettingsScreen(
 
                 OutlinedButton(
                     onClick = onCleanupCaches,
-                    enabled = !session.isBusy && !bootstrapping,
+                    enabled = !session.isBusy && !bootstrapping && !isOperationBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.settings_clean_caches))
@@ -539,7 +543,7 @@ fun SettingsScreen(
                         OutlinedButton(
                             onClick = onRequestIgnoreBatteryOptimizations,
                         ) {
-                            Text(stringResource(R.string.settings_battery_action), maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.settings_battery_action))
                         }
                         val oemFamily = OemDeviceHints.detect()
                         if (oemFamily == OemFamily.ONEPLUS_OPLUS) {
@@ -551,7 +555,7 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = { OemDeviceHints.openOtgOrUsbSettings(context) },
                             ) {
-                                Text(stringResource(R.string.settings_oem_otg_action), maxLines = 1, softWrap = false)
+                                Text(stringResource(R.string.settings_oem_otg_action))
                             }
                         } else if (oemFamily == OemFamily.XIAOMI || oemFamily == OemFamily.HUAWEI) {
                             Text(
@@ -565,7 +569,7 @@ fun SettingsScreen(
             }
         }
 
-        InterfaceLanguageCard(canChange = !session.isBusy && !bootstrapping)
+        InterfaceLanguageCard(canChange = !session.isBusy && !bootstrapping && !isOperationBusy)
 
         // App & Updates
         Card(
@@ -650,8 +654,6 @@ fun SettingsScreen(
                                 R.string.settings_update_check
                             },
                         ),
-                        maxLines = 1,
-                        softWrap = false,
                     )
                 }
             }

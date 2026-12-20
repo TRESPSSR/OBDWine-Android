@@ -32,11 +32,14 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -70,9 +74,20 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     val hasCustomWallpaper by viewModel.hasCustomWallpaper.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsState()
+    val isUiOperationBusy by viewModel.isUiOperationBusy.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
     val noBrowserMessage = stringResource(R.string.error_no_browser)
 
-    var activeLocalPicker by remember { mutableStateOf<LocalPickerKind?>(null) }
+    LaunchedEffect(Unit) {
+        viewModel.uiNotices.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    var activeLocalPickerName by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeLocalPicker = activeLocalPickerName?.let { name ->
+        LocalPickerKind.entries.firstOrNull { it.name == name }
+    }
     var safLaunchedAtMs by remember { mutableLongStateOf(0L) }
     var pendingSafKind by remember { mutableStateOf<LocalPickerKind?>(null) }
     var pendingCreateExportLog by remember { mutableStateOf(false) }
@@ -97,7 +112,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         pendingSafKind = null
         if (wasQuickCancel) {
             LogRepository.append("ui", "System picker closed immediately; opening built-in file browser")
-            activeLocalPicker = kind
+            activeLocalPickerName = kind.name
         }
     }
 
@@ -182,7 +197,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
             if (!safAvailable && !settings.useBuiltInFilePicker) {
                 LogRepository.append("ui", "System file picker not found; opening built-in file browser")
             }
-            activeLocalPicker = kind
+            activeLocalPickerName = kind.name
             return
         }
         pendingSafKind = kind
@@ -197,7 +212,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         } catch (_: Throwable) {
             pendingSafKind = null
             LogRepository.append("ui", "System file picker failed to open; opening built-in file browser")
-            activeLocalPicker = kind
+            activeLocalPickerName = kind.name
         }
     }
 
@@ -269,12 +284,14 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onLaunch = { viewModel.launchSession(context) },
                 onOpenDisplay = { PrebuiltLorieX11Host.bringToForeground(context) },
                 onKill = viewModel::killSession,
+                isOperationBusy = isUiOperationBusy,
             )
             1 -> SettingsScreen(
                 settings = settings,
                 session = session,
                 hasCustomWallpaper = hasCustomWallpaper,
                 updateState = updateState,
+                isOperationBusy = isUiOperationBusy,
                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                 onOpenUpdateUrl = ::openUrl,
                 onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
@@ -326,6 +343,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onSaveFile = { file -> launchSaveBrowserFile(file) },
                 onDeleteFile = viewModel::deleteReportFile,
                 onSelectTargetExe = viewModel::setCustomTargetExe,
+                isOperationBusy = isUiOperationBusy,
             )
         }
     }
@@ -387,11 +405,16 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                         ),
                 ) {
                     tabContent()
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
                 }
             }
         }
     } else {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = {
@@ -460,7 +483,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         LocalFilePickerDialog(
             kind = kind,
             onFileSelected = { file ->
-                activeLocalPicker = null
+                activeLocalPickerName = null
                 val uri = Uri.fromFile(file)
                 when (kind) {
                     LocalPickerKind.INSTALLER_EXE -> viewModel.launchInstallerExe(uri)
@@ -469,7 +492,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                     LocalPickerKind.WALLPAPER_IMAGE -> viewModel.importCustomWallpaper(uri)
                 }
             },
-            onDismiss = { activeLocalPicker = null },
+            onDismiss = { activeLocalPickerName = null },
         )
     }
 }

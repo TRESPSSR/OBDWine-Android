@@ -93,6 +93,8 @@ class FtdiD2xxBroker(
     private var writeTimeoutMs: Int = 2000
     @Volatile
     private var usbDebug: Boolean = false
+    @Volatile
+    private var onUnexpectedDisconnect: ((String) -> Unit)? = null
 
     val listenPort: Int
         get() = serverSocket?.localPort ?: 0
@@ -114,9 +116,11 @@ class FtdiD2xxBroker(
         context: Context,
         usbDevice: UsbDevice,
         diagnosticPreset: DiagnosticPreset,
+        onUnexpectedDisconnect: ((String) -> Unit)? = null,
         onLog: (String) -> Unit,
     ): Int? = synchronized(lifecycleLock) {
         if (running.get()) return serverSocket?.localPort
+        this.onUnexpectedDisconnect = onUnexpectedDisconnect
         val manager = context.getSystemService(UsbManager::class.java) ?: run {
             onLog("UsbManager unavailable")
             return null
@@ -227,92 +231,17 @@ class FtdiD2xxBroker(
         (buf[0].toInt() and 0xFF) or ((buf[1].toInt() and 0xFF) shl 8)
     }
 
-    fun reattachDevice(
-        context: Context,
-        usbDevice: UsbDevice,
-        onLog: (String) -> Unit,
-    ): Boolean = synchronized(lifecycleLock) {
-        if (!running.get()) return false
-        val manager = context.getSystemService(UsbManager::class.java) ?: return false
-        if (!manager.hasPermission(usbDevice)) {
-            onLog("USB permission missing on reattach for ${usbDevice.deviceName}")
-            return false
-        }
-        val intf = (0 until usbDevice.interfaceCount).map { usbDevice.getInterface(it) }
-            .firstOrNull { findBulkEndpoint(it, UsbConstants.USB_DIR_IN) != null && findBulkEndpoint(it, UsbConstants.USB_DIR_OUT) != null }
-            ?: return false
-        val inEp = findBulkEndpoint(intf, UsbConstants.USB_DIR_IN) ?: return false
-        val outEp = findBulkEndpoint(intf, UsbConstants.USB_DIR_OUT) ?: return false
-        val conn = manager.openDevice(usbDevice) ?: return false
-        if (!conn.claimInterface(intf, true)) {
-            runCatching { conn.close() }
-            return false
-        }
-
-        val prevConn = connection
-        val prevIntf = usbInterface
-        val prevReader = readerThread
-        val prevKeepalive = keepaliveThread
-        readerThread = null
-        keepaliveThread = null
-        readerGen.incrementAndGet()
-        keepaliveGen.incrementAndGet()
-        joinThreadQuietly(prevReader)
-        joinThreadQuietly(prevKeepalive)
-        synchronized(usbIoLock) {
-            if (prevConn != null && prevIntf != null) {
-                runCatching { prevConn.releaseInterface(prevIntf) }
-            }
-            runCatching { prevConn?.close() }
-        }
-
-        val raw = conn.rawDescriptors
-        bcdDevice = UsbDescriptorHelper.parseBcdDevice(raw) ?: 0x0600
-        chipType = FtdiD2xxProtocol.chipTypeFromBcdDevice(bcdDevice)
-        serialStr = runCatching { usbDevice.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: UsbDescriptorHelper.readUsbStringDescriptor(conn, raw, 16)
-            ?: serialStr
-        descStr = runCatching { usbDevice.productName }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: UsbDescriptorHelper.readUsbStringDescriptor(conn, raw, 15)
-            ?: descStr
-        locId = usbDevice.deviceId.takeIf { it > 0 } ?: locId
-        openHandle.set(0)
-        ring.purge()
-        ring.wakeAll()
-        synchronized(usbIoLock) {
-            device = usbDevice
-            connection = conn
-            usbInterface = intf
-            epIn = inEp
-            epOut = outEp
-            ftdiChannelIndex = intf.id + 1
-        }
-
-        lastUsbActivityMs = SystemClock.elapsedRealtime()
-        val gen = readerGen.incrementAndGet()
-        readerThread = Thread({ bulkInLoop(gen, conn, inEp, onLog) }, "vagwine-ftdi-d2xx-in-$gen").apply {
-            isDaemon = true
-            priority = (Thread.NORM_PRIORITY + 2).coerceAtMost(Thread.MAX_PRIORITY)
-            start()
-        }
-        startKeepaliveLoop(keepaliveGen.incrementAndGet(), conn, onLog)
-        onLog("FTDI D2XX broker reattached: %04x:%04x (%s ch=%d)".format(usbDevice.vendorId, usbDevice.productId, descStr, ftdiChannelIndex))
-        return true
-    }
-
     fun onDeviceDetached(onLog: (String) -> Unit) = synchronized(lifecycleLock) {
         if (!running.get() || connection == null) return
         val prevReader = readerThread
         val prevKeepalive = keepaliveThread
         readerThread = null
         keepaliveThread = null
+        openHandle.set(0)
         readerGen.incrementAndGet()
         keepaliveGen.incrementAndGet()
-        openHandle.set(0)
-        ring.purge()
+        purgeGen.incrementAndGet()
         ring.wakeAll()
-        joinThreadQuietly(prevReader)
-        joinThreadQuietly(prevKeepalive)
         synchronized(usbIoLock) {
             runCatching {
                 val c = connection
@@ -326,7 +255,12 @@ class FtdiD2xxBroker(
             epOut = null
             device = null
         }
-        onLog("FTDI D2XX device detached; keeping broker socket alive for replug")
+        joinThreadQuietly(prevReader)
+        joinThreadQuietly(prevKeepalive)
+        purgeGen.incrementAndGet()
+        ring.purge()
+        ring.wakeAll()
+        onLog("FTDI D2XX device detached; locked out for this session (restart required)")
     }
 
     private fun joinThreadQuietly(t: Thread?) {
@@ -397,6 +331,7 @@ class FtdiD2xxBroker(
             val pg = purgeGen.get()
             val t0 = SystemClock.elapsedRealtime()
             val n = conn.bulkTransfer(inEp, raw, raw.size, 50)
+            if (!running.get() || readerGen.get() != gen) break
             if (n > 0) {
                 fastErrCount = 0
                 lastUsbActivityMs = SystemClock.elapsedRealtime()
@@ -428,6 +363,11 @@ class FtdiD2xxBroker(
                 val elapsed = SystemClock.elapsedRealtime() - t0
                 if (elapsed < 5L) {
                     fastErrCount++
+                    if (fastErrCount >= 20) {
+                        onLog("FTDI D2XX bulk IN failed repeatedly; disconnecting session cable")
+                        onUnexpectedDisconnect?.invoke("FTDI D2XX bulk IN error")
+                        break
+                    }
                     try {
                         Thread.sleep(if (fastErrCount >= 5) 50L else 15L)
                     } catch (_: InterruptedException) {
@@ -568,8 +508,9 @@ class FtdiD2xxBroker(
                 openHandle.set(newHandle)
                 writeTimeoutMs = 2000
                 purgeGen.incrementAndGet()
-                ring.purge()
                 vendorOut(curConn, SIO_RESET, 0, ftdiChannelIndex)
+                purgeGen.incrementAndGet()
+                ring.purge()
                 if (usbDebug) onLog("D2XX OPEN -> handle=$newHandle")
                 val out = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(newHandle).array()
                 FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, out)
@@ -591,11 +532,10 @@ class FtdiD2xxBroker(
             }
             FtdiD2xxProtocol.CMD_RESET -> synchronized(usbIoLock) {
                 val curConn = connection ?: return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
+                purgeGen.incrementAndGet()
                 val rc = vendorOut(curConn, SIO_RESET, 0, ftdiChannelIndex)
-                if (rc >= 0 && flags == 0) {
-                    purgeGen.incrementAndGet()
-                    ring.purge()
-                }
+                purgeGen.incrementAndGet()
+                ring.purge()
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_PURGE -> synchronized(usbIoLock) {
@@ -779,7 +719,7 @@ class FtdiD2xxBroker(
                 val data = ring.read(minBytes, maxFetchBytes, timeoutMs) {
                     running.get() && connection != null && openHandle.get() == handle
                 }
-                if (data.isEmpty() && (connection == null || openHandle.get() != handle)) {
+                if (connection == null || openHandle.get() != handle) {
                     return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
                 }
                 if (usbDebug && data.isNotEmpty()) {

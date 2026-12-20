@@ -135,4 +135,19 @@ class ExitCodeClassifierTest {
         )
         assertTrue(banners.none { it.code == "X11_DISPLAY" })
     }
+
+    @Test
+    fun emitsWxorXBannerOnlyForExitCode126() {
+        val rc1 = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf("Permission denied opening /dev/bus/usb/001/002"),
+        )
+        assertTrue(rc1.none { it.code == "W_XOR_X_126" })
+
+        val rc126 = ExitCodeClassifier.classify(
+            exitCode = 126,
+            recentLogLines = listOf("sh: wine: Permission denied"),
+        )
+        assertEquals(BannerSeverity.ERROR, rc126.single { it.code == "W_XOR_X_126" }.severity)
+    }
 }

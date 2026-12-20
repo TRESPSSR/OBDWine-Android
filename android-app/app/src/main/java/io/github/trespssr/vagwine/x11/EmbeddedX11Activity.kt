@@ -32,6 +32,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.termux.x11.LorieView
 import com.termux.x11.MainActivity
 import io.github.trespssr.vagwine.R
@@ -78,29 +79,20 @@ class EmbeddedX11Activity : MainActivity() {
     private var pendingHoldDragRunnable: Runnable? = null
     private val mainSurfaceSlot = SurfaceSlotTracker()
     private val cursorSurfaceSlot = SurfaceSlotTracker()
-
-    @Volatile
-    private var lastRootPixmapId = 0
-
-    @Volatile
-    private var lastPaintedW = -1
-
-    @Volatile
-    private var lastPaintedH = -1
-
-    @Volatile
-    private var lastPaintedMode: WallpaperMode? = null
-
-    @Volatile
-    private var lastPaintedCustomMtime = -1L
+    private var usbDisconnectToastShown = false
 
     private val sessionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED -> {
                     val label = intent.getStringExtra(EmbeddedX11Runtime.EXTRA_USB_LABEL) ?: return
-                    val connected = intent.getBooleanExtra(EmbeddedX11Runtime.EXTRA_USB_CONNECTED, false)
-                    updateUsbPill(label, connected)
+                    val defaultState = if (intent.getBooleanExtra(EmbeddedX11Runtime.EXTRA_USB_CONNECTED, false)) {
+                        EmbeddedX11Runtime.USB_STATE_CONNECTED
+                    } else {
+                        EmbeddedX11Runtime.USB_STATE_NONE
+                    }
+                    val state = intent.getIntExtra(EmbeddedX11Runtime.EXTRA_USB_STATE, defaultState)
+                    updateUsbPill(label, state)
                 }
                 EmbeddedX11Runtime.ACTION_SESSION_STOPPED -> {
                     finish()
@@ -163,14 +155,18 @@ class EmbeddedX11Activity : MainActivity() {
             val rightInset: Int
             val imeBottom: Int
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val mask = if (isInMultiWindowMode) {
-                    WindowInsets.Type.displayCutout() or
-                        WindowInsets.Type.captionBar() or
-                        WindowInsets.Type.statusBars()
+                val sysInsets = insets.getInsets(WindowInsets.Type.systemBars())
+                val cutoutInsets = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
+                val safeInsets = if (isInMultiWindowMode) {
+                    val mw = insets.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.displayCutout() or
+                            WindowInsets.Type.captionBar() or
+                            WindowInsets.Type.statusBars(),
+                    )
+                    android.graphics.Insets.max(sysInsets, mw)
                 } else {
-                    WindowInsets.Type.displayCutout()
+                    android.graphics.Insets.max(sysInsets, cutoutInsets)
                 }
-                val safeInsets = insets.getInsetsIgnoringVisibility(mask)
                 topInset = safeInsets.top
                 leftInset = safeInsets.left
                 rightInset = safeInsets.right
@@ -207,8 +203,8 @@ class EmbeddedX11Activity : MainActivity() {
         applyImmersiveFullscreen()
         refreshBackingWallpaperView()
 
-        val (usbLabel, usbConnected) = EmbeddedX11Runtime.readPersistedUsbBanner(this)
-        updateUsbPill(usbLabel, usbConnected)
+        val usbSnap = EmbeddedX11Runtime.readPersistedUsbBannerState(this, getString(R.string.display_usb_none))
+        updateUsbPill(usbSnap.label, usbSnap.state)
     }
 
     override fun onStart() {
@@ -254,8 +250,8 @@ class EmbeddedX11Activity : MainActivity() {
         lorieView.setPaused(false)
         lorieView.setTargetResolution(desktopW, desktopH)
         refreshBackingWallpaperView()
-        val (usbLabel, usbConnected) = EmbeddedX11Runtime.readPersistedUsbBanner(this)
-        updateUsbPill(usbLabel, usbConnected)
+        val usbSnap = EmbeddedX11Runtime.readPersistedUsbBannerState(this, getString(R.string.display_usb_none))
+        updateUsbPill(usbSnap.label, usbSnap.state)
         connectRetryCount = 0
         ensureConnectedToServer()
         lorieView.sendSurface()
@@ -278,6 +274,7 @@ class EmbeddedX11Activity : MainActivity() {
         if (hasFocus) {
             applyImmersiveFullscreen()
             lorieView.sendSurface()
+            lorieView.checkClipboardChange()
         }
     }
 
@@ -380,37 +377,39 @@ class EmbeddedX11Activity : MainActivity() {
     private fun scheduleX11Wallpaper(fbW: Int, fbH: Int) {
         if (fbW <= 0 || fbH <= 0) return
         val sockPath = PrebuiltLorieX11Host.expectedSocketPath(this, 0)
-        if (!File(sockPath).exists()) return
         val mode = wallpaperMode
-        val customMtime = if (mode == WallpaperMode.CUSTOM) {
-            WallpaperManager.customWallpaperFile(this).lastModified()
-        } else {
-            0L
-        }
-        if (fbW == lastPaintedW &&
-            fbH == lastPaintedH &&
-            mode == lastPaintedMode &&
-            customMtime == lastPaintedCustomMtime &&
-            lastRootPixmapId != 0
-        ) {
-            return
-        }
         runBg {
             if (!File(sockPath).exists()) return@runBg
+            val customMtime = if (mode == WallpaperMode.CUSTOM) {
+                WallpaperManager.customWallpaperFile(applicationContext).lastModified()
+            } else {
+                0L
+            }
+            val prev = EmbeddedX11Runtime.getWallpaperState()
+            if (fbW == prev.width &&
+                fbH == prev.height &&
+                mode == prev.mode &&
+                customMtime == prev.customMtime &&
+                prev.pixmapId != 0
+            ) {
+                return@runBg
+            }
             val newId = WallpaperManager.applyX11RootWallpaper(
                 context = applicationContext,
                 socketPath = sockPath,
                 width = fbW,
                 height = fbH,
                 mode = mode,
-                previousPixmapId = lastRootPixmapId,
+                previousPixmapId = prev.pixmapId,
             )
             if (newId != 0) {
-                lastRootPixmapId = newId
-                lastPaintedW = fbW
-                lastPaintedH = fbH
-                lastPaintedMode = mode
-                lastPaintedCustomMtime = customMtime
+                EmbeddedX11Runtime.updateWallpaperState(
+                    pixmapId = newId,
+                    width = fbW,
+                    height = fbH,
+                    mode = mode,
+                    customMtime = customMtime,
+                )
             }
         }
     }
@@ -446,23 +445,9 @@ class EmbeddedX11Activity : MainActivity() {
                 }
             }.getOrDefault(false)
             if (connected) return
-        } else if (connectRetryCount == 0) {
-            runCatching {
-                val tmpDir = PrebuiltLorieX11Host.tmpDirFor(this).apply { mkdirs() }
-                val customLib = File(filesDir, "x11/libXlorie.so").takeIf { it.isFile && it.canRead() }
-                startService(
-                    Intent(this, EmbeddedX11Service::class.java).apply {
-                        action = EmbeddedX11Service.ACTION_START
-                        putExtra(EmbeddedX11Service.EXTRA_DISPLAY_NUM, 0)
-                        putExtra(EmbeddedX11Service.EXTRA_TMP_DIR, tmpDir.absolutePath)
-                        if (customLib != null) {
-                            putExtra(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
-                        }
-                    },
-                )
-            }
         }
-        if (connectRetryCount < 40 && connectRetryRunnable == null) {
+        // Do not unilaterally start EmbeddedX11Service here; VagWineSessionService owns the X11 server lifecycle.
+        if (connectRetryCount < 16 && connectRetryRunnable == null) {
             connectRetryCount++
             val runnable = Runnable {
                 connectRetryRunnable = null
@@ -470,6 +455,8 @@ class EmbeddedX11Activity : MainActivity() {
             }
             connectRetryRunnable = runnable
             uiHandler.postDelayed(runnable, 250L)
+        } else if (connectRetryCount >= 16 && EmbeddedX11Runtime.cmdEntryPoint == null) {
+            finish()
         }
     }
 
@@ -512,6 +499,8 @@ class EmbeddedX11Activity : MainActivity() {
                     if (twoFingerScrolled) return false
                     cancelPendingHoldDrag()
                     pendingSecondTapDrag = false
+                    twoFingerCandidate = false
+                    movedSignificantly = true
                     scaling = true
                     val pt = lorieView.mapViewToFramebuffer(detector.focusX, detector.focusY)
                     val vp = lorieView.inputViewport
@@ -691,6 +680,7 @@ class EmbeddedX11Activity : MainActivity() {
                             )
                         } else if (!trackpadMode) {
                             if (directButtonDown == 0 && !directTapSuppressed && totalDist > touchSlop * 0.6f) {
+                                movedSignificantly = true
                                 val startPt = lorieView.mapViewToFramebuffer(activeDownX, activeDownY)
                                 val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
                                 nextTapRightClick = false
@@ -801,6 +791,8 @@ class EmbeddedX11Activity : MainActivity() {
             getString(if (trackpadMode) R.string.display_trackpad_mode else R.string.display_touch_mode),
         ) {
             trackpadMode = !trackpadMode
+            nextTapRightClick = false
+            updateRightClickBadge()
             modeToggleBtn.text = getString(
                 if (trackpadMode) R.string.display_trackpad_mode else R.string.display_touch_mode,
             )
@@ -895,13 +887,30 @@ class EmbeddedX11Activity : MainActivity() {
         )
     }
 
-    private fun updateUsbPill(label: String, connected: Boolean) {
+    private fun updateUsbPill(label: String, state: Int) {
         if (!::usbStatusPill.isInitialized) return
         usbStatusPill.text = label
         val bg = usbStatusPill.background as? GradientDrawable ?: return
         bg.setColor(
-            if (connected) Color.argb(200, 22, 115, 68) else Color.argb(180, 90, 50, 44),
+            when (state) {
+                EmbeddedX11Runtime.USB_STATE_CONNECTED -> Color.argb(200, 22, 115, 68)
+                EmbeddedX11Runtime.USB_STATE_DISCONNECTED -> Color.argb(230, 185, 36, 36)
+                else -> Color.argb(180, 90, 50, 44)
+            },
         )
+        if (state == EmbeddedX11Runtime.USB_STATE_DISCONNECTED) {
+            if (!usbDisconnectToastShown) {
+                usbDisconnectToastShown = true
+                if (!toolbarExpanded && ::expandedScroll.isInitialized && ::collapseToggle.isInitialized) {
+                    toolbarExpanded = true
+                    expandedScroll.visibility = View.VISIBLE
+                    collapseToggle.text = "×"
+                }
+                Toast.makeText(this, getString(R.string.display_usb_lost_notice), Toast.LENGTH_LONG).show()
+            }
+        } else {
+            usbDisconnectToastShown = false
+        }
     }
 
     private fun makePillButton(

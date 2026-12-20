@@ -157,10 +157,12 @@ object AppUpdateChecker {
         }
         if (apkAssets.isEmpty()) return null
         return if (bundledRuntime) {
-            apkAssets.firstOrNull { it.first.contains("-full", ignoreCase = true) || it.first.contains("full-", ignoreCase = true) }
+            val full = apkAssets.filter { it.first.contains("-full", ignoreCase = true) || it.first.contains("full-", ignoreCase = true) }
+            full.firstOrNull { it.first.endsWith("-release.apk", ignoreCase = true) } ?: full.firstOrNull()
         } else {
-            apkAssets.firstOrNull { it.first.contains("-lean", ignoreCase = true) || it.first.contains("lean-", ignoreCase = true) }
-                ?: apkAssets.firstOrNull { !it.first.contains("full", ignoreCase = true) }
+            val lean = apkAssets.filter { it.first.contains("-lean", ignoreCase = true) || it.first.contains("lean-", ignoreCase = true) }
+                .ifEmpty { apkAssets.filter { !it.first.contains("full", ignoreCase = true) } }
+            lean.firstOrNull { it.first.endsWith("-release.apk", ignoreCase = true) } ?: lean.firstOrNull()
         }
     }
 

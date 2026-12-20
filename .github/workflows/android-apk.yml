@@ -94,20 +94,16 @@ jobs:
           '
 
       - name: Configure persistent APK signing
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "${KEYSTORE_BASE64:-}" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > /tmp/release.keystore
-            echo "KEYSTORE_FILE=/tmp/release.keystore" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "keystore_file=/tmp/release.keystore" >> "$GITHUB_OUTPUT"
             echo "Using repository signing secret for APK signature."
           else
+            echo "keystore_file=" >> "$GITHUB_OUTPUT"
             if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; then
               echo "::warning::KEYSTORE_BASE64 secret is unset; signing with deterministic fallback CI debug keystore."
             else
@@ -119,6 +115,11 @@ jobs:
 
       - name: Test, lint, and build lean debug APK
         working-directory: android-app
+        env:
+          KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_file }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :app:testLeanDebugUnitTest :app:lintLeanDebug :app:assembleLeanDebug
 
       - name: Verify 16 KB APK alignment, libXlorie.so, XKB, and ELF headers
@@ -211,7 +212,12 @@ jobs:
       - name: Build lean and offline full release APKs
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
         working-directory: android-app
-        run: ./gradlew :app:assembleLeanRelease :app:assembleFullRelease
+        env:
+          KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_file }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleLeanRelease :app:assembleFullRelease -PrequireReleaseKeystore=true
 
       - name: Verify 16 KB alignment and assets on release APKs
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}

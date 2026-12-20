@@ -38,6 +38,8 @@ class FtdiPtyUsbTransport {
     private var lastSyncedTermios: TermiosSnapshot? = null
     @Volatile
     private var threads: List<Thread> = emptyList()
+    @Volatile
+    private var onUnexpectedDisconnect: ((String) -> Unit)? = null
 
     val slavePath: String?
         get() = ptyHandle?.slavePath
@@ -49,9 +51,11 @@ class FtdiPtyUsbTransport {
         device: UsbDevice,
         winePrefixHostPath: String,
         diagnosticPreset: DiagnosticPreset,
+        onUnexpectedDisconnect: ((String) -> Unit)? = null,
         onLog: (String) -> Unit,
     ): Boolean = synchronized(lifecycleLock) {
         if (running.get()) return true
+        this.onUnexpectedDisconnect = onUnexpectedDisconnect
         val manager = context.getSystemService(UsbManager::class.java) ?: run {
             onLog("UsbManager unavailable")
             return false
@@ -141,7 +145,7 @@ class FtdiPtyUsbTransport {
         }
         for (t in list) {
             if (t !== Thread.currentThread() && t.isAlive) {
-                runCatching { t.join(400L) }
+                runCatching { t.join(1500L) }
             }
         }
     }
@@ -151,75 +155,14 @@ class FtdiPtyUsbTransport {
         workerGen.incrementAndGet()
         val prevThreads = threads
         threads = emptyList()
-        joinWorkersQuietly(prevThreads)
-        ptyHandle?.let { runCatching { NativePty.flushPty(it) } }
         runCatching { port?.close() }
         runCatching { connection?.close() }
         activeDevice = null
         port = null
         connection = null
-        onLog("USB serial cable detached; keeping COM1 PTY bridge alive for replug")
-    }
-
-    fun reattachDevice(
-        context: Context,
-        device: UsbDevice,
-        diagnosticPreset: DiagnosticPreset,
-        onLog: (String) -> Unit,
-    ): Boolean = synchronized(lifecycleLock) {
-        if (!running.get()) return false
-        val pty = ptyHandle ?: return false
-        val manager = context.getSystemService(UsbManager::class.java) ?: return false
-        if (!manager.hasPermission(device)) return false
-
-        val prober = UsbSerialProber(buildCustomProbeTable())
-        val driver = prober.probeDevice(device)
-            ?: if (device.vendorId == 0x0403) FtdiSerialDriver(device) else null
-        val serialPort = driver?.ports?.firstOrNull() ?: return false
-        val conn = manager.openDevice(device) ?: return false
-
-        return try {
-            serialPort.open(conn)
-            val cur = NativePty.readTermiosState(pty.slaveFd)
-            val baud = cur?.baudRate ?: 9600
-            val rawBits = cur?.dataBits ?: 8
-            val isFtdi = driver is FtdiSerialDriver
-            val dataBits = if (isFtdi) rawBits.coerceIn(7, 8) else rawBits.coerceIn(5, 8)
-            val stopBits = if (cur?.stopBits == 2) UsbSerialPort.STOPBITS_2 else UsbSerialPort.STOPBITS_1
-            val parity = when (cur?.parity) {
-                1 -> UsbSerialPort.PARITY_ODD
-                2 -> UsbSerialPort.PARITY_EVEN
-                else -> UsbSerialPort.PARITY_NONE
-            }
-            serialPort.setParameters(baud, dataBits, stopBits, parity)
-            serialPort.dtr = cur?.dtr ?: true
-            serialPort.rts = cur?.rts ?: true
-            isFtdiChipset = isFtdi
-            if (isFtdiChipset) {
-                runCatching { conn.controlTransfer(0x40, 0x09, 2, 1, null, 0, 500) }
-            }
-
-            workerGen.incrementAndGet()
-            val prevThreads = threads
-            threads = emptyList()
-            joinWorkersQuietly(prevThreads)
-            runCatching { NativePty.flushPty(pty) }
-            runCatching { port?.close() }
-            runCatching { connection?.close() }
-
-            activeDevice = device
-            connection = conn
-            port = serialPort
-            lastUsbActivityMs = SystemClock.elapsedRealtime()
-            startWorkers(conn, serialPort, pty, diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL, onLog)
-            onLog("USB serial PTY bridge reattached: %04x:%04x -> com1".format(device.vendorId, device.productId))
-            true
-        } catch (t: Throwable) {
-            runCatching { serialPort.close() }
-            runCatching { conn.close() }
-            onLog("USB serial PTY reattach failed: ${t.message}")
-            false
-        }
+        joinWorkersQuietly(prevThreads)
+        ptyHandle?.let { runCatching { NativePty.flushPty(it) } }
+        onLog("USB serial cable detached; locked out for this session (restart required)")
     }
 
     private fun syncTermiosIfChanged(
@@ -232,8 +175,9 @@ class FtdiPtyUsbTransport {
         val cur = NativePty.readTermiosState(pty.slaveFd) ?: return
         synchronized(termiosLock) {
             val prev = lastSyncedTermios
-            if (cur == prev) return
             val safeBits = if (isFtdi) cur.dataBits.coerceIn(7, 8) else cur.dataBits.coerceIn(5, 8)
+            val normalized = cur.copy(dataBits = safeBits)
+            if (normalized == prev) return
             val mappedStop = if (cur.stopBits == 2) UsbSerialPort.STOPBITS_2 else UsbSerialPort.STOPBITS_1
             val mappedParity = when (cur.parity) {
                 1 -> UsbSerialPort.PARITY_ODD
@@ -241,30 +185,40 @@ class FtdiPtyUsbTransport {
                 else -> UsbSerialPort.PARITY_NONE
             }
             if (prev == null ||
-                cur.baudRate != prev.baudRate ||
-                safeBits != prev.dataBits ||
-                cur.stopBits != prev.stopBits ||
-                cur.parity != prev.parity
+                normalized.baudRate != prev.baudRate ||
+                normalized.dataBits != prev.dataBits ||
+                normalized.stopBits != prev.stopBits ||
+                normalized.parity != prev.parity
             ) {
-                serialPort.setParameters(cur.baudRate, safeBits, mappedStop, mappedParity)
+                serialPort.setParameters(normalized.baudRate, normalized.dataBits, mappedStop, mappedParity)
                 lastUsbActivityMs = SystemClock.elapsedRealtime()
                 if (usbDebug || prev != null) {
                     onLog(
-                        "FTDI line params: baud=${cur.baudRate} ${safeBits}N/${cur.stopBits} parity=${cur.parity}",
+                        "FTDI line params: baud=${normalized.baudRate} ${normalized.dataBits}N/${normalized.stopBits} parity=${normalized.parity}",
                     )
                 }
             }
-            if (prev == null || cur.dtr != prev.dtr) {
-                serialPort.dtr = cur.dtr
-                lastUsbActivityMs = SystemClock.elapsedRealtime()
-                if (usbDebug) onLog("FTDI DTR=${cur.dtr}")
+            if (prev == null || normalized.dtr != prev.dtr) {
+                runCatching { serialPort.dtr = normalized.dtr }
+                    .onSuccess {
+                        lastUsbActivityMs = SystemClock.elapsedRealtime()
+                        if (usbDebug) onLog("FTDI DTR=${normalized.dtr}")
+                    }
+                    .onFailure {
+                        if (usbDebug) onLog("FTDI DTR unsupported: ${it.message}")
+                    }
             }
-            if (prev == null || cur.rts != prev.rts) {
-                serialPort.rts = cur.rts
-                lastUsbActivityMs = SystemClock.elapsedRealtime()
-                if (usbDebug) onLog("FTDI RTS=${cur.rts}")
+            if (prev == null || normalized.rts != prev.rts) {
+                runCatching { serialPort.rts = normalized.rts }
+                    .onSuccess {
+                        lastUsbActivityMs = SystemClock.elapsedRealtime()
+                        if (usbDebug) onLog("FTDI RTS=${normalized.rts}")
+                    }
+                    .onFailure {
+                        if (usbDebug) onLog("FTDI RTS unsupported: ${it.message}")
+                    }
             }
-            lastSyncedTermios = cur.copy(dataBits = safeBits)
+            lastSyncedTermios = normalized
         }
     }
 
@@ -289,11 +243,26 @@ class FtdiPtyUsbTransport {
                     if (n > 0) {
                         fastErrCount = 0
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
-                        val wn = NativePty.write(pty.masterFd, buf, n)
-                        if (wn < 0 && running.get() && workerGen.get() == gen) {
-                            onLog("PTY write error errno=$wn (n=$n)")
-                        } else if (wn in 0 until n && running.get() && workerGen.get() == gen && usbDebug) {
-                            onLog("PTY partial write: $wn/$n bytes")
+                        var written = 0
+                        var writeFailed = false
+                        while (written < n && running.get() && workerGen.get() == gen) {
+                            val slice = if (written == 0) buf else buf.copyOfRange(written, n)
+                            val rem = n - written
+                            val wn = NativePty.write(pty.masterFd, slice, rem)
+                            if (wn < 0) {
+                                onLog("PTY write error errno=$wn (n=$n, written=$written)")
+                                writeFailed = true
+                                break
+                            }
+                            if (wn == 0) {
+                                onLog("PTY write stalled at $written/$n bytes")
+                                writeFailed = true
+                                break
+                            }
+                            written += wn
+                        }
+                        if (writeFailed && running.get() && workerGen.get() == gen && usbDebug) {
+                            onLog("PTY partial write stopped at $written/$n bytes")
                         }
                         if (usbDebug) {
                             onLog(HidBrokerProtocol.formatHexDump("FTDI IN", buf.copyOf(n)))
@@ -318,6 +287,7 @@ class FtdiPtyUsbTransport {
                             continue
                         }
                         onLog("USB serial read error: ${e.message}")
+                        onUnexpectedDisconnect?.invoke("USB serial read error: ${e.message}")
                     }
                     break
                 }
@@ -334,23 +304,14 @@ class FtdiPtyUsbTransport {
                         runCatching { syncTermiosIfChanged(serialPort, pty, isFtdi, usbDebug, onLog) }
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
                         val packet = buf.copyOf(n)
-                        var sent = false
-                        var lastErr: Exception? = null
-                        for (attempt in 1..3) {
-                            if (!running.get() || workerGen.get() != gen) break
-                            try {
-                                serialPort.write(packet, 500)
-                                sent = true
-                                break
-                            } catch (e: Exception) {
-                                lastErr = e
-                                if (attempt < 3) {
-                                    Thread.sleep(20L)
-                                }
+                        try {
+                            serialPort.write(packet, 500)
+                        } catch (e: Exception) {
+                            if (running.get() && workerGen.get() == gen) {
+                                // Never blindly resend from byte 0 on timeout/IO error (ECU K-Line frame safety).
+                                onLog("USB serial write error (no retry to protect framing): ${e.message}")
+                                onUnexpectedDisconnect?.invoke("USB serial write error: ${e.message}")
                             }
-                        }
-                        if (!sent && running.get() && workerGen.get() == gen) {
-                            onLog("USB serial write error after 3 attempts: ${lastErr?.message}")
                             break
                         }
                         if (usbDebug) {

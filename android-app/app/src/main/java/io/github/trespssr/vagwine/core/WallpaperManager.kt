@@ -375,11 +375,14 @@ object WallpaperManager {
         }
 
         val origUser = userReg.readText(Charsets.UTF_8)
-        val nextUser = patchUserRegWallpaper(origUser, desiredWinPath)
-        if (nextUser != origUser) {
+        if (patchUserRegWallpaper(origUser, desiredWinPath) != origUser) {
             onBeforeWrite?.invoke()
-            WineLocaleManager.writeTextPreservingMode(userReg, nextUser)
-            onLog("[wallpaper] Updated virtual desktop backdrop (${settings.wallpaperMode.id})")
+            val freshUser = if (userReg.isFile) userReg.readText(Charsets.UTF_8) else origUser
+            val nextUser = patchUserRegWallpaper(freshUser, desiredWinPath)
+            if (nextUser != freshUser) {
+                WineLocaleManager.writeTextPreservingMode(userReg, nextUser)
+                onLog("[wallpaper] Updated virtual desktop backdrop (${settings.wallpaperMode.id})")
+            }
         }
     }
 }

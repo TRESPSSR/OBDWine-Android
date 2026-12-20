@@ -197,7 +197,7 @@ if [[ -d "${SRC_XKB}" ]]; then
     cp -a "${SRC_XKB}/compat" "${OUT_XKB_DIR}/"
     cp -a "${SRC_XKB}/types" "${OUT_XKB_DIR}/"
     cp -f "${SRC_XKB}/geometry/pc" "${OUT_XKB_DIR}/geometry/"
-    for sym in pc us ru inet latin ctrl altwin capslock kpdl level3 level5 group nbsp eurosign shift compose srvr_ctrl keypad terminate; do
+    for sym in pc us ru fr inet latin ctrl altwin capslock kpdl level3 level5 group nbsp eurosign shift compose srvr_ctrl keypad terminate; do
         if [[ -e "${SRC_XKB}/symbols/${sym}" ]]; then
             cp -a "${SRC_XKB}/symbols/${sym}" "${OUT_XKB_DIR}/symbols/"
         fi

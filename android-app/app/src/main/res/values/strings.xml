@@ -125,6 +125,9 @@
     <string name="display_next_window">Window</string>
     <string name="display_stop">Stop</string>
     <string name="display_open_builtin">Open Screen</string>
+    <string name="display_usb_none">No USB</string>
+    <string name="display_usb_lost_restart">USB lost — restart</string>
+    <string name="display_usb_lost_notice">USB adapter disconnected. Stop the session, reconnect the cable, and launch again.</string>
 
     <!-- Settings Screen -->
     <string name="settings_general_title">Display &amp; Connection</string>
@@ -136,7 +139,7 @@
     <string name="settings_wallpaper_custom_none">No image chosen yet.</string>
     <string name="settings_wallpaper_choose">Choose Photo</string>
     <string name="settings_allow_net_title">Allow Online Update Checks</string>
-    <string name="settings_allow_net_desc">Blocks Ross-Tech update domains by default. Turn on only if your genuine interface requires online checks.</string>
+    <string name="settings_allow_net_desc">Blocks diagnostic software update domains by default. Turn on only if your genuine interface requires online checks.</string>
 
     <string name="settings_diagnostic_software_title">Diagnostic Software</string>
     <string name="settings_wine_environment_title">Wine Environment</string>
@@ -195,7 +198,6 @@
     <string name="oem_oneplus_otg_tip">OnePlus / OPPO: enable OTG Connection in system settings and disable battery optimization to avoid 10-minute USB shutoff.</string>
     <string name="settings_oem_otg_action">Open OTG / System Settings</string>
     <string name="settings_oem_xiaomi_huawei_tip">Xiaomi / Huawei: allow Autostart, set Battery to Unrestricted, and allow Pop-up Windows if prompted.</string>
-    <string name="error_no_file_picker">No file picker app available on this device.</string>
     <string name="error_no_browser">No browser available to open the link.</string>
     <string name="files_loading">Loading...</string>
 

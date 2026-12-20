@@ -78,6 +78,8 @@ static int g_guard_running = 0;
 static int g_guard_stopping = 0;
 static pthread_t g_guard_thread;
 static int g_stop_pipe[2] = {-1, -1};
+static int g_active_q_fd = -1;
+static int g_active_ev_fd = -1;
 static char g_sock_path[108];
 static uint64_t g_cycle_suppress_until_ms = 0u;
 
@@ -642,6 +644,9 @@ static int enforce_transient_stacking(
 
     if (max_depth > 0 && !suppress_transient) {
         uint32_t last_raised_transient = 0u;
+        uint32_t owner_top_keys[MAX_TREE_CHILDREN];
+        uint32_t owner_top_vals[MAX_TREE_CHILDREN];
+        int owner_top_count = 0;
         for (int d = 1; d <= max_depth; d++) {
             uint32_t tier[MAX_TREE_CHILDREN];
             int tier_count = 0;
@@ -655,21 +660,50 @@ static int enforce_transient_stacking(
                 int idx = find_viewable_index(viewable, vc, tier[k]);
                 if (idx < 0) continue;
                 uint32_t owner_win = viewable[idx].transient_for;
-                int owner_idx = find_viewable_index(viewable, vc, owner_win);
-                if (owner_idx >= 0 && idx < owner_idx) {
-                    if (x11_configure_above(q, viewable[idx].win, owner_win) != 0) {
+                uint32_t sibling = owner_win;
+                int owner_top_slot = -1;
+                for (int s = 0; s < owner_top_count; s++) {
+                    if (owner_top_keys[s] == owner_win) {
+                        sibling = owner_top_vals[s];
+                        owner_top_slot = s;
+                        break;
+                    }
+                }
+                int sib_idx = find_viewable_index(viewable, vc, sibling);
+                if (sib_idx < 0) {
+                    sibling = owner_win;
+                    sib_idx = find_viewable_index(viewable, vc, owner_win);
+                }
+                if (sib_idx >= 0 && idx < sib_idx) {
+                    if (x11_configure_above(q, viewable[idx].win, sibling) != 0) {
                         return -1;
                     }
                     ViewableWin moved = viewable[idx];
-                    for (int m = idx; m < owner_idx; m++) {
+                    for (int m = idx; m < sib_idx; m++) {
                         viewable[m] = viewable[m + 1];
                     }
-                    viewable[owner_idx] = moved;
+                    viewable[sib_idx] = moved;
                     raised_any = 1;
                     need_sync = 1;
                     last_raised_transient = moved.win;
-                    LOGI("Raised transient 0x%x above owner 0x%x in container 0x%x",
-                         moved.win, owner_win, container);
+                    if (owner_top_slot >= 0) {
+                        owner_top_vals[owner_top_slot] = moved.win;
+                    } else if (owner_top_count < MAX_TREE_CHILDREN) {
+                        owner_top_keys[owner_top_count] = owner_win;
+                        owner_top_vals[owner_top_count] = moved.win;
+                        owner_top_count++;
+                    }
+                    LOGI("Raised transient 0x%x above 0x%x (owner 0x%x) in container 0x%x",
+                         moved.win, sibling, owner_win, container);
+                } else if (sib_idx >= 0 && idx > sib_idx) {
+                    /* Already above sibling: advance top tracker so later siblings stack above it. */
+                    if (owner_top_slot >= 0) {
+                        owner_top_vals[owner_top_slot] = viewable[idx].win;
+                    } else if (owner_top_count < MAX_TREE_CHILDREN) {
+                        owner_top_keys[owner_top_count] = owner_win;
+                        owner_top_vals[owner_top_count] = viewable[idx].win;
+                        owner_top_count++;
+                    }
                 }
             }
         }
@@ -782,6 +816,10 @@ static void *guard_worker(void *arg) {
 
         consecutive_failures = 0;
         x11_set_rcv_timeout(&q_conn, 2000);
+        pthread_mutex_lock(&g_guard_mu);
+        g_active_ev_fd = ev_conn.fd;
+        g_active_q_fd = q_conn.fd;
+        pthread_mutex_unlock(&g_guard_mu);
 
         subscribe_existing_windows(ev_conn.fd, &q_conn, stop_fd);
         if (stop_requested(stop_fd)) {
@@ -890,6 +928,10 @@ static void *guard_worker(void *arg) {
             }
         }
 
+        pthread_mutex_lock(&g_guard_mu);
+        if (g_active_ev_fd == ev_conn.fd) g_active_ev_fd = -1;
+        if (g_active_q_fd == q_conn.fd) g_active_q_fd = -1;
+        pthread_mutex_unlock(&g_guard_mu);
         x11_close(&ev_conn);
         x11_close(&q_conn);
         if (disconnected && !stop_requested(stop_fd)) {
@@ -913,6 +955,9 @@ static void stop_guard_locked(void) {
         ssize_t unused = write(g_stop_pipe[1], &byte, 1u);
         (void)unused;
     }
+    /* Wake any blocked X11 recv()/send() immediately so stop() returns in <10 ms. */
+    if (g_active_q_fd >= 0) shutdown(g_active_q_fd, SHUT_RDWR);
+    if (g_active_ev_fd >= 0) shutdown(g_active_ev_fd, SHUT_RDWR);
     pthread_t th = g_guard_thread;
     g_guard_running = 0;
     pthread_mutex_unlock(&g_guard_mu);

@@ -9,6 +9,7 @@ import io.github.trespssr.vagwine.model.LaunchMode
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 object BionicArm64ecEngine : RuntimeEngine {
@@ -287,13 +288,28 @@ object BionicArm64ecEngine : RuntimeEngine {
         var tempLink: File? = null
         var tempLinkMarker: File? = null
         val swappedDllBackups = mutableListOf<Pair<File, File>>()
+        val ftdiOwnerToken = UUID.randomUUID().toString()
         var dllDirForRestore: File = appDir
         val isInstallerRun = !installerExeHostPath.isNullOrBlank() && File(installerExeHostPath).isFile
+        val primaryCandidate = if (!isInstallerRun) {
+            BionicRuntimeBootstrapper.resolvePrimaryExe(context, settings)
+        } else {
+            null
+        }
+        val rossRootCanon = runCatching { File(prefixDir, "drive_c/Ross-Tech").canonicalPath }.getOrNull()
+        val primaryCanon = primaryCandidate?.let { runCatching { it.canonicalPath }.getOrNull() }
+        val isCustomNonVcdsAuto = !isInstallerRun &&
+            settings.launchMode == LaunchMode.AUTO &&
+            settings.customTargetExePath.isNotBlank() &&
+            primaryCandidate != null &&
+            (rossRootCanon == null || primaryCanon == null || !primaryCanon.startsWith(rossRootCanon + File.separator)) &&
+            !primaryCandidate.name.lowercase(Locale.US).startsWith("vcds")
+        val launchEffectiveMode = if (isCustomNonVcdsAuto) LaunchMode.DIRECT_EXE else effectiveMode
         try {
             val targetExe: File = if (isInstallerRun) {
                 File(installerExeHostPath!!)
             } else {
-                val chosen = when (effectiveMode) {
+                val chosen = when (launchEffectiveMode) {
                     LaunchMode.HID_HELPER -> {
                         WineRuntimeUtils.findHidHelperExe(prefixDir, appDir)
                     }
@@ -301,7 +317,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                         WineRuntimeUtils.findSerialHelperExe(appDir)
                     }
                     else -> null
-                } ?: BionicRuntimeBootstrapper.resolvePrimaryExe(context, settings)
+                } ?: primaryCandidate
                     ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exe")
                     ?: WineRuntimeUtils.findCaseInsensitive(appDir, "VCDS.exeL")
                     ?: run {
@@ -335,7 +351,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 onLog("[bionic] Resolved helper executable: ${targetExe.absolutePath}")
             }
             if (!isInstallerRun &&
-                effectiveMode == LaunchMode.DIRECT_EXE &&
+                launchEffectiveMode == LaunchMode.DIRECT_EXE &&
                 ftdiBrokerPort != null &&
                 ftdiBrokerPort > 0 &&
                 lower == "vcds.exe"
@@ -345,7 +361,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 )
             }
             if (!isInstallerRun &&
-                effectiveMode == LaunchMode.DIRECT_EXE &&
+                launchEffectiveMode == LaunchMode.DIRECT_EXE &&
                 !hidSocketPath.isNullOrBlank() &&
                 !settings.allowNet
             ) {
@@ -356,7 +372,7 @@ object BionicArm64ecEngine : RuntimeEngine {
 
             BionicRuntimeBootstrapper.extractShims(context, wineDir)
             val targetParent = targetExe.parentFile ?: appDir
-            val dllDir = if (!isInstallerRun && appDir.isDirectory) appDir else targetParent
+            val dllDir = if (!isInstallerRun && isLoader && appDir.isDirectory) appDir else targetParent
             dllDirForRestore = dllDir
             if (targetParent.canonicalPath != appDir.canonicalPath) {
                 WineRuntimeUtils.restoreOrphanedFtdiBackups(targetParent, onLog)
@@ -404,6 +420,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                     "RT-USB.dll",
                     swappedDllBackups,
                     onLog,
+                    ownerToken = ftdiOwnerToken,
                 )
                 WineRuntimeUtils.stageFtdiDllOverride(
                     dllDir,
@@ -411,6 +428,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                     "RTUS64.dll",
                     swappedDllBackups,
                     onLog,
+                    ownerToken = ftdiOwnerToken,
                 )
             }
 
@@ -440,7 +458,12 @@ object BionicArm64ecEngine : RuntimeEngine {
             return DirectLaunchOutcome(rc)
         } finally {
             if (swappedDllBackups.isNotEmpty()) {
-                WineRuntimeUtils.restoreOrphanedFtdiBackups(dllDirForRestore, onLog, isCleanTeardown = true)
+                WineRuntimeUtils.restoreOrphanedFtdiBackups(
+                    dllDirForRestore,
+                    onLog,
+                    isCleanTeardown = true,
+                    ownerToken = ftdiOwnerToken,
+                )
             }
             tempLink?.let { runCatching { it.delete() } }
             tempLinkMarker?.let { runCatching { it.delete() } }

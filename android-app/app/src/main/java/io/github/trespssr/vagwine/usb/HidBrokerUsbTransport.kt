@@ -50,7 +50,10 @@ class HidBrokerUsbTransport {
     private var keepaliveThread: Thread? = null
     private val dataClientFds = CopyOnWriteArrayList<Int>()
     private val allClientFds = CopyOnWriteArrayList<Int>()
+    private val clientThreads = CopyOnWriteArrayList<Thread>()
     private val activeRequests = CopyOnWriteArrayList<UsbRequest>()
+    @Volatile
+    private var onUnexpectedDisconnect: ((String) -> Unit)? = null
 
     @Volatile
     private var vendorId: Int = 0x0483
@@ -80,9 +83,11 @@ class HidBrokerUsbTransport {
         device: UsbDevice,
         sockPath: String,
         diagnosticPreset: DiagnosticPreset,
+        onUnexpectedDisconnect: ((String) -> Unit)? = null,
         onLog: (String) -> Unit,
     ): Boolean = synchronized(lifecycleLock) {
         if (running.get()) return true
+        this.onUnexpectedDisconnect = onUnexpectedDisconnect
         val manager = context.getSystemService(UsbManager::class.java) ?: return false
         if (!manager.hasPermission(device)) {
             onLog("USB HID permission not granted for ${device.deviceName}")
@@ -139,51 +144,17 @@ class HidBrokerUsbTransport {
         return true
     }
 
-    fun reattachDevice(
-        context: Context,
-        device: UsbDevice,
-        diagnosticPreset: DiagnosticPreset,
-        onLog: (String) -> Unit,
-    ): Boolean = synchronized(lifecycleLock) {
-        if (!running.get()) return false
-        val manager = context.getSystemService(UsbManager::class.java) ?: return false
-        if (!manager.hasPermission(device)) return false
-        val intf = findHidInterface(device) ?: return false
-        val conn = manager.openDevice(device) ?: return false
-        if (!conn.claimInterface(intf, true)) {
-            runCatching { conn.close() }
-            return false
-        }
-
-        val (inEp, outEp) = findInterruptEndpoints(intf)
-        releaseUsbConnectionOnly()
-
-        loopbackMode = false
-        populateDeviceMetadata(device, conn, intf, onLog)
-        currentDevice = device
-        connection = conn
-        hidInterface = intf
-        epIn = inEp
-        epOut = outEp
-        lastUsbActivityMs = SystemClock.elapsedRealtime()
-
-        startReaderLoop(conn, inEp, diagnosticPreset == DiagnosticPreset.USB_HID_SERIAL, onLog)
-        startKeepaliveLoop(conn, onLog)
-        onLog(
-            "HID socket bridge reattached: %04x:%04x bcd=0x%04x rdesc=%dB".format(
-                vendorId,
-                productId,
-                bcdDevice,
-                reportDescriptor.size,
-            ),
-        )
-        return true
-    }
-
     fun onDeviceDetached(onLog: (String) -> Unit) = synchronized(lifecycleLock) {
         if (!running.get() || connection == null) return
         releaseUsbConnectionOnly()
-        onLog("USB HID device detached; keeping socket bridge alive for replug")
+        val fdsToClose = synchronized(clientFdLock) {
+            val copy = allClientFds.toList()
+            dataClientFds.clear()
+            allClientFds.clear()
+            copy
+        }
+        fdsToClose.forEach { NativePty.closeFd(it) }
+        onLog("USB HID device detached; locked out for this session (restart required)")
     }
 
     private fun joinThreadQuietly(t: Thread?, timeoutMs: Long = 2_200L) {
@@ -298,7 +269,7 @@ class HidBrokerUsbTransport {
     ) {
         if (inEp == null) return
         val gen = readerGen.incrementAndGet()
-        val pktSize = inEp.maxPacketSize.coerceAtLeast(64)
+        val pktSize = inEp.maxPacketSize.coerceAtLeast(1)
         readerThread = Thread({
             val reqMap = LinkedHashMap<UsbRequest, ByteBuffer>()
             try {
@@ -328,14 +299,15 @@ class HidBrokerUsbTransport {
                         } catch (_: Throwable) {
                             null
                         }
+                        if (!running.get() || readerGen.get() != gen) break
                         if (completed == null) {
-                            if (!running.get() || readerGen.get() != gen) break
                             nullCount++
                             if (SystemClock.elapsedRealtime() - t0 < 5L) {
                                 Thread.sleep(20)
                             }
                             if (nullCount >= 10) {
-                                onLog("USB HID Interrupt IN requestWait failed repeatedly; stopping reader")
+                                onLog("USB HID Interrupt IN requestWait failed repeatedly; disconnecting session cable")
+                                onUnexpectedDisconnect?.invoke("USB HID Interrupt IN disconnected")
                                 break
                             }
                             continue
@@ -344,6 +316,7 @@ class HidBrokerUsbTransport {
                         val buf = reqMap[completed] ?: continue
                         val n = buf.position().coerceIn(0, pktSize)
                         if (n > 0) {
+                            if (!running.get() || readerGen.get() != gen) break
                             val payload = ByteArray(n)
                             buf.rewind()
                             buf.get(payload)
@@ -381,6 +354,11 @@ class HidBrokerUsbTransport {
                         if (!running.get() || readerGen.get() != gen) break
                         if (SystemClock.elapsedRealtime() - t0 < 5L) {
                             fastErrCount++
+                            if (fastErrCount >= 20) {
+                                onLog("USB HID Interrupt IN fallback failed repeatedly; assuming device disconnect")
+                                onUnexpectedDisconnect?.invoke("USB HID Interrupt IN error")
+                                break
+                            }
                             Thread.sleep(if (fastErrCount >= 5) 50L else 20L)
                         } else {
                             fastErrCount = 0
@@ -392,6 +370,7 @@ class HidBrokerUsbTransport {
             } catch (t: Throwable) {
                 if (running.get() && readerGen.get() == gen) {
                     onLog("USB HID reader loop error: ${t.message}")
+                    onUnexpectedDisconnect?.invoke("USB HID reader error: ${t.message}")
                 }
             } finally {
                 reqMap.keys.forEach { req ->
@@ -490,8 +469,26 @@ class HidBrokerUsbTransport {
             while (running.get()) {
                 val clientFd = NativePty.acceptUnixClient(fd, 250)
                 if (clientFd >= 0) {
-                    allClientFds += clientFd
+                    val accepted = synchronized(clientFdLock) {
+                        if (!running.get()) {
+                            false
+                        } else {
+                            allClientFds += clientFd
+                            true
+                        }
+                    }
+                    if (!accepted) {
+                        NativePty.closeFd(clientFd)
+                        break
+                    }
                     handleClientAsync(clientFd, usbDebug, onLog)
+                } else if (clientFd == -11) {
+                    continue // EAGAIN timeout
+                } else {
+                    if (running.get()) {
+                        onLog("HID accept loop stopped (errno=$clientFd)")
+                    }
+                    break
                 }
             }
         }, "vagwine-hid-accept").apply { isDaemon = true; start() }
@@ -504,77 +501,95 @@ class HidBrokerUsbTransport {
         usbDebug: Boolean,
         onLog: (String) -> Unit,
     ) {
-        Thread({
-            val roleBuf = ByteArray(1)
-            val r = NativePty.readExact(clientFd, roleBuf, 0, 1, 2000)
-            if (r != 1) {
-                closeClient(clientFd)
-                return@Thread
-            }
-            val ack = byteArrayOf(HidBrokerProtocol.ROLE_ACK)
-            if (NativePty.writeAll(clientFd, ack, 0, 1) != 1) {
-                closeClient(clientFd)
-                return@Thread
-            }
-
-            if (roleBuf[0] == HidBrokerProtocol.ROLE_DATA) {
-                dataClientFds += clientFd
-                return@Thread
-            }
-
-            if (roleBuf[0] != HidBrokerProtocol.ROLE_CONTROL) {
-                closeClient(clientFd)
-                return@Thread
-            }
-
-            val hdr = ByteArray(5)
-            while (running.get()) {
-                val hn = NativePty.readExact(clientFd, hdr, 0, 5, 5000)
-                if (hn == -110) continue // ETIMEDOUT
-                if (hn <= 0) break
-
-                val (op, arg) = HidBrokerProtocol.decodeRpcRequestHeader(hdr)
-                if (arg < 0 || arg > 4096) {
-                    val errResp = HidBrokerProtocol.encodeRpcResponse(-22)
-                    NativePty.writeAll(clientFd, errResp, 0, errResp.size)
-                    break
+        lateinit var t: Thread
+        t = Thread({
+            try {
+                val roleBuf = ByteArray(1)
+                val r = NativePty.readExact(clientFd, roleBuf, 0, 1, 2000)
+                if (r != 1) {
+                    closeClient(clientFd)
+                    return@Thread
                 }
-                val response = when (op) {
-                    HidBrokerProtocol.OP_GET_INFO -> HidBrokerProtocol.encodeRpcResponse(
-                        0,
-                        HidBrokerProtocol.encodeRawInfo(vendorId, productId),
-                    )
-                    HidBrokerProtocol.OP_GET_RDESC -> HidBrokerProtocol.encodeRpcResponse(
-                        reportDescriptor.size,
-                        reportDescriptor,
-                    )
-                    HidBrokerProtocol.OP_GET_NAME -> HidBrokerProtocol.encodeRpcResponse(
-                        0,
-                        productName.toByteArray(Charsets.UTF_8),
-                    )
-                    HidBrokerProtocol.OP_GET_MANUFACTURER -> HidBrokerProtocol.encodeRpcResponse(
-                        0,
-                        manufacturerName.toByteArray(Charsets.UTF_8),
-                    )
-                    HidBrokerProtocol.OP_GET_SERIAL -> HidBrokerProtocol.encodeRpcResponse(
-                        0,
-                        serialNumber.toByteArray(Charsets.UTF_8),
-                    )
-                    HidBrokerProtocol.OP_GET_VERSION -> HidBrokerProtocol.encodeRpcResponse(
-                        0,
-                        HidBrokerProtocol.encodeVersion(bcdDevice),
-                    )
-                    HidBrokerProtocol.OP_WRITE_OUT -> handleWriteOut(clientFd, arg, usbDebug, onLog)
-                    HidBrokerProtocol.OP_SET_FEATURE -> handleSetFeature(clientFd, arg, usbDebug, onLog)
-                    HidBrokerProtocol.OP_GET_FEATURE -> handleGetFeature(clientFd, arg, usbDebug, onLog)
-                    else -> HidBrokerProtocol.encodeRpcResponse(-22) // EINVAL
+                val ack = byteArrayOf(HidBrokerProtocol.ROLE_ACK)
+                if (NativePty.writeAll(clientFd, ack, 0, 1) != 1) {
+                    closeClient(clientFd)
+                    return@Thread
                 }
-                if (NativePty.writeAll(clientFd, response, 0, response.size) != response.size) {
-                    break
+
+                if (roleBuf[0] == HidBrokerProtocol.ROLE_DATA) {
+                    val added = synchronized(clientFdLock) {
+                        if (!running.get() || clientFd !in allClientFds) {
+                            false
+                        } else {
+                            dataClientFds += clientFd
+                            true
+                        }
+                    }
+                    if (!added) {
+                        closeClient(clientFd)
+                    }
+                    return@Thread
                 }
+
+                if (roleBuf[0] != HidBrokerProtocol.ROLE_CONTROL) {
+                    closeClient(clientFd)
+                    return@Thread
+                }
+
+                val hdr = ByteArray(5)
+                while (running.get()) {
+                    val hn = NativePty.readExact(clientFd, hdr, 0, 5, 5000)
+                    if (hn == -110) continue // ETIMEDOUT
+                    if (hn <= 0) break
+
+                    val (op, arg) = HidBrokerProtocol.decodeRpcRequestHeader(hdr)
+                    if (arg < 0 || arg > 4096) {
+                        val errResp = HidBrokerProtocol.encodeRpcResponse(-22)
+                        NativePty.writeAll(clientFd, errResp, 0, errResp.size)
+                        break
+                    }
+                    val response = when (op) {
+                        HidBrokerProtocol.OP_GET_INFO -> HidBrokerProtocol.encodeRpcResponse(
+                            0,
+                            HidBrokerProtocol.encodeRawInfo(vendorId, productId),
+                        )
+                        HidBrokerProtocol.OP_GET_RDESC -> HidBrokerProtocol.encodeRpcResponse(
+                            reportDescriptor.size,
+                            reportDescriptor,
+                        )
+                        HidBrokerProtocol.OP_GET_NAME -> HidBrokerProtocol.encodeRpcResponse(
+                            0,
+                            productName.toByteArray(Charsets.UTF_8),
+                        )
+                        HidBrokerProtocol.OP_GET_MANUFACTURER -> HidBrokerProtocol.encodeRpcResponse(
+                            0,
+                            manufacturerName.toByteArray(Charsets.UTF_8),
+                        )
+                        HidBrokerProtocol.OP_GET_SERIAL -> HidBrokerProtocol.encodeRpcResponse(
+                            0,
+                            serialNumber.toByteArray(Charsets.UTF_8),
+                        )
+                        HidBrokerProtocol.OP_GET_VERSION -> HidBrokerProtocol.encodeRpcResponse(
+                            0,
+                            HidBrokerProtocol.encodeVersion(bcdDevice),
+                        )
+                        HidBrokerProtocol.OP_WRITE_OUT -> handleWriteOut(clientFd, arg, usbDebug, onLog)
+                        HidBrokerProtocol.OP_SET_FEATURE -> handleSetFeature(clientFd, arg, usbDebug, onLog)
+                        HidBrokerProtocol.OP_GET_FEATURE -> handleGetFeature(clientFd, arg, usbDebug, onLog)
+                        else -> HidBrokerProtocol.encodeRpcResponse(-22) // EINVAL
+                    }
+                    if (NativePty.writeAll(clientFd, response, 0, response.size) != response.size) {
+                        break
+                    }
+                }
+                closeClient(clientFd)
+            } finally {
+                clientThreads.remove(t)
             }
-            closeClient(clientFd)
-        }, "vagwine-hid-ctrl-$clientFd").apply { isDaemon = true; start() }
+        }, "vagwine-hid-ctrl-$clientFd")
+        t.isDaemon = true
+        clientThreads += t
+        t.start()
     }
 
     private fun handleWriteOut(
@@ -699,13 +714,21 @@ class HidBrokerUsbTransport {
         loopbackMode = false
         val aThread = acceptThread
         acceptThread = null
-        allClientFds.toList().forEach { closeClient(it) }
-        dataClientFds.clear()
         if (serverFd >= 0) {
             NativePty.closeFd(serverFd)
             serverFd = -1
         }
-        joinThreadQuietly(aThread)
+        joinThreadQuietly(aThread, 2_200L)
+        val fdsToClose = synchronized(clientFdLock) {
+            val copy = allClientFds.toList()
+            dataClientFds.clear()
+            allClientFds.clear()
+            copy
+        }
+        fdsToClose.forEach { NativePty.closeFd(it) }
+        val threadsToJoin = clientThreads.toList()
+        threadsToJoin.forEach { joinThreadQuietly(it, 2_200L) }
+        clientThreads.clear()
         releaseUsbConnectionOnly()
         socketPath?.let { runCatching { File(it).delete() } }
         socketPath = null

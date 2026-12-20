@@ -43,6 +43,11 @@ class NsisPackageExtractorTest {
         assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2024-07-01 ..... 64000000 64000000 VCDS-FRM-24.7.1-Installer.exe"))
         assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2023-06-05 ..... 1000 500 setup.exe"))
         assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing("2022-04-28 ..... 64000000 64000000 VCDS-RUS-22031-Installer.exe"))
+        val configAnd64Listing = """
+            2024-07-01 12:00:00 ..... 1200000 500000 VCDS-Config.exe
+            2024-07-01 12:00:00 ..... 3800000 1500000 VCDS-64.exe
+        """.trimIndent()
+        assertFalse(NsisPackageExtractor.hasWin32TargetInSevenZipListing(configAnd64Listing))
     }
 
     @Test
@@ -152,6 +157,9 @@ class NsisPackageExtractorTest {
         writeU32(buf, 60, peOff.toLong())
         buf[peOff] = 'P'.code.toByte()
         buf[peOff + 1] = 'E'.code.toByte()
+        val machine = if (magic == 0x20B) 0x8664 else 0x014C
+        buf[peOff + 4] = (machine and 0xFF).toByte()
+        buf[peOff + 5] = ((machine ushr 8) and 0xFF).toByte()
         val optOff = peOff + 24
         buf[optOff] = (magic and 0xFF).toByte()
         buf[optOff + 1] = ((magic ushr 8) and 0xFF).toByte()

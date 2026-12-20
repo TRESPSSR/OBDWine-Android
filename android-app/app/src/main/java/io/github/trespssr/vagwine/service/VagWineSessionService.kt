@@ -31,7 +31,9 @@ import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.SixStageProbeRunner
 import io.github.trespssr.vagwine.core.WineLocaleManager
 import io.github.trespssr.vagwine.model.AppSettings
+import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.CableType
+import io.github.trespssr.vagwine.model.DiagnosticBanner
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
@@ -55,8 +57,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -72,8 +78,11 @@ class VagWineSessionService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val wakeLockLock = Any()
     private val teardownMutex = Mutex()
+    private data class UsbDetachEvent(val gen: Long, val deviceId: Int?, val reason: String)
+    private val detachChannel = Channel<UsbDetachEvent>(Channel.UNLIMITED)
     @Volatile
     private var activeJob: Job? = null
+    private val isJobFinishing = AtomicBoolean(false)
     @Volatile
     private var killJob: Job? = null
     @Volatile
@@ -88,6 +97,8 @@ class VagWineSessionService : Service() {
     private var hidTransport: HidBrokerUsbTransport? = null
     private val activeUsbDevices = mutableListOf<UsbDevice>()
     @Volatile
+    private var usbDisconnectedDuringSession = false
+    @Volatile
     private var usbHotplugReceiver: BroadcastReceiver? = null
     private val receiverLock = Any()
     @Volatile
@@ -101,6 +112,11 @@ class VagWineSessionService : Service() {
         serviceDestroyed = false
         LogRepository.init(this)
         createNotificationChannel()
+        serviceScope.launch {
+            for (ev in detachChannel) {
+                handleUsbDetachEvent(ev)
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -140,10 +156,13 @@ class VagWineSessionService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
                 )
             } catch (e: SecurityException) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    LogRepository.append("service", "Foreground connectedDevice permission restricted: ${e.message}")
-                } else {
+                LogRepository.append("service", "Foreground connectedDevice permission restricted (${e.message}); falling back")
+                try {
                     startForeground(NOTIFICATION_ID, notification)
+                } catch (fallbackErr: SecurityException) {
+                    LogRepository.append("service", "Foreground fallback failed: ${fallbackErr.message}; stopping service")
+                    stopSelf()
+                    return
                 }
             }
         } else {
@@ -171,18 +190,22 @@ class VagWineSessionService : Service() {
     }
 
     private fun handleLaunch(installerHostPath: String?, skipUsbPrompt: Boolean) {
-        if (activeJob?.isActive == true) {
+        startForegroundSession("Starting session...")
+        val currentJob = activeJob
+        if (currentJob?.isActive == true && !isJobFinishing.get()) {
             LogRepository.append("service", "Session already active")
             return
         }
-        startForegroundSession("Starting session...")
+        val prevFinishing = if (currentJob?.isActive == true) currentJob else null
         userRequestedStop.set(false)
+        usbDisconnectedDuringSession = false
         val gen = sessionGen.incrementAndGet()
         val pendingKill = killJob
         val settings = SettingsStore(this).load()
 
         activeJob = serviceScope.launch {
-            withTimeoutOrNull(1_500L) { pendingKill?.join() }
+            pendingKill?.join()
+            prevFinishing?.join()
             if (sessionGen.get() != gen) return@launch
             runNonRootLaunch(gen, settings, installerHostPath, skipUsbPrompt)
         }
@@ -306,7 +329,11 @@ class VagWineSessionService : Service() {
             synchronized(activeUsbDevices) { activeUsbDevices.clear() }
             if (!isInstallerRun) {
                 val usbDevices = androidUsbTransport.findMatchingUsbDevices()
+                val hasKnownCable = usbDevices.any { CableCatalog.lookup(it.vendorId, it.productId) != null }
                 for (dev in usbDevices) {
+                    val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
+                    // Never probe/claim unknown generic HID peripherals when a known diagnostic cable is present.
+                    if (hasKnownCable && spec == null) continue
                     if (!androidUsbTransport.hasPermission(dev)) {
                         if (skipUsbPrompt) {
                             LogRepository.append(
@@ -329,39 +356,87 @@ class VagWineSessionService : Service() {
                         )
                         if (!granted) continue
                     }
-                    val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
                     val isHid = AndroidUsbManagerTransport.isHidDevice(dev, spec)
                     val isFtdi = !isHid && spec?.type == CableType.FTDI_SERIAL
                     if (isHid && !hidActive) {
                         val hid = HidBrokerUsbTransport()
-                        if (hid.start(this, dev, hidSockPath, settings.diagnosticPreset) { LogRepository.append("usb", it) }) {
-                            hidTransport = hid
-                            hidActive = true
-                            synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
+                        val started = hid.start(
+                            context = this,
+                            device = dev,
+                            sockPath = hidSockPath,
+                            diagnosticPreset = settings.diagnosticPreset,
+                            onUnexpectedDisconnect = { reason ->
+                                detachChannel.trySend(UsbDetachEvent(gen, dev.deviceId, reason))
+                            },
+                            onLog = { LogRepository.append("usb", it) },
+                        )
+                        if (started) {
+                            var kept = false
+                            teardownMutex.withLock {
+                                if (!serviceDestroyed && !userRequestedStop.get() && sessionGen.get() == gen) {
+                                    hidTransport = hid
+                                    hidActive = true
+                                    synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
+                                    kept = true
+                                }
+                            }
+                            if (!kept) runCatching { hid.stop() }
                         }
                     } else if (isFtdi && !ftdiActive) {
                         if (CableCatalog.isDirectFtdiD2xx(dev.vendorId, dev.productId)) {
                             val token = ByteArray(16).also { SecureRandom().nextBytes(it) }
                             val broker = FtdiD2xxBroker(token)
-                            val port = broker.start(this, dev, settings.diagnosticPreset) { LogRepository.append("usb", it) }
+                            val port = broker.start(
+                                context = this,
+                                usbDevice = dev,
+                                diagnosticPreset = settings.diagnosticPreset,
+                                onUnexpectedDisconnect = { reason ->
+                                    detachChannel.trySend(UsbDetachEvent(gen, dev.deviceId, reason))
+                                },
+                                onLog = { LogRepository.append("usb", it) },
+                            )
                             if (port != null) {
-                                ftdiD2xxBroker = broker
-                                ftdiBrokerPort = port
-                                ftdiSessionTokenHex = token.joinToString("") { "%02x".format(it) }
-                                ftdiActive = true
-                                synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
+                                var kept = false
+                                teardownMutex.withLock {
+                                    if (!serviceDestroyed && !userRequestedStop.get() && sessionGen.get() == gen) {
+                                        ftdiD2xxBroker = broker
+                                        ftdiBrokerPort = port
+                                        ftdiSessionTokenHex = token.joinToString("") { "%02x".format(it) }
+                                        ftdiActive = true
+                                        synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
+                                        kept = true
+                                    }
+                                }
+                                if (!kept) runCatching { broker.stop() }
                             }
                         } else {
                             val ftdi = FtdiPtyUsbTransport()
-                            if (ftdi.start(this, dev, winePrefixHost.absolutePath, settings.diagnosticPreset) { LogRepository.append("usb", it) }) {
-                                ftdiTransport = ftdi
-                                ftdiActive = true
-                                synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
+                            val started = ftdi.start(
+                                context = this,
+                                device = dev,
+                                winePrefixHostPath = winePrefixHost.absolutePath,
+                                diagnosticPreset = settings.diagnosticPreset,
+                                onUnexpectedDisconnect = { reason ->
+                                    detachChannel.trySend(UsbDetachEvent(gen, dev.deviceId, reason))
+                                },
+                                onLog = { LogRepository.append("usb", it) },
+                            )
+                            if (started) {
+                                var kept = false
+                                teardownMutex.withLock {
+                                    if (!serviceDestroyed && !userRequestedStop.get() && sessionGen.get() == gen) {
+                                        ftdiTransport = ftdi
+                                        ftdiActive = true
+                                        synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
+                                        kept = true
+                                    }
+                                }
+                                if (!kept) runCatching { ftdi.stop() }
                             }
                         }
                     }
                 }
-                registerUsbHotplugReceiver(gen, settings)
+                registerUsbHotplugReceiver(gen)
             }
 
             updateNotification("Starting ${x11Host.backendName}...")
@@ -387,7 +462,7 @@ class VagWineSessionService : Service() {
             EmbeddedX11Runtime.persistWallpaperConfig(this, settings.wallpaperMode)
             if (!isInstallerRun) {
                 // Verify no active bridge vanished during X11 startup.
-                handleUsbHotplugEvent(gen, UsbManager.ACTION_USB_DEVICE_DETACHED, null, settings)
+                handleUsbDetachEvent(UsbDetachEvent(gen, null, "startup check"))
             }
             publishActiveUsbBanner()
             runCatching { x11Host.bringToForeground(this) }
@@ -463,26 +538,31 @@ class VagWineSessionService : Service() {
                 }
             }
         } finally {
+            isJobFinishing.set(true)
             withContext(NonCancellable) {
-                teardownMutex.withLock {
-                    if (sessionGen.get() == gen) {
-                        cleanupStagedInstallerIfCached(installerHostPath)
-                        unregisterUsbHotplugReceiver()
-                        stopUsbBridges()
-                        publishUsbBanner(emptyList())
-                        val sessionToStop = x11Session ?: activeX11Session
-                        activeX11Session = null
-                        if (sessionToStop != null) {
-                            x11Host.stopDisplay(this@VagWineSessionService, sessionToStop)
+                try {
+                    teardownMutex.withLock {
+                        if (sessionGen.get() == gen) {
+                            cleanupStagedInstallerIfCached(installerHostPath)
+                            unregisterUsbHotplugReceiver()
+                            stopUsbBridges()
+                            publishUsbBanner(emptyList(), disconnected = false)
+                            val sessionToStop = x11Session ?: activeX11Session
+                            activeX11Session = null
+                            if (sessionToStop != null) {
+                                x11Host.stopDisplay(this@VagWineSessionService, sessionToStop)
+                            }
+                            sendBroadcast(
+                                Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
+                            )
+                            val latestSettings = SettingsStore(this@VagWineSessionService).load()
+                            refreshStatusNow(this@VagWineSessionService, latestSettings)
+                            activeJob = null
+                            stopServiceIfCurrent(gen)
                         }
-                        sendBroadcast(
-                            Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
-                        )
-                        val latestSettings = SettingsStore(this@VagWineSessionService).load()
-                        refreshStatusNow(this@VagWineSessionService, latestSettings)
-                        activeJob = null
-                        stopServiceIfCurrent(gen)
                     }
+                } finally {
+                    isJobFinishing.set(false)
                 }
             }
         }
@@ -508,17 +588,20 @@ class VagWineSessionService : Service() {
     }
 
     private fun handleRunProbe() {
-        if (activeJob?.isActive == true) {
+        startForegroundSession("Running system check...")
+        val currentJob = activeJob
+        if (currentJob?.isActive == true && !isJobFinishing.get()) {
             LogRepository.append("probe", "Cannot run probe while another session is active")
             return
         }
-        startForegroundSession("Running system check...")
+        val prevFinishing = if (currentJob?.isActive == true) currentJob else null
         userRequestedStop.set(false)
         val gen = sessionGen.incrementAndGet()
         val pendingKill = killJob
         val settings = SettingsStore(this).load()
         activeJob = serviceScope.launch {
-            withTimeoutOrNull(1_500L) { pendingKill?.join() }
+            pendingKill?.join()
+            prevFinishing?.join()
             if (sessionGen.get() != gen) return@launch
             val probeLogs = ArrayDeque<String>(400)
             fun recordProbeLog(line: String) {
@@ -591,12 +674,17 @@ class VagWineSessionService : Service() {
                     }
                 }
             } finally {
+                isJobFinishing.set(true)
                 withContext(NonCancellable) {
-                    if (sessionGen.get() == gen) {
-                        val latestSettings = SettingsStore(this@VagWineSessionService).load()
-                        refreshStatusNow(this@VagWineSessionService, latestSettings)
-                        activeJob = null
-                        stopServiceIfCurrent(gen)
+                    try {
+                        if (sessionGen.get() == gen) {
+                            val latestSettings = SettingsStore(this@VagWineSessionService).load()
+                            refreshStatusNow(this@VagWineSessionService, latestSettings)
+                            activeJob = null
+                            stopServiceIfCurrent(gen)
+                        }
+                    } finally {
+                        isJobFinishing.set(false)
                     }
                 }
             }
@@ -617,19 +705,22 @@ class VagWineSessionService : Service() {
         activeProcess = null
         activeJob = null
         killJob = serviceScope.launch {
-            withTimeoutOrNull(800L) { prevKill?.join() }
+            withTimeoutOrNull(8_000L) { prevKill?.join() }
             prevProcess?.destroyForcibly()
             io.github.trespssr.vagwine.core.NsisPackageExtractor.abortActiveExtraction()
             prevJob?.cancel()
-            withTimeoutOrNull(800L) { prevJob?.join() }
+            // Kill wineserver FIRST so any blocking waitWineserver(0L) inside prevJob exits immediately
+            // and prevJob's finally block completes before teardown/relaunch proceeds.
+            val killedCount = RuntimeEngineRegistry.forSettings(settings)
+                .stopAllProcesses(this@VagWineSessionService, settings)
+            withTimeoutOrNull(8_000L) { prevJob?.join() }
             teardownMutex.withLock {
-                if (sessionGen.get() != killGen) return@withLock
+                // Always execute full teardown even if a newer launch incremented sessionGen;
+                // only guard the UI state reset & stopSelf below.
                 unregisterUsbHotplugReceiver()
                 stopUsbBridges()
-                publishUsbBanner(emptyList())
-
-                val killedCount = RuntimeEngineRegistry.forSettings(settings)
-                    .stopAllProcesses(this@VagWineSessionService, settings)
+                usbDisconnectedDuringSession = false
+                publishUsbBanner(emptyList(), disconnected = false)
                 LogRepository.append("session", "Stopped Wine processes (killed=$killedCount) and USB bridges")
 
                 activeX11Session?.let { sess ->
@@ -655,131 +746,79 @@ class VagWineSessionService : Service() {
         }
     }
 
-    private suspend fun handleUsbHotplugEvent(
-        gen: Long,
-        action: String,
-        targetDevice: UsbDevice?,
-        settings: AppSettings,
-    ) {
-        if (serviceDestroyed || userRequestedStop.get() || sessionGen.get() != gen) {
+    private suspend fun handleUsbDetachEvent(event: UsbDetachEvent) {
+        if (serviceDestroyed || userRequestedStop.get() || sessionGen.get() != event.gen) {
             return
         }
-        if (action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
-            teardownMutex.withLock {
-                if (serviceDestroyed || userRequestedStop.get() || sessionGen.get() != gen) return@withLock
-                val presentIds = androidUsbTransport.findMatchingUsbDevices().map { it.deviceId }.toSet()
-                var anyActiveDetached = false
+        teardownMutex.withLock {
+            if (serviceDestroyed || userRequestedStop.get() || sessionGen.get() != event.gen) return@withLock
+            val presentIds = androidUsbTransport.findMatchingUsbDevices().map { it.deviceId }.toSet()
+            var anyActiveDetached = false
 
-                val d2xxId = ftdiD2xxBroker?.currentDeviceId()
-                if (d2xxId != null && (targetDevice?.deviceId == d2xxId || (targetDevice == null && d2xxId !in presentIds))) {
-                    ftdiD2xxBroker?.onDeviceDetached { LogRepository.append("usb", it) }
-                    synchronized(activeUsbDevices) { activeUsbDevices.removeAll { it.deviceId == d2xxId } }
-                    anyActiveDetached = true
-                }
-                val ptyId = ftdiTransport?.currentDeviceId()
-                if (ptyId != null && (targetDevice?.deviceId == ptyId || (targetDevice == null && ptyId !in presentIds))) {
-                    ftdiTransport?.onDeviceDetached { LogRepository.append("usb", it) }
-                    synchronized(activeUsbDevices) { activeUsbDevices.removeAll { it.deviceId == ptyId } }
-                    anyActiveDetached = true
-                }
-                val hidId = hidTransport?.currentDeviceId()
-                if (hidId != null && (targetDevice?.deviceId == hidId || (targetDevice == null && hidId !in presentIds))) {
-                    hidTransport?.onDeviceDetached { LogRepository.append("usb", it) }
-                    synchronized(activeUsbDevices) { activeUsbDevices.removeAll { it.deviceId == hidId } }
-                    anyActiveDetached = true
-                }
-                if (anyActiveDetached) {
-                    LogRepository.append("usb", "Active USB cable detached during session")
-                    _sessionState.update {
-                        it.copy(statusMessage = "Cable detached during active session")
-                    }
-                    publishActiveUsbBanner()
-                }
+            val d2xxId = ftdiD2xxBroker?.currentDeviceId()
+            if (d2xxId != null && (event.deviceId == d2xxId || (event.deviceId == null && d2xxId !in presentIds))) {
+                ftdiD2xxBroker?.onDeviceDetached { LogRepository.append("usb", it) }
+                synchronized(activeUsbDevices) { activeUsbDevices.removeAll { it.deviceId == d2xxId } }
+                anyActiveDetached = true
             }
-            return
-        }
-
-        if (action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-            val candidates = if (targetDevice != null) {
-                listOf(targetDevice)
-            } else {
-                androidUsbTransport.findMatchingUsbDevices()
+            val ptyId = ftdiTransport?.currentDeviceId()
+            if (ptyId != null && (event.deviceId == ptyId || (event.deviceId == null && ptyId !in presentIds))) {
+                ftdiTransport?.onDeviceDetached { LogRepository.append("usb", it) }
+                synchronized(activeUsbDevices) { activeUsbDevices.removeAll { it.deviceId == ptyId } }
+                anyActiveDetached = true
             }
-            for (dev in candidates) {
-                val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
-                val isHid = AndroidUsbManagerTransport.isHidDevice(dev, spec)
-                val isFtdi = !isHid && spec?.type == CableType.FTDI_SERIAL
-                val needsHidReattach = isHid && hidTransport != null && hidTransport?.currentDeviceId() == null
-                val needsD2xxReattach = isFtdi &&
-                    CableCatalog.isDirectFtdiD2xx(dev.vendorId, dev.productId) &&
-                    ftdiD2xxBroker != null &&
-                    ftdiD2xxBroker?.currentDeviceId() == null
-                val needsPtyReattach = isFtdi &&
-                    !CableCatalog.isDirectFtdiD2xx(dev.vendorId, dev.productId) &&
-                    ftdiTransport != null &&
-                    ftdiTransport?.currentDeviceId() == null
-                if (!needsHidReattach && !needsD2xxReattach && !needsPtyReattach) continue
-
-                if (!androidUsbTransport.hasPermission(dev)) {
-                    val granted = UsbPermissionHelper.ensurePermission(this, dev)
-                    LogRepository.append(
-                        "usb",
-                        "Hotplug USB permission %04x:%04x -> %s".format(
-                            dev.vendorId,
-                            dev.productId,
-                            if (granted) "GRANTED" else "DENIED",
-                        ),
+            val hidId = hidTransport?.currentDeviceId()
+            if (hidId != null && (event.deviceId == hidId || (event.deviceId == null && hidId !in presentIds))) {
+                hidTransport?.onDeviceDetached { LogRepository.append("usb", it) }
+                synchronized(activeUsbDevices) { activeUsbDevices.removeAll { it.deviceId == hidId } }
+                anyActiveDetached = true
+            }
+            if (anyActiveDetached) {
+                usbDisconnectedDuringSession = true
+                val lostNotice = getString(R.string.display_usb_lost_notice)
+                LogRepository.append("usb", "USB cable disconnected (${event.reason}); fail-closed until session restart")
+                _sessionState.update { state ->
+                    val banner = DiagnosticBanner(
+                        code = "USB_DISCONNECTED",
+                        title = getString(R.string.display_usb_lost_restart),
+                        detail = lostNotice,
+                        severity = BannerSeverity.ERROR,
                     )
-                    if (!granted) continue
+                    val updatedBanners = state.diagnosticBanners.filterNot { it.code == "USB_DISCONNECTED" } + banner
+                    state.copy(
+                        statusMessage = lostNotice,
+                        diagnosticBanners = updatedBanners,
+                    )
                 }
-
-                teardownMutex.withLock {
-                    if (serviceDestroyed || userRequestedStop.get() || sessionGen.get() != gen) return@withLock
-                    var attached = false
-                    if (needsHidReattach && hidTransport?.currentDeviceId() == null) {
-                        attached = hidTransport?.reattachDevice(this, dev, settings.diagnosticPreset) {
-                            LogRepository.append("usb", it)
-                        } == true
-                    } else if (needsD2xxReattach && ftdiD2xxBroker?.currentDeviceId() == null) {
-                        attached = ftdiD2xxBroker?.reattachDevice(this, dev) {
-                            LogRepository.append("usb", it)
-                        } == true
-                    } else if (needsPtyReattach && ftdiTransport?.currentDeviceId() == null) {
-                        attached = ftdiTransport?.reattachDevice(this, dev, settings.diagnosticPreset) {
-                            LogRepository.append("usb", it)
-                        } == true
-                    }
-                    if (attached) {
-                        synchronized(activeUsbDevices) {
-                            activeUsbDevices.removeAll { it.deviceId == dev.deviceId }
-                            activeUsbDevices.add(dev)
-                        }
-                        publishActiveUsbBanner()
-                    }
-                }
+                publishActiveUsbBanner()
             }
         }
     }
 
     private fun publishActiveUsbBanner() {
         val snapshot = synchronized(activeUsbDevices) { activeUsbDevices.toList() }
-        publishUsbBanner(snapshot)
+        publishUsbBanner(snapshot, disconnected = usbDisconnectedDuringSession && snapshot.isEmpty())
     }
 
-    private fun publishUsbBanner(usbDevices: List<UsbDevice>) {
+    private fun publishUsbBanner(usbDevices: List<UsbDevice>, disconnected: Boolean = false) {
         val first = usbDevices.firstOrNull()
-        val connected = first != null
-        val label = if (first != null) {
-            "USB: %04x:%04x".format(first.vendorId, first.productId)
-        } else {
-            "USB: none"
+        val state = when {
+            first != null -> EmbeddedX11Runtime.USB_STATE_CONNECTED
+            disconnected -> EmbeddedX11Runtime.USB_STATE_DISCONNECTED
+            else -> EmbeddedX11Runtime.USB_STATE_NONE
         }
-        EmbeddedX11Runtime.persistUsbBanner(this, label, connected)
+        val label = when {
+            first != null -> "USB: %04x:%04x".format(first.vendorId, first.productId)
+            disconnected -> getString(R.string.display_usb_lost_restart)
+            else -> getString(R.string.display_usb_none)
+        }
+        EmbeddedX11Runtime.persistUsbBanner(this, label, state)
         sendBroadcast(
             Intent(EmbeddedX11Runtime.ACTION_USB_STATUS_CHANGED)
                 .setPackage(packageName)
                 .putExtra(EmbeddedX11Runtime.EXTRA_USB_LABEL, label)
-                .putExtra(EmbeddedX11Runtime.EXTRA_USB_CONNECTED, connected),
+                .putExtra(EmbeddedX11Runtime.EXTRA_USB_CONNECTED, state == EmbeddedX11Runtime.USB_STATE_CONNECTED)
+                .putExtra(EmbeddedX11Runtime.EXTRA_USB_STATE, state),
         )
     }
 
@@ -793,33 +832,23 @@ class VagWineSessionService : Service() {
         }
     }
 
-    private fun registerUsbHotplugReceiver(gen: Long, settings: AppSettings) {
+    private fun registerUsbHotplugReceiver(gen: Long) {
         synchronized(receiverLock) {
             if (serviceDestroyed || sessionGen.get() != gen) return
             unregisterUsbHotplugReceiverLocked()
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    val action = intent?.action ?: return
-                    if (action != UsbManager.ACTION_USB_DEVICE_ATTACHED &&
-                        action != UsbManager.ACTION_USB_DEVICE_DETACHED
-                    ) {
-                        return
-                    }
+                    if (intent?.action != UsbManager.ACTION_USB_DEVICE_DETACHED) return
                     val extraDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                     } else {
                         @Suppress("DEPRECATION")
                         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
                     }
-                    serviceScope.launch {
-                        handleUsbHotplugEvent(gen, action, extraDevice, settings)
-                    }
+                    detachChannel.trySend(UsbDetachEvent(gen, extraDevice?.deviceId, "ACTION_USB_DEVICE_DETACHED"))
                 }
             }
-            val filter = IntentFilter().apply {
-                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-            }
+            val filter = IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED)
             ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
             usbHotplugReceiver = receiver
         }
@@ -850,7 +879,7 @@ class VagWineSessionService : Service() {
     private fun recordDetectedTargetExe(exe: File) {
         val store = SettingsStore(this)
         store.save(store.load().copy(customTargetExePath = exe.absolutePath))
-        _lastDetectedTargetExe.value = exe.absolutePath
+        _lastDetectedTargetExe.tryEmit(exe.absolutePath)
     }
 
     private fun updateStateError(msg: String) {
@@ -902,8 +931,21 @@ class VagWineSessionService : Service() {
             serviceDestroyed = true
             unregisterUsbHotplugReceiverLocked()
         }
+        detachChannel.close()
         activeProcess?.destroyForcibly()
         activeProcess = null
+        activeX11Session?.let { sess ->
+            runCatching {
+                val appCtx = applicationContext
+                appCtx.startService(
+                    Intent(appCtx, io.github.trespssr.vagwine.x11.EmbeddedX11Service::class.java).apply {
+                        action = io.github.trespssr.vagwine.x11.EmbeddedX11Service.ACTION_STOP
+                    },
+                )
+            }
+            activeX11Session = null
+        }
+        sendBroadcast(Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName))
         stopUsbBridges()
         releaseWakeLock()
         serviceScope.cancel()
@@ -924,8 +966,8 @@ class VagWineSessionService : Service() {
         private val _sessionState = MutableStateFlow(SessionState())
         val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
 
-        private val _lastDetectedTargetExe = MutableStateFlow<String?>(null)
-        val lastDetectedTargetExe: StateFlow<String?> = _lastDetectedTargetExe.asStateFlow()
+        private val _lastDetectedTargetExe = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val lastDetectedTargetExe: SharedFlow<String> = _lastDetectedTargetExe.asSharedFlow()
 
         fun startAction(
             context: Context,

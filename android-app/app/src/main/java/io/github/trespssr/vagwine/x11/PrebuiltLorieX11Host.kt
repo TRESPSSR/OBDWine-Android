@@ -42,6 +42,12 @@ object PrebuiltLorieX11Host : X11Host {
     @Volatile
     private var disconnectLatch: CountDownLatch? = null
 
+    @Volatile
+    private var activeStartBundle: Bundle? = null
+
+    @Volatile
+    private var startingDisplay: Boolean = false
+
     override fun isAvailable(context: Context): Boolean = isLoriePackaged(context)
 
     override fun expectedSocketPath(
@@ -86,6 +92,8 @@ object PrebuiltLorieX11Host : X11Host {
                 putString(EmbeddedX11Service.EXTRA_LORIE_LIB, customLib.absolutePath)
             }
         }
+        startingDisplay = true
+        activeStartBundle = startBundle
         val messenger = synchronized(bindLock) {
             val cur = remoteMessenger
             if (cur == null) {
@@ -120,6 +128,8 @@ object PrebuiltLorieX11Host : X11Host {
         onLog("Starting embedded libXlorie (:x11) on :$displayNumber (${sockFile.absolutePath})...")
         repeat(50) {
             if (sockFile.exists() && isUnixSocketAlive(sockFile)) {
+                startingDisplay = false
+                activeStartBundle = null
                 onLog("Embedded :x11 socket ready at ${sockFile.absolutePath}")
                 return X11Session(
                     backendName = backendName,
@@ -131,6 +141,8 @@ object PrebuiltLorieX11Host : X11Host {
             delay(200)
         }
 
+        startingDisplay = false
+        activeStartBundle = null
         unbindQuietly()
         onLog("Embedded libXlorie (:x11) timed out waiting for ${sockFile.absolutePath}")
         return null
@@ -166,9 +178,11 @@ object PrebuiltLorieX11Host : X11Host {
                 )
             }
         }
+        startingDisplay = false
+        activeStartBundle = null
         if (latch != null) {
             withContext(Dispatchers.IO) {
-                runCatching { latch.await(400L, TimeUnit.MILLISECONDS) }
+                runCatching { latch.await(2_500L, TimeUnit.MILLISECONDS) }
             }
         }
         unbindQuietly()
@@ -209,13 +223,32 @@ object PrebuiltLorieX11Host : X11Host {
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
+                val restartCtx: Context?
+                val restartBundle: Bundle?
                 synchronized(bindLock) {
                     remoteMessenger = null
-                    pendingStartBundle = null
                     disconnectLatch?.countDown()
                     disconnectLatch = null
                     serviceConnection = null
-                    boundContext = null
+                    restartCtx = if (startingDisplay) boundContext else null
+                    restartBundle = if (startingDisplay) activeStartBundle else null
+                    if (restartBundle == null) {
+                        pendingStartBundle = null
+                        boundContext = null
+                    } else {
+                        pendingStartBundle = restartBundle
+                    }
+                }
+                if (restartCtx != null && restartBundle != null) {
+                    ensureBoundToX11Service(restartCtx)
+                    runCatching {
+                        restartCtx.startService(
+                            Intent(restartCtx, EmbeddedX11Service::class.java).apply {
+                                action = EmbeddedX11Service.ACTION_START
+                                putExtras(restartBundle)
+                            },
+                        )
+                    }
                 }
             }
         }

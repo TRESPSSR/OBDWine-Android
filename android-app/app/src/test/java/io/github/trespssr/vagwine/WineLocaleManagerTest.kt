@@ -67,6 +67,13 @@ class WineLocaleManagerTest {
                     File(dir, "Вася Диагност.exe"),
                 ).useCyrillic,
             )
+            assertTrue(
+                WineLocaleManager.resolveEffectiveLocale(
+                    AppLocaleMode.AUTO,
+                    enDir,
+                    File(dir, "VD.exe"),
+                ).useCyrillic,
+            )
         } finally {
             dir.deleteRecursively()
         }
@@ -194,6 +201,21 @@ class WineLocaleManagerTest {
             assertTrue(usrFile.readText().contains("\"Locale\"=\"00000409\""))
             assertTrue(usrFile.readText().contains("\"LocaleName\"=\"en-US\""))
             assertTrue(usrFile.readText().contains("\"sLanguage\"=\"ENU\""))
+
+            // Re-reads file modified by onBeforeWrite instead of overwriting with stale content.
+            val changed = WineLocaleManager.syncWinePrefixLocale(
+                dir,
+                rus,
+                onBeforeWrite = {
+                    usrFile.writeText(
+                        usrFile.readText() + "\n[Software\\\\FreshKey]\n\"Keep\"=\"yes\"\n",
+                    )
+                },
+                onLog = { logs += it },
+            )
+            assertTrue(changed)
+            assertTrue(usrFile.readText().contains("\"Keep\"=\"yes\""))
+            assertTrue(usrFile.readText().contains("\"Locale\"=\"00000419\""))
         } finally {
             dir.deleteRecursively()
         }

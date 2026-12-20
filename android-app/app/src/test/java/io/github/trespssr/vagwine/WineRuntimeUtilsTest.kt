@@ -28,8 +28,12 @@ class WineRuntimeUtilsTest {
     fun recognizesHelperExeVariantsAndExcludesMainOrInstallerExes() {
         assertTrue(WineRuntimeUtils.isHelperExeName("VCDSLoader.exe"))
         assertTrue(WineRuntimeUtils.isHelperExeName("vcdsloader_v9.2.EXE"))
+        assertTrue(WineRuntimeUtils.isHelperExeName("vcds-loader.exe"))
+        assertTrue(WineRuntimeUtils.isHelperExeName("rt-loader.exe"))
         assertTrue(WineRuntimeUtils.isHelperExeName("VIIPlusLoader-08.024.06.exe"))
-        assertTrue(WineRuntimeUtils.isHelperExeName("Loader.exe"))
+        assertFalse(WineRuntimeUtils.isHelperExeName("Loader.exe"))
+        assertFalse(WineRuntimeUtils.isHelperExeName("ForscanLoader.exe"))
+        assertFalse(WineRuntimeUtils.isHelperExeName("VCDSLoader-Full.exe"))
 
         assertFalse(WineRuntimeUtils.isHelperExeName("VCDS.exe"))
         assertFalse(WineRuntimeUtils.isHelperExeName("VCDS-RUS.exe"))
@@ -431,6 +435,35 @@ class WineRuntimeUtilsTest {
     }
 
     @Test
+    fun ranksRossTechGrandparentAndEnforcesFtdiBackupOwnerToken() {
+        val driveC = tempFolder.newFolder("rank-drive-c")
+        val nested = File(driveC, "Ross-Tech/VCDS/VCDS.exe").apply {
+            parentFile?.mkdirs()
+            writeBytes(buildMinimalPe32Bytes())
+        }
+        val other = File(driveC, "Apps/Other/Other.exe").apply {
+            parentFile?.mkdirs()
+            writeBytes(buildMinimalPe32Bytes())
+        }
+        assertTrue(WineRuntimeUtils.primaryExeRank(nested, driveC) > WineRuntimeUtils.primaryExeRank(other, driveC))
+
+        val appDir = tempFolder.newFolder("ftdi-owner")
+        val shim = File(tempFolder.newFolder("shim-dir"), "rt-usb.dll").apply { writeText("shim") }
+        val orig = File(appDir, "RT-USB.dll").apply { writeText("original") }
+        val backups = mutableListOf<Pair<File, File>>()
+        WineRuntimeUtils.stageFtdiDllOverride(appDir, shim, "RT-USB.dll", backups, {}, ownerToken = "owner-A")
+        assertEquals("shim", orig.readText())
+
+        // Wrong owner cannot restore active session's staged DLL.
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, {}, isCleanTeardown = true, ownerToken = "owner-B")
+        assertEquals("shim", orig.readText())
+
+        // Matching owner cleanly restores original DLL.
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, {}, isCleanTeardown = true, ownerToken = "owner-A")
+        assertEquals("original", orig.readText())
+    }
+
+    @Test
     fun formatFileSizeFormatsUnitsConsistently() {
         assertEquals("0 B", WineRuntimeUtils.formatFileSize(0L))
         assertEquals("512 B", WineRuntimeUtils.formatFileSize(512L))
@@ -447,6 +480,8 @@ class WineRuntimeUtilsTest {
         buf[60] = (peOff and 0xFF).toByte()
         buf[peOff] = 'P'.code.toByte()
         buf[peOff + 1] = 'E'.code.toByte()
+        buf[peOff + 4] = 0x4C
+        buf[peOff + 5] = 0x01
         val optOff = peOff + 24
         buf[optOff] = 0x0B
         buf[optOff + 1] = 0x01

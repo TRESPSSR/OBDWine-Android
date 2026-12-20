@@ -22,10 +22,11 @@ class AndroidUsbManagerTransport(
 
     override suspend fun detectCables(): List<CableInfo> {
         val manager = usbManager ?: return emptyList()
-        return findMatchingUsbDevices().map { device ->
+        return findMatchingUsbDevices().mapNotNull { device ->
             val spec = CableCatalog.lookup(device.vendorId, device.productId)
             val hidMode = isHidDevice(device, spec)
-            val cableType = if (hidMode) CableType.STM32_HID else (spec?.type ?: CableType.FTDI_SERIAL)
+            if (!shouldIncludeUsbDevice(device.vendorId, device.productId, hidMode)) return@mapNotNull null
+            val cableType = if (hidMode) CableType.STM32_HID else spec!!.type
             val recommendedMode = when {
                 spec != null && hidMode && spec.type != CableType.STM32_HID -> LaunchMode.HID_HELPER
                 spec != null -> spec.mode
@@ -53,14 +54,22 @@ class AndroidUsbManagerTransport(
 
     fun findMatchingUsbDevices(): List<UsbDevice> {
         val manager = usbManager ?: return emptyList()
-        return manager.deviceList.values
+        val allDevices = manager.deviceList.values
+        val knownDevices = allDevices.filter { dev ->
+            val spec = CableCatalog.lookup(dev.vendorId, dev.productId) ?: return@filter false
+            // Don't emit catalog STM32_HID devices that are currently in non-HID mode.
+            spec.type != CableType.STM32_HID || isHidDevice(dev, spec)
+        }
+        if (knownDevices.isNotEmpty()) {
+            // When any known diagnostic cable is present, never probe unknown generic HID peripherals
+            // (protects Android car head-unit USB touchscreens and steering-wheel CANBUS controllers).
+            return knownDevices.sortedBy { it.deviceId }
+        }
+        return allDevices
             .filter { device ->
-                CableCatalog.lookup(device.vendorId, device.productId) != null || hasCustomHidInterface(device)
+                CableCatalog.lookup(device.vendorId, device.productId) == null && isHidDevice(device, null)
             }
-            .sortedWith(
-                compareByDescending<UsbDevice> { CableCatalog.lookup(it.vendorId, it.productId) != null }
-                    .thenBy { it.deviceId },
-            )
+            .sortedBy { it.deviceId }
     }
 
     fun findDeviceForCable(cable: CableInfo): UsbDevice? {
@@ -79,6 +88,13 @@ class AndroidUsbManagerTransport(
     }
 
     companion object {
+        internal fun shouldIncludeUsbDevice(vendorId: Int, productId: Int, hidMode: Boolean): Boolean {
+            val spec = CableCatalog.lookup(vendorId, productId)
+            if (spec?.type == CableType.STM32_HID && !hidMode) return false
+            if (spec == null && !hidMode) return false
+            return true
+        }
+
         fun hasHidInterface(device: UsbDevice): Boolean {
             for (i in 0 until device.interfaceCount) {
                 if (device.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_HID) return true

@@ -91,15 +91,23 @@ internal object X11TransientStacking {
 
         for (d in 1..maxDepth) {
             val tier = order.filter { depthByWin[it.win] == d }.map { it.win }
+            val topByOwner = HashMap<Long, Long>()
             for (win in tier) {
                 val idx = order.indexOfFirst { it.win == win }
                 if (idx < 0) continue
                 val ownerWin = order[idx].transientFor
-                val ownerIdx = order.indexOfFirst { it.win == ownerWin }
-                if (ownerIdx >= 0 && idx < ownerIdx) {
+                val preferredSib = topByOwner[ownerWin] ?: ownerWin
+                val sibIdx = order.indexOfFirst { it.win == preferredSib }
+                    .takeIf { it >= 0 }
+                    ?: order.indexOfFirst { it.win == ownerWin }
+                if (sibIdx >= 0 && idx < sibIdx) {
+                    val sibling = order[sibIdx].win
                     val moved = order.removeAt(idx)
-                    order.add(ownerIdx, moved)
-                    raises += moved.win to ownerWin
+                    order.add(sibIdx, moved)
+                    raises += moved.win to sibling
+                    topByOwner[ownerWin] = moved.win
+                } else if (sibIdx >= 0 && idx > sibIdx) {
+                    topByOwner[ownerWin] = order[idx].win
                 }
             }
         }

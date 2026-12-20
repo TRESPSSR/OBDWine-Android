@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.trespssr.vagwine.R
@@ -91,14 +92,15 @@ fun LauncherScreen(
     onLaunch: () -> Unit,
     onOpenDisplay: () -> Unit,
     onKill: () -> Unit,
+    isOperationBusy: Boolean = false,
 ) {
     val effectiveMode = CableDetector.resolveEffectiveMode(settings.launchMode, cables)
     val install = session.installSummary
     val runtimeReady = session.nonRootRuntimeReady
     val isSetupComplete = runtimeReady && install.hasAnyExecutable
     val bootstrapping = session.bootstrapProgress != null
-    val canEditFiles = runtimeReady && !session.isBusy && !bootstrapping
-    val canLaunch = isSetupComplete && !session.isBusy && !bootstrapping
+    val canEditFiles = runtimeReady && !session.isBusy && !bootstrapping && !isOperationBusy
+    val canLaunch = isSetupComplete && !session.isBusy && !bootstrapping && !isOperationBusy
     val needsUsbPerm = cables.any { it.needsPermission }
     val hasFtdi = cables.any { it.cableType == CableType.FTDI_SERIAL } ||
         settings.launchMode == LaunchMode.SERIAL_HELPER ||
@@ -189,6 +191,7 @@ fun LauncherScreen(
                 runtimeReady = runtimeReady,
                 bootstrapping = bootstrapping,
                 canEditFiles = canEditFiles,
+                isOperationBusy = isOperationBusy,
                 needs32BitWarning = needs32BitWarning,
                 onRefresh = onRefresh,
                 onBootstrapRuntime = onBootstrapRuntime,
@@ -203,6 +206,7 @@ fun LauncherScreen(
                 session = session,
                 effectiveMode = effectiveMode,
                 canEditFiles = canEditFiles,
+                isOperationBusy = isOperationBusy,
                 needsUsbPerm = needsUsbPerm,
                 hasFtdi = hasFtdi,
                 needs32BitWarning = needs32BitWarning,
@@ -228,6 +232,7 @@ private fun DailyDashboardView(
     session: SessionState,
     effectiveMode: LaunchMode,
     canEditFiles: Boolean,
+    isOperationBusy: Boolean,
     needsUsbPerm: Boolean,
     hasFtdi: Boolean,
     needs32BitWarning: Boolean,
@@ -371,7 +376,7 @@ private fun DailyDashboardView(
             if (needsUsbPerm) {
                 Button(
                     onClick = onGrantUsbPermission,
-                    enabled = !session.isBusy,
+                    enabled = !session.isBusy && !isOperationBusy,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 ) {
                     Text(stringResource(R.string.step3_allow_usb), maxLines = 1, softWrap = false)
@@ -440,10 +445,10 @@ private fun DailyDashboardView(
                     if (settings.launchMode == LaunchMode.AUTO) {
                         OutlinedButton(
                             onClick = { onSelectMode(LaunchMode.DIRECT_EXE) },
-                            enabled = !session.isBusy,
+                            enabled = !session.isBusy && !isOperationBusy,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(stringResource(R.string.helper_use_direct), maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.helper_use_direct))
                         }
                     }
                 }
@@ -536,7 +541,7 @@ private fun DailyDashboardView(
                     FilterChip(
                         selected = settings.launchMode == mode,
                         onClick = { onSelectMode(mode) },
-                        enabled = !session.isBusy,
+                        enabled = !session.isBusy && !isOperationBusy,
                         label = { Text(stringResource(mode.titleRes()), maxLines = 1, softWrap = false) },
                     )
                 }
@@ -556,6 +561,7 @@ private fun SetupWorkflowView(
     runtimeReady: Boolean,
     bootstrapping: Boolean,
     canEditFiles: Boolean,
+    isOperationBusy: Boolean,
     needs32BitWarning: Boolean,
     onRefresh: () -> Unit,
     onBootstrapRuntime: () -> Unit,
@@ -637,7 +643,7 @@ private fun SetupWorkflowView(
             } else {
                 Button(
                     onClick = onBootstrapRuntime,
-                    enabled = !session.isBusy && !bootstrapping,
+                    enabled = !session.isBusy && !bootstrapping && !isOperationBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -761,7 +767,7 @@ private fun StatusIndicatorRow(
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -780,10 +786,13 @@ private fun StatusIndicatorRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Spacer(modifier = Modifier.weight(1f))
         Text(
             text = value,
+            modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
             color = if (tone == HealthTone.WARN) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

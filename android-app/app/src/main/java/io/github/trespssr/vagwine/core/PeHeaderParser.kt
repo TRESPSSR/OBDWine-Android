@@ -39,7 +39,17 @@ object PeHeaderParser {
         val optOff = peOff + 24
         if (optOff + 32 > headerBytes.size) return null
 
+        val machine = readU16(headerBytes, peOff + 4)
+        val characteristics = readU16(headerBytes, peOff + 22)
+        if ((characteristics and 0x2000) != 0) return null
+
         val magic = readU16(headerBytes, optOff)
+        when (magic) {
+            PE32_MAGIC -> if (machine != 0x014C) return null
+            PE32_PLUS_MAGIC -> if (machine != 0x8664) return null
+            else -> return null
+        }
+
         val entryRva = readU32(headerBytes, optOff + 16)
         if (entryRva == 0L) return null
 

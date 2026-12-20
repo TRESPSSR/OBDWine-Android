@@ -8,6 +8,7 @@ import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.Locale
 import java.util.zip.ZipInputStream
@@ -71,10 +72,12 @@ class AppFileImporter {
         return count
     }
 
-    private fun sanitizeFileName(displayName: String, fallback: String): String {
-        val raw = displayName.substringAfterLast('/').substringAfterLast('\\').trim()
+    internal fun sanitizeFileName(displayName: String, fallback: String): String {
+        val raw = displayName.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("\\p{Cntrl}"), "")
+            .trim()
         if (raw.isEmpty() || raw == "." || raw == "..") return fallback
-        val cleaned = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val cleaned = raw.replace(Regex("[^\\p{L}\\p{N} ._()\\-]"), "_").trim(' ', '.')
         return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") fallback else cleaned
     }
 
@@ -156,22 +159,6 @@ class AppFileImporter {
                         extract7zSafely(context, settings, stagedArchive, extractRoot, onLog)
                     }
                     if (!extractedOk) return@withContext null
-                    val helperSourceDir = findHelperRootDir(extractRoot)
-                    if (helperSourceDir != null) {
-                        val copied = copyLocalTree(helperSourceDir, targetDir)
-                        val resolved = WineRuntimeUtils.findSerialHelperExe(targetDir)
-                            ?: WineRuntimeUtils.findHidHelperExe(prefixDir, targetDir)
-                            ?: targetDir.listFiles()?.firstOrNull {
-                                it.isFile && WineRuntimeUtils.isHelperExeName(it.name)
-                            }
-                        if (copied == 0 || resolved == null) {
-                            onLog("No helper executable found inside $displayName")
-                            return@withContext null
-                        }
-                        onLog("Extracted $copied helper file(s) from $displayName -> ${resolved.name}")
-                        return@withContext resolved
-                    }
-
                     val appSourceDir = findPrimaryAppRootDir(extractRoot)
                     if (appSourceDir != null) {
                         val stem = sanitizeDirStem(safeName)
@@ -184,6 +171,23 @@ class AppFileImporter {
                         }
                     }
 
+                    val helperSourceDir = findHelperRootDir(extractRoot)
+                    if (helperSourceDir != null) {
+                        val rossDir = resolveHelperTargetDir(context, settings, prefixDir, targetDir)
+                        val copied = copyLocalTree(helperSourceDir, rossDir)
+                        val resolved = WineRuntimeUtils.findSerialHelperExe(rossDir)
+                            ?: WineRuntimeUtils.findHidHelperExe(prefixDir, rossDir)
+                            ?: rossDir.listFiles()?.firstOrNull {
+                                it.isFile && WineRuntimeUtils.isHelperExeName(it.name)
+                            }
+                        if (copied == 0 || resolved == null) {
+                            onLog("No helper executable found inside $displayName")
+                            return@withContext null
+                        }
+                        onLog("Extracted $copied helper file(s) from $displayName -> ${resolved.name}")
+                        return@withContext resolved
+                    }
+
                     onLog("No helper or diagnostic executable found inside $displayName")
                     return@withContext null
                 } finally {
@@ -193,12 +197,13 @@ class AppFileImporter {
 
             val isHelper = WineRuntimeUtils.isHelperExeName(safeName)
             val existingPrimary = WineRuntimeUtils.findPrimaryExeInDir(targetDir)
-            val destDir = if (!isHelper && lower.endsWith(".exe") && existingPrimary != null &&
-                !existingPrimary.name.equals(safeName, ignoreCase = true)
-            ) {
-                File(prefixDir, "drive_c/Apps/${sanitizeDirStem(safeName)}").apply { mkdirs() }
-            } else {
-                targetDir
+            val destDir = when {
+                isHelper -> resolveHelperTargetDir(context, settings, prefixDir, targetDir)
+                lower.endsWith(".exe") && (!lower.startsWith("vcds") ||
+                    (existingPrimary != null && !existingPrimary.name.equals(safeName, ignoreCase = true))) -> {
+                    File(prefixDir, "drive_c/Apps/${sanitizeDirStem(safeName)}").apply { mkdirs() }
+                }
+                else -> targetDir
             }
             val dstFile = File(destDir, safeName)
             val staging = File(destDir, ".$safeName.vagtmp").also { tmpFile = it }
@@ -229,21 +234,69 @@ class AppFileImporter {
         }
     }
 
-    private fun extractZipSafely(archive: File, destDir: File, onLog: (String) -> Unit): Boolean {
+    private fun resolveHelperTargetDir(
+        context: Context,
+        settings: AppSettings,
+        prefixDir: File,
+        targetDir: File,
+    ): File {
+        val rossRootCanon = runCatching { File(prefixDir, "drive_c/Ross-Tech").canonicalPath }.getOrNull()
+        val targetCanon = runCatching { targetDir.canonicalPath }.getOrNull()
+        return if (rossRootCanon != null && targetCanon != null &&
+            targetCanon.startsWith(rossRootCanon + File.separator)
+        ) {
+            targetDir
+        } else {
+            BionicRuntimeBootstrapper.resolveRossTechAppDir(context, settings).apply { mkdirs() }
+        }
+    }
+
+    internal fun extractZipSafely(archive: File, destDir: File, onLog: (String) -> Unit): Boolean {
+        val charsets = buildList<Charset> {
+            add(Charsets.UTF_8)
+            listOf("IBM866", "windows-1251", "IBM437").forEach { name ->
+                runCatching { Charset.forName(name) }.getOrNull()?.let { add(it) }
+            }
+        }
+        var lastErr: IllegalArgumentException? = null
+        for ((idx, charset) in charsets.withIndex()) {
+            if (idx > 0) {
+                destDir.deleteRecursively()
+                destDir.mkdirs()
+            }
+            try {
+                return extractZipWithCharset(archive, destDir, charset, onLog)
+            } catch (e: IllegalArgumentException) {
+                lastErr = e
+                onLog("ZIP header decode failed with ${charset.name()}, trying fallback encoding")
+            }
+        }
+        if (lastErr != null) {
+            onLog("ZIP archive filename encoding unsupported: ${lastErr.message}")
+        }
+        return false
+    }
+
+    private fun extractZipWithCharset(
+        archive: File,
+        destDir: File,
+        charset: Charset,
+        onLog: (String) -> Unit,
+    ): Boolean {
         val rootCanon = destDir.canonicalPath
         val buf = ByteArray(16 * 1024)
         val maxEntries = 20_000
         val maxTotalBytes = 2L * 1024L * 1024L * 1024L
         var count = 0
         var totalBytes = 0L
-        ZipInputStream(FileInputStream(archive)).use { zis ->
+        ZipInputStream(FileInputStream(archive), charset).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
                 if (count >= maxEntries) {
                     throw SecurityException("ZIP archive exceeds maximum entry limit ($maxEntries)")
                 }
                 val raw = entry.name.replace('\\', '/')
-                if (raw.startsWith("/") || raw.contains("..") || raw.startsWith("__MACOSX/")) {
+                if (raw.startsWith("/") || raw.split('/').any { it == ".." } || raw.startsWith("__MACOSX/")) {
                     zis.closeEntry()
                     continue
                 }
@@ -284,17 +337,32 @@ class AppFileImporter {
         destDir: File,
         onLog: (String) -> Unit,
     ): Boolean {
+        val maxEntries = 20_000
+        val maxTotalBytes = 2L * 1024L * 1024L * 1024L
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val sevenZipBin = File(wineDir, "bin/7zz")
         if (!sevenZipBin.isFile || !sevenZipBin.canExecute()) {
             onLog("7zz binary unavailable; unpack .7z helper archive manually or extract runtime first")
             return false
         }
+        val libDir = File(wineDir, "lib").absolutePath
+        var listLines = 0
+        val listPb = ProcessBuilder(listOf(sevenZipBin.absolutePath, "l", "-ba", archive.absolutePath)).apply {
+            directory(destDir)
+            val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
+            environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
+        }
+        val listRc = WineRuntimeUtils.executeProcess(listPb, 30_000L, null) { line ->
+            if (line.isNotBlank()) listLines++
+        }
+        if (listRc == 0 && listLines > maxEntries) {
+            onLog("Blocked 7z archive exceeding maximum entry limit ($maxEntries)")
+            return false
+        }
         val pb = ProcessBuilder(
             listOf(sevenZipBin.absolutePath, "x", "-y", "-o${destDir.absolutePath}", archive.absolutePath),
         ).apply {
             directory(destDir)
-            val libDir = File(wineDir, "lib").absolutePath
             val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
             environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
         }
@@ -303,30 +371,57 @@ class AppFileImporter {
             onLog("7zz helper extraction exited with code $rc")
             return false
         }
-        val hasSymlink = destDir.walkTopDown().any { runCatching { Files.isSymbolicLink(it.toPath()) }.getOrDefault(false) }
-        if (hasSymlink) {
-            onLog("Blocked symbolic link inside helper archive")
-            return false
+        var extractedFiles = 0
+        var extractedBytes = 0L
+        for (entry in destDir.walkTopDown()) {
+            if (runCatching { Files.isSymbolicLink(entry.toPath()) }.getOrDefault(false)) {
+                destDir.deleteRecursively()
+                destDir.mkdirs()
+                onLog("Blocked symbolic link inside helper archive")
+                return false
+            }
+            if (entry.isFile) {
+                extractedFiles++
+                extractedBytes += entry.length()
+                if (extractedFiles > maxEntries || extractedBytes > maxTotalBytes) {
+                    destDir.deleteRecursively()
+                    destDir.mkdirs()
+                    onLog("Blocked 7z archive exceeding safety limit ($maxEntries files / 2 GiB)")
+                    return false
+                }
+            }
         }
         return true
     }
 
-    private fun findHelperRootDir(extractRoot: File): File? =
+    internal fun findHelperRootDir(extractRoot: File): File? =
         extractRoot.walkTopDown().maxDepth(3).firstOrNull { dir ->
             dir.isDirectory && dir.listFiles()?.any {
                 it.isFile && WineRuntimeUtils.isHelperExeName(it.name)
             } == true
         }
 
-    private fun findPrimaryAppRootDir(extractRoot: File): File? =
-        extractRoot.walkTopDown().maxDepth(3).firstOrNull { dir ->
-            dir.isDirectory && WineRuntimeUtils.findPrimaryExeInDir(dir) != null
-        }
+    internal fun findPrimaryAppRootDir(extractRoot: File): File? {
+        val rootPath = extractRoot.toPath().normalize()
+        return extractRoot.walkTopDown().maxDepth(3).mapNotNull { dir ->
+            if (!dir.isDirectory) return@mapNotNull null
+            val exe = WineRuntimeUtils.findPrimaryExeInDir(dir) ?: return@mapNotNull null
+            val depth = runCatching {
+                val rel = rootPath.relativize(dir.toPath().normalize())
+                if (rel.toString().isEmpty()) 0 else rel.nameCount
+            }.getOrDefault(Int.MAX_VALUE)
+            Triple(dir, WineRuntimeUtils.primaryExeRank(exe, extractRoot), depth)
+        }.maxWithOrNull(
+            compareBy<Triple<File, Int, Int>> { it.second }.thenByDescending { it.third },
+        )?.first
+    }
 
-    private fun sanitizeDirStem(fileName: String): String {
+    internal fun sanitizeDirStem(fileName: String): String {
         val stem = fileName.substringBeforeLast('.', fileName)
-        val cleaned = stem.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_', '.')
-        return cleaned.ifBlank { "PortableApp" }.take(48)
+            .replace(Regex("\\p{Cntrl}"), "")
+        val cleaned = stem.replace(Regex("[^\\p{L}\\p{N} ._()\\-]"), "_").trim(' ', '.')
+        val capped = cleaned.take(48).trim(' ', '.')
+        return if (capped.isBlank() || capped == "." || capped == "..") "PortableApp" else capped
     }
 
     suspend fun importRootfsTarball(

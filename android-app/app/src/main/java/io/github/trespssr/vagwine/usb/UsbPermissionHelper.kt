@@ -33,6 +33,7 @@ object UsbPermissionHelper {
             return withTimeoutOrNull(20_000L) { existing.await() } ?: manager.hasPermission(device)
         }
 
+        var receiverRegistered = false
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
@@ -49,44 +50,50 @@ object UsbPermissionHelper {
             }
         }
 
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
-        val piIntent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
-        val pendingIntent = PendingIntent.getBroadcast(appContext, device.deviceId, piIntent, flags)
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val piIntent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
+            val pendingIntent = PendingIntent.getBroadcast(appContext, device.deviceId, piIntent, flags)
 
-        ContextCompat.registerReceiver(
-            appContext,
-            receiver,
-            IntentFilter(ACTION_USB_PERMISSION),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-        return coroutineScope {
-            val pollJob = launch(Dispatchers.IO) {
-                while (isActive && !deferred.isCompleted) {
-                    if (manager.hasPermission(device)) {
-                        deferred.complete(true)
-                        break
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                IntentFilter(ACTION_USB_PERMISSION),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            receiverRegistered = true
+            coroutineScope {
+                val pollJob = launch(Dispatchers.IO) {
+                    while (isActive && !deferred.isCompleted) {
+                        if (manager.hasPermission(device)) {
+                            deferred.complete(true)
+                            break
+                        }
+                        if (manager.deviceList.values.none { it.deviceId == device.deviceId }) {
+                            deferred.complete(false)
+                            break
+                        }
+                        delay(300L)
                     }
-                    if (manager.deviceList.values.none { it.deviceId == device.deviceId }) {
-                        deferred.complete(false)
-                        break
-                    }
-                    delay(300L)
+                }
+                try {
+                    manager.requestPermission(device, pendingIntent)
+                    withTimeoutOrNull(20_000L) { deferred.await() } ?: manager.hasPermission(device)
+                } finally {
+                    pollJob.cancel()
                 }
             }
-            try {
-                manager.requestPermission(device, pendingIntent)
-                withTimeoutOrNull(20_000L) { deferred.await() } ?: manager.hasPermission(device)
-            } finally {
-                pollJob.cancel()
+        } finally {
+            if (receiverRegistered) {
                 runCatching { appContext.unregisterReceiver(receiver) }
-                inFlight.remove(device.deviceId, deferred)
-                if (!deferred.isCompleted) {
-                    deferred.complete(manager.hasPermission(device))
-                }
+            }
+            inFlight.remove(device.deviceId, deferred)
+            if (!deferred.isCompleted) {
+                deferred.complete(manager.hasPermission(device))
             }
         }
     }

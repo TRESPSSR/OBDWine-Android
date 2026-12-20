@@ -128,6 +128,7 @@ typedef struct FtDeviceCtx {
     SOCKET ctrl_sock;
     SOCKET rx_sock;
     SOCKET ev_sock;
+    CRITICAL_SECTION sock_cs;
     CRITICAL_SECTION ctrl_cs;
     CRITICAL_SECTION rx_cs;
     CRITICAL_SECTION ev_cs;
@@ -293,6 +294,9 @@ static SOCKET connect_broker(void) {
     if (s == INVALID_SOCKET) return INVALID_SOCKET;
     BOOL one = TRUE;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+    DWORD sock_to = 5000u;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&sock_to, sizeof(sock_to));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&sock_to, sizeof(sock_to));
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
@@ -437,15 +441,12 @@ static FT_STATUS rpc_oneshot(
     uint32_t resp_cap,
     uint32_t *out_resp_len
 ) {
-    EnterCriticalSection(&g_lock);
     SOCKET s = connect_broker();
     if (s == INVALID_SOCKET) {
-        LeaveCriticalSection(&g_lock);
         return FT_DEVICE_NOT_FOUND;
     }
     FT_STATUS st = rpc_call_sock(s, cmd, flags, handle, req_payload, req_len, resp_buf, resp_cap, out_resp_len);
     closesocket(s);
-    LeaveCriticalSection(&g_lock);
     return st;
 }
 
@@ -460,26 +461,65 @@ static FT_STATUS rpc_ctrl(
     uint32_t *out_resp_len
 ) {
     if (!ctx) return FT_INVALID_HANDLE;
+    if (InterlockedCompareExchange(&ctx->closing, 0, 0) != 0) return FT_INVALID_HANDLE;
+
     EnterCriticalSection(&ctx->ctrl_cs);
-    if (ctx->ctrl_sock == INVALID_SOCKET) {
-        ctx->ctrl_sock = connect_broker();
+    if (InterlockedCompareExchange(&ctx->closing, 0, 0) != 0) {
+        LeaveCriticalSection(&ctx->ctrl_cs);
+        return FT_INVALID_HANDLE;
+    }
+    EnterCriticalSection(&ctx->sock_cs);
+    SOCKET s = ctx->ctrl_sock;
+    LeaveCriticalSection(&ctx->sock_cs);
+    if (s == INVALID_SOCKET) {
+        SOCKET ns = connect_broker();
+        if (ns != INVALID_SOCKET) {
+            EnterCriticalSection(&ctx->sock_cs);
+            if (InterlockedCompareExchange(&ctx->closing, 0, 0) == 0 && ctx->ctrl_sock == INVALID_SOCKET) {
+                ctx->ctrl_sock = ns;
+                s = ns;
+                ns = INVALID_SOCKET;
+            } else {
+                s = ctx->ctrl_sock;
+            }
+            LeaveCriticalSection(&ctx->sock_cs);
+            if (ns != INVALID_SOCKET) closesocket(ns);
+        }
+    }
+    if (s != INVALID_SOCKET && cmd == CMD_WRITE) {
+        DWORD wto = (DWORD)InterlockedCompareExchange(&ctx->write_timeout_ms, 0, 0);
+        DWORD wto_sock = (wto > 0u) ? (wto + 2000u) : 7000u;
+        if (wto_sock > 35000u) wto_sock = 35000u;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&wto_sock, sizeof(wto_sock));
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&wto_sock, sizeof(wto_sock));
     }
     int terr = 0;
     FT_STATUS st = rpc_call_sock_ex(
-        ctx->ctrl_sock, cmd, flags, ctx->broker_handle,
+        s, cmd, flags, ctx->broker_handle,
         req_payload, req_len, resp_buf, resp_cap, out_resp_len, &terr
     );
-    if (terr && ctx->ctrl_sock != INVALID_SOCKET) {
-        closesocket(ctx->ctrl_sock);
-        ctx->ctrl_sock = INVALID_SOCKET;
+    if (terr && s != INVALID_SOCKET) {
+        SOCKET to_close = INVALID_SOCKET;
+        EnterCriticalSection(&ctx->sock_cs);
+        if (ctx->ctrl_sock == s) {
+            to_close = ctx->ctrl_sock;
+            ctx->ctrl_sock = INVALID_SOCKET;
+        }
+        LeaveCriticalSection(&ctx->sock_cs);
+        if (to_close != INVALID_SOCKET) closesocket(to_close);
     }
     LeaveCriticalSection(&ctx->ctrl_cs);
+    if (st == FT_DEVICE_NOT_FOUND || st == FT_INVALID_HANDLE) {
+        EnterCriticalSection(&ctx->rx_cs);
+        local_rx_clear(ctx);
+        LeaveCriticalSection(&ctx->rx_cs);
+    }
     return st;
 }
 
 static DWORD WINAPI event_watch_thread(LPVOID arg) {
     FtDeviceCtx *ctx = (FtDeviceCtx *)arg;
-    while (!ctx->closing) {
+    while (!InterlockedCompareExchange(&ctx->closing, 0, 0)) {
         EnterCriticalSection(&ctx->rx_cs);
         uint32_t local_rx = ctx->rx_count;
         LeaveCriticalSection(&ctx->rx_cs);
@@ -487,23 +527,36 @@ static DWORD WINAPI event_watch_thread(LPVOID arg) {
         EnterCriticalSection(&ctx->ev_cs);
         HANDLE ev = ctx->event_handle;
         DWORD mask = ctx->event_mask;
+        uint32_t bhandle = ctx->broker_handle;
+        LeaveCriticalSection(&ctx->ev_cs);
+
         if (!ev || mask == 0) {
-            LeaveCriticalSection(&ctx->ev_cs);
             Sleep(25);
             continue;
         }
         if ((mask & FT_EVENT_RXCHAR) && local_rx > 0) {
-            LeaveCriticalSection(&ctx->ev_cs);
             SetEvent(ev);
             Sleep(10);
             continue;
         }
-        if (ctx->ev_sock == INVALID_SOCKET && !ctx->closing) {
-            ctx->ev_sock = connect_broker();
-        }
+        EnterCriticalSection(&ctx->sock_cs);
         SOCKET s = ctx->ev_sock;
-        uint32_t bhandle = ctx->broker_handle;
-        LeaveCriticalSection(&ctx->ev_cs);
+        LeaveCriticalSection(&ctx->sock_cs);
+        if (s == INVALID_SOCKET && !InterlockedCompareExchange(&ctx->closing, 0, 0)) {
+            SOCKET ns = connect_broker();
+            if (ns != INVALID_SOCKET) {
+                EnterCriticalSection(&ctx->sock_cs);
+                if (!InterlockedCompareExchange(&ctx->closing, 0, 0) && ctx->ev_sock == INVALID_SOCKET) {
+                    ctx->ev_sock = ns;
+                    s = ns;
+                    ns = INVALID_SOCKET;
+                } else {
+                    s = ctx->ev_sock;
+                }
+                LeaveCriticalSection(&ctx->sock_cs);
+                if (ns != INVALID_SOCKET) closesocket(ns);
+            }
+        }
         if (s == INVALID_SOCKET) {
             Sleep(50);
             continue;
@@ -516,21 +569,29 @@ static DWORD WINAPI event_watch_thread(LPVOID arg) {
             s, CMD_WAIT_EVENT, 0, bhandle,
             wait_req, sizeof(wait_req), &signaled_mask, sizeof(signaled_mask), &rlen, &terr
         );
-        if (ctx->closing) break;
+        if (InterlockedCompareExchange(&ctx->closing, 0, 0)) break;
         if (st == FT_OK && rlen == 4 && (signaled_mask & mask)) {
             SetEvent(ev);
+        } else if (st == FT_DEVICE_NOT_FOUND || st == FT_INVALID_HANDLE) {
+            EnterCriticalSection(&ctx->rx_cs);
+            local_rx_clear(ctx);
+            LeaveCriticalSection(&ctx->rx_cs);
+            Sleep(50);
         } else if (terr) {
-            EnterCriticalSection(&ctx->ev_cs);
-            if (ctx->ev_sock == s && ctx->ev_sock != INVALID_SOCKET) {
-                closesocket(ctx->ev_sock);
+            SOCKET to_close = INVALID_SOCKET;
+            EnterCriticalSection(&ctx->sock_cs);
+            if (ctx->ev_sock == s) {
+                to_close = ctx->ev_sock;
                 ctx->ev_sock = INVALID_SOCKET;
             }
-            LeaveCriticalSection(&ctx->ev_cs);
+            LeaveCriticalSection(&ctx->sock_cs);
+            if (to_close != INVALID_SOCKET) closesocket(to_close);
             Sleep(25);
         } else if (st != FT_OK) {
             Sleep(50);
         }
     }
+    release_handle(ctx);
     return 0;
 }
 
@@ -684,6 +745,7 @@ static FT_STATUS open_by_index(uint32_t idx, FT_HANDLE *pHandle) {
     uint32_t slot = (uint32_t)found;
     FtDeviceCtx *ctx = &g_slots[slot];
     if (!ctx->cs_inited) {
+        InitializeCriticalSection(&ctx->sock_cs);
         InitializeCriticalSection(&ctx->ctrl_cs);
         InitializeCriticalSection(&ctx->rx_cs);
         InitializeCriticalSection(&ctx->ev_cs);
@@ -752,59 +814,57 @@ FT_STATUS WINAPI FT_Close(FT_HANDLE ftHandle) {
         LeaveCriticalSection(&g_lock);
         return FT_INVALID_HANDLE;
     }
+    uint32_t bhandle = ctx->broker_handle;
     LeaveCriticalSection(&g_lock);
 
-    rpc_ctrl(ctx, CMD_CLOSE, 0, NULL, 0, NULL, 0, NULL);
+    /* Unblock any in-flight recv/send threads FIRST without touching rx_cs/ctrl_cs/ev_cs. */
+    EnterCriticalSection(&ctx->sock_cs);
+    SOCKET ev_s = ctx->ev_sock;
+    SOCKET rx_s = ctx->rx_sock;
+    SOCKET ctrl_s = ctx->ctrl_sock;
+    LeaveCriticalSection(&ctx->sock_cs);
+    if (ev_s != INVALID_SOCKET) shutdown(ev_s, SD_BOTH);
+    if (rx_s != INVALID_SOCKET) shutdown(rx_s, SD_BOTH);
+    if (ctrl_s != INVALID_SOCKET) shutdown(ctrl_s, SD_BOTH);
+
+    /* Best-effort CMD_CLOSE over a fresh timed socket so blocked ctrl_sock cannot deadlock close. */
+    rpc_oneshot(CMD_CLOSE, 0, bhandle, NULL, 0, NULL, 0, NULL);
 
     EnterCriticalSection(&ctx->ev_cs);
     HANDLE ev_th = ctx->event_thread;
     ctx->event_thread = NULL;
-    if (ctx->ev_sock != INVALID_SOCKET) {
-        shutdown(ctx->ev_sock, SD_BOTH);
-    }
     LeaveCriticalSection(&ctx->ev_cs);
 
     if (ev_th) {
-        WaitForSingleObject(ev_th, 3000);
+        WaitForSingleObject(ev_th, 5000);
         CloseHandle(ev_th);
     }
 
-    EnterCriticalSection(&ctx->ev_cs);
-    if (ctx->ev_sock != INVALID_SOCKET) {
-        closesocket(ctx->ev_sock);
-        ctx->ev_sock = INVALID_SOCKET;
-    }
-    LeaveCriticalSection(&ctx->ev_cs);
-
-    EnterCriticalSection(&ctx->rx_cs);
-    SOCKET rx_s = ctx->rx_sock;
-    LeaveCriticalSection(&ctx->rx_cs);
-    if (rx_s != INVALID_SOCKET) {
-        shutdown(rx_s, SD_BOTH);
-    }
-    EnterCriticalSection(&ctx->ctrl_cs);
-    SOCKET ctrl_s = ctx->ctrl_sock;
-    LeaveCriticalSection(&ctx->ctrl_cs);
-    if (ctrl_s != INVALID_SOCKET) {
-        shutdown(ctrl_s, SD_BOTH);
-    }
-
-    for (int waited = 0; waited < 6000 && InterlockedCompareExchange(&ctx->refcount, 0, 0) > 0; waited += 5) {
+    for (int waited = 0; waited < 10000 && InterlockedCompareExchange(&ctx->refcount, 0, 0) > 0; waited += 5) {
         Sleep(5);
     }
 
-    EnterCriticalSection(&ctx->ctrl_cs);
-    if (ctx->ctrl_sock != INVALID_SOCKET) {
-        closesocket(ctx->ctrl_sock);
-        ctx->ctrl_sock = INVALID_SOCKET;
+    if (InterlockedCompareExchange(&ctx->refcount, 0, 0) > 0) {
+        /* Quarantine slot instead of freeing sockets/slot while a thread still holds ctx. */
+        if (debug_on()) {
+            OutputDebugStringA("[vagwine-ftd2xx] FT_Close: refcount > 0 after wait; quarantining slot\n");
+        }
+        return FT_OK;
     }
-    LeaveCriticalSection(&ctx->ctrl_cs);
+
+    EnterCriticalSection(&ctx->sock_cs);
+    ev_s = ctx->ev_sock;
+    ctrl_s = ctx->ctrl_sock;
+    rx_s = ctx->rx_sock;
+    ctx->ev_sock = INVALID_SOCKET;
+    ctx->ctrl_sock = INVALID_SOCKET;
+    ctx->rx_sock = INVALID_SOCKET;
+    LeaveCriticalSection(&ctx->sock_cs);
+    if (ev_s != INVALID_SOCKET) closesocket(ev_s);
+    if (ctrl_s != INVALID_SOCKET) closesocket(ctrl_s);
+    if (rx_s != INVALID_SOCKET) closesocket(rx_s);
 
     EnterCriticalSection(&ctx->rx_cs);
-    if (ctx->rx_sock != INVALID_SOCKET) {
-        closesocket(ctx->rx_sock);
-        ctx->rx_sock = INVALID_SOCKET;
-    }
     local_rx_clear(ctx);
     LeaveCriticalSection(&ctx->rx_cs);
 
@@ -824,7 +884,10 @@ FT_STATUS WINAPI FT_ResetDevice(FT_HANDLE ftHandle) {
     if (!ctx) return FT_INVALID_HANDLE;
     EnterCriticalSection(&ctx->rx_cs);
     local_rx_clear(ctx);
+    LeaveCriticalSection(&ctx->rx_cs);
     FT_STATUS st = rpc_ctrl(ctx, CMD_RESET, 0, NULL, 0, NULL, 0, NULL);
+    EnterCriticalSection(&ctx->rx_cs);
+    local_rx_clear(ctx);
     LeaveCriticalSection(&ctx->rx_cs);
     release_handle(ctx);
     return st;
@@ -835,7 +898,10 @@ FT_STATUS WINAPI FT_ResetPort(FT_HANDLE ftHandle) {
     if (!ctx) return FT_INVALID_HANDLE;
     EnterCriticalSection(&ctx->rx_cs);
     local_rx_clear(ctx);
+    LeaveCriticalSection(&ctx->rx_cs);
     FT_STATUS st = rpc_ctrl(ctx, CMD_RESET, 1, NULL, 0, NULL, 0, NULL);
+    EnterCriticalSection(&ctx->rx_cs);
+    local_rx_clear(ctx);
     LeaveCriticalSection(&ctx->rx_cs);
     release_handle(ctx);
     return st;
@@ -846,7 +912,10 @@ FT_STATUS WINAPI FT_CyclePort(FT_HANDLE ftHandle) {
     if (!ctx) return FT_INVALID_HANDLE;
     EnterCriticalSection(&ctx->rx_cs);
     local_rx_clear(ctx);
+    LeaveCriticalSection(&ctx->rx_cs);
     FT_STATUS st = rpc_ctrl(ctx, CMD_RESET, 1, NULL, 0, NULL, 0, NULL);
+    EnterCriticalSection(&ctx->rx_cs);
+    local_rx_clear(ctx);
     LeaveCriticalSection(&ctx->rx_cs);
     release_handle(ctx);
     return st;
@@ -1135,8 +1204,14 @@ FT_STATUS WINAPI FT_SetEventNotification(FT_HANDLE ftHandle, DWORD Mask, PVOID P
     EnterCriticalSection(&ctx->ev_cs);
     ctx->event_mask = Mask;
     ctx->event_handle = (HANDLE)Param;
-    if (!ctx->closing && Mask != 0 && Param != NULL && ctx->event_thread == NULL) {
-        ctx->event_thread = CreateThread(NULL, 0, event_watch_thread, ctx, 0, NULL);
+    if (!InterlockedCompareExchange(&ctx->closing, 0, 0) && Mask != 0 && Param != NULL && ctx->event_thread == NULL) {
+        InterlockedIncrement(&ctx->refcount);
+        HANDLE th = CreateThread(NULL, 0, event_watch_thread, ctx, 0, NULL);
+        if (th != NULL) {
+            ctx->event_thread = th;
+        } else {
+            release_handle(ctx);
+        }
     }
     LeaveCriticalSection(&ctx->ev_cs);
     release_handle(ctx);
@@ -1218,7 +1293,7 @@ FT_STATUS WINAPI FT_Read(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToRea
     FT_STATUS st = FT_OK;
 
     EnterCriticalSection(&ctx->rx_cs);
-    while (total_read < (uint32_t)dwBytesToRead && !ctx->closing) {
+    while (total_read < (uint32_t)dwBytesToRead && !InterlockedCompareExchange(&ctx->closing, 0, 0)) {
         uint32_t remaining = (uint32_t)dwBytesToRead - total_read;
         uint32_t from_local = local_rx_pop(ctx, dst + total_read, remaining);
         total_read += from_local;
@@ -1239,11 +1314,31 @@ FT_STATUS WINAPI FT_Read(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToRea
         uint32_t req[3] = {need, rto, fetch_max};
         uint32_t rlen = 0;
         int terr = 0;
-        if (ctx->rx_sock == INVALID_SOCKET) {
-            ctx->rx_sock = connect_broker();
+        EnterCriticalSection(&ctx->sock_cs);
+        SOCKET s = ctx->rx_sock;
+        LeaveCriticalSection(&ctx->sock_cs);
+        if (s == INVALID_SOCKET && !InterlockedCompareExchange(&ctx->closing, 0, 0)) {
+            SOCKET ns = connect_broker();
+            if (ns != INVALID_SOCKET) {
+                EnterCriticalSection(&ctx->sock_cs);
+                if (!InterlockedCompareExchange(&ctx->closing, 0, 0) && ctx->rx_sock == INVALID_SOCKET) {
+                    ctx->rx_sock = ns;
+                    s = ns;
+                    ns = INVALID_SOCKET;
+                } else {
+                    s = ctx->rx_sock;
+                }
+                LeaveCriticalSection(&ctx->sock_cs);
+                if (ns != INVALID_SOCKET) closesocket(ns);
+            }
+        }
+        if (s != INVALID_SOCKET) {
+            DWORD rto_sock = (rto > 0u) ? (rto + 2000u) : 7000u;
+            if (rto_sock > 65000u) rto_sock = 65000u;
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&rto_sock, sizeof(rto_sock));
         }
         st = rpc_call_sock_ex(
-            ctx->rx_sock,
+            s,
             CMD_READ,
             0,
             ctx->broker_handle,
@@ -1254,9 +1349,15 @@ FT_STATUS WINAPI FT_Read(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToRea
             &rlen,
             &terr
         );
-        if (terr && ctx->rx_sock != INVALID_SOCKET) {
-            closesocket(ctx->rx_sock);
-            ctx->rx_sock = INVALID_SOCKET;
+        if (terr && s != INVALID_SOCKET) {
+            SOCKET to_close = INVALID_SOCKET;
+            EnterCriticalSection(&ctx->sock_cs);
+            if (ctx->rx_sock == s) {
+                to_close = ctx->rx_sock;
+                ctx->rx_sock = INVALID_SOCKET;
+            }
+            LeaveCriticalSection(&ctx->sock_cs);
+            if (to_close != INVALID_SOCKET) closesocket(to_close);
         }
 
         uint32_t take = 0;

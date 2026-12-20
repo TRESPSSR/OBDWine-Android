@@ -36,13 +36,29 @@ class PeHeaderParserTest {
     }
 
     @Test
+    fun rejectsUnsupportedMachineTypesAndDlls() {
+        val arm32 = buildSyntheticPe(magic = 0x10B, imageBase = 0x400000L, entryRva = 0x1000L, machine = 0x01C4)
+        val arm64 = buildSyntheticPe(magic = 0x20B, imageBase = 0x140000000L, entryRva = 0x1000L, machine = 0xAA64)
+        val dll32 = buildSyntheticPe(magic = 0x10B, imageBase = 0x10000000L, entryRva = 0x1000L, machine = 0x014C, characteristics = 0x2000)
+        assertNull(PeHeaderParser.parseEntryPage(arm32))
+        assertNull(PeHeaderParser.parseEntryPage(arm64))
+        assertNull(PeHeaderParser.parseEntryPage(dll32))
+    }
+
+    @Test
     fun returnsNullOnInvalidOrTruncatedHeaders() {
         assertNull(PeHeaderParser.parseEntryPage(ByteArray(32)))
         val bad = ByteArray(256)
         assertNull(PeHeaderParser.parseEntryPage(bad))
     }
 
-    private fun buildSyntheticPe(magic: Int, imageBase: Long, entryRva: Long): ByteArray {
+    private fun buildSyntheticPe(
+        magic: Int,
+        imageBase: Long,
+        entryRva: Long,
+        machine: Int = if (magic == 0x20B) 0x8664 else 0x014C,
+        characteristics: Int = 0x0002,
+    ): ByteArray {
         val buf = ByteArray(512)
         // MZ signature
         buf[0] = 0x4D
@@ -52,6 +68,11 @@ class PeHeaderParserTest {
         // PE\0\0
         buf[peOff] = 'P'.code.toByte()
         buf[peOff + 1] = 'E'.code.toByte()
+        // COFF Machine and Characteristics
+        buf[peOff + 4] = (machine and 0xFF).toByte()
+        buf[peOff + 5] = ((machine ushr 8) and 0xFF).toByte()
+        buf[peOff + 22] = (characteristics and 0xFF).toByte()
+        buf[peOff + 23] = ((characteristics ushr 8) and 0xFF).toByte()
         val optOff = peOff + 24
         // OptionalHeader magic
         buf[optOff] = (magic and 0xFF).toByte()

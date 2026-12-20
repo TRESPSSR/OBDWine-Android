@@ -174,4 +174,43 @@ class AppUpdateCheckerTest {
         assertNull(updateForFull.apkDownloadUrl)
         assertNull(updateForFull.apkAssetName)
     }
+
+    @Test
+    fun prefersReleaseApkOverDebugApkForBothFlavors() {
+        val json = """
+            [
+              {
+                "tag_name": "v0.3.0",
+                "name": "OBDWine 0.3.0",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/tag/v0.3.0",
+                "assets": [
+                  {
+                    "name": "OBDWine-0.3.0-lean-debug.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.3.0/OBDWine-0.3.0-lean-debug.apk"
+                  },
+                  {
+                    "name": "OBDWine-0.3.0-lean-release.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.3.0/OBDWine-0.3.0-lean-release.apk"
+                  },
+                  {
+                    "name": "OBDWine-0.3.0-full-debug.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.3.0/OBDWine-0.3.0-full-debug.apk"
+                  },
+                  {
+                    "name": "OBDWine-0.3.0-full-release.apk",
+                    "browser_download_url": "https://github.com/TRESPSSR/OBDWine-Android/releases/download/v0.3.0/OBDWine-0.3.0-full-release.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val lean = AppUpdateChecker.findNewerRelease(json, currentVersion = "0.2.0", bundledRuntime = false)
+        assertEquals("OBDWine-0.3.0-lean-release.apk", lean?.apkAssetName)
+
+        val full = AppUpdateChecker.findNewerRelease(json, currentVersion = "0.2.0", bundledRuntime = true)
+        assertEquals("OBDWine-0.3.0-full-release.apk", full?.apkAssetName)
+    }
 }

@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,22 +90,17 @@ fun LocalFilePickerDialog(
     var refreshTick by remember { mutableIntStateOf(0) }
     var showAllFiles by remember { mutableStateOf(false) }
 
-    val roots = remember(hasStoragePerm, refreshTick) {
-        LocalStoragePickerHelper.discoverStorageRoots(context)
-    }
-
-    var selectedRootIdx by remember { mutableIntStateOf(0) }
-    var currentDir by remember {
-        val initial = roots.firstOrNull { it.label == "Downloads" } ?: roots.firstOrNull()
-        mutableStateOf(initial?.dir)
-    }
+    var roots by remember { mutableStateOf<List<StorageRoot>>(emptyList()) }
+    var selectedRootIdx by rememberSaveable { mutableIntStateOf(0) }
+    var currentDirPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentDir = currentDirPath?.let(::File)
 
     fun selectDefaultRoot(updatedRoots: List<StorageRoot>) {
         val idx = updatedRoots.indexOfFirst { it.label == "Downloads" }
             .takeIf { it >= 0 }
             ?: if (updatedRoots.isNotEmpty()) 0 else -1
         selectedRootIdx = idx.coerceAtLeast(0)
-        currentDir = updatedRoots.getOrNull(selectedRootIdx)?.dir
+        currentDirPath = updatedRoots.getOrNull(selectedRootIdx)?.dir?.absolutePath
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -113,8 +109,6 @@ fun LocalFilePickerDialog(
         val granted = result[Manifest.permission.READ_EXTERNAL_STORAGE] == true || checkReadGranted()
         hasStoragePerm = granted
         refreshTick++
-        val updatedRoots = LocalStoragePickerHelper.discoverStorageRoots(context)
-        selectDefaultRoot(updatedRoots)
     }
 
     LaunchedEffect(Unit) {
@@ -128,9 +122,21 @@ fun LocalFilePickerDialog(
         }
     }
 
-    LaunchedEffect(roots) {
-        if (currentDir == null || currentDir?.exists() != true || currentDir?.canRead() != true) {
-            selectDefaultRoot(roots)
+    LaunchedEffect(hasStoragePerm, refreshTick) {
+        val discovered = withContext(Dispatchers.IO) {
+            LocalStoragePickerHelper.discoverStorageRoots(context)
+        }
+        roots = discovered
+        val cur = currentDirPath?.let(::File)
+        if (cur == null || !cur.exists() || !cur.canRead()) {
+            selectDefaultRoot(discovered)
+        } else {
+            val matchedIdx = discovered.indexOfFirst { r ->
+                val curPath = runCatching { cur.canonicalPath }.getOrDefault(cur.absolutePath)
+                val rootPath = runCatching { r.dir.canonicalPath }.getOrDefault(r.dir.absolutePath)
+                curPath == rootPath || curPath.startsWith(rootPath + File.separator)
+            }
+            if (matchedIdx >= 0) selectedRootIdx = matchedIdx
         }
     }
 
@@ -255,7 +261,7 @@ fun LocalFilePickerDialog(
                                 selected = idx == selectedRootIdx,
                                 onClick = {
                                     selectedRootIdx = idx
-                                    currentDir = root.dir
+                                    currentDirPath = root.dir.absolutePath
                                     refreshTick++
                                 },
                                 label = { Text(root.label, maxLines = 1, softWrap = false) },
@@ -273,7 +279,7 @@ fun LocalFilePickerDialog(
                         enabled = canGoUp,
                         onClick = {
                             activeDir?.parentFile?.let { parent ->
-                                currentDir = parent
+                                currentDirPath = parent.absolutePath
                             }
                         },
                     ) {
@@ -336,7 +342,7 @@ fun LocalFilePickerDialog(
                                             if (clickable) {
                                                 Modifier.clickable {
                                                     if (isDir) {
-                                                        currentDir = entry
+                                                        currentDirPath = entry.absolutePath
                                                     } else {
                                                         onFileSelected(entry)
                                                     }

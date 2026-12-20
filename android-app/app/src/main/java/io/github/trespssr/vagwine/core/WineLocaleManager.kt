@@ -37,7 +37,9 @@ object WineLocaleManager {
         appDir: File?,
         targetExe: File? = null,
     ): String? {
-        if (targetExe != null && containsCyrillicOrRusMarker(targetExe.name)) {
+        if (targetExe != null && (targetExe.name.equals("vd.exe", ignoreCase = true) ||
+                containsCyrillicOrRusMarker(targetExe.name))
+        ) {
             return "file:${targetExe.name}"
         }
         if (appDir != null && containsCyrillicOrRusMarker(appDir.name)) {
@@ -167,19 +169,30 @@ object WineLocaleManager {
 
         val origSystem = if (systemReg.isFile) systemReg.readText(Charsets.UTF_8) else null
         val origUser = if (userReg.isFile) userReg.readText(Charsets.UTF_8) else null
-
-        val nextSystem = origSystem?.let { patchSystemRegContent(it, resolved.useCyrillic) }
-        val nextUser = origUser?.let { patchUserRegContent(it, resolved.useCyrillic) }
-
-        val systemChanged = origSystem != null && nextSystem != null && nextSystem != origSystem
-        val userChanged = origUser != null && nextUser != null && nextUser != origUser
-
-        if (!systemChanged && !userChanged) {
+        val initialSysChanged = origSystem != null && patchSystemRegContent(origSystem, resolved.useCyrillic) != origSystem
+        val initialUsrChanged = origUser != null && patchUserRegContent(origUser, resolved.useCyrillic) != origUser
+        if (!initialSysChanged && !initialUsrChanged) {
             runCatching { stampFile.writeText(expectedStamp, Charsets.UTF_8) }
             return false
         }
 
         onBeforeWrite?.invoke()
+
+        val freshSystem = if (systemReg.isFile) systemReg.readText(Charsets.UTF_8) else null
+        val freshUser = if (userReg.isFile) userReg.readText(Charsets.UTF_8) else null
+
+        val nextSystem = freshSystem?.let { patchSystemRegContent(it, resolved.useCyrillic) }
+        val nextUser = freshUser?.let { patchUserRegContent(it, resolved.useCyrillic) }
+
+        val systemChanged = freshSystem != null && nextSystem != null && nextSystem != freshSystem
+        val userChanged = freshUser != null && nextUser != null && nextUser != freshUser
+
+        if (!systemChanged && !userChanged) {
+            val freshSysMtime = if (systemReg.isFile) systemReg.lastModified() else 0L
+            val freshUsrMtime = if (userReg.isFile) userReg.lastModified() else 0L
+            runCatching { stampFile.writeText("${resolved.useCyrillic}|$freshSysMtime|$freshUsrMtime", Charsets.UTF_8) }
+            return false
+        }
 
         if (systemChanged) {
             writeTextPreservingMode(systemReg, nextSystem!!)

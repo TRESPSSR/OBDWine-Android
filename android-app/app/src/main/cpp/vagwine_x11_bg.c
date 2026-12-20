@@ -213,20 +213,6 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     }
 
     uint16_t seq = 0u;
-    uint16_t free_seq = 0u;
-    if (prev_pixmap_id != 0) {
-        uint8_t free_req[8];
-        free_req[0] = 54; /* FreePixmap */
-        free_req[1] = 0;
-        put_u16_le(free_req + 2, 2);
-        put_u32_le(free_req + 4, (uint32_t)prev_pixmap_id);
-        free_seq = (uint16_t)(++seq);
-        if (write_all_fd(fd, free_req, sizeof(free_req)) != 0) {
-            close(fd);
-            return 0;
-        }
-    }
-
     uint32_t pixmap_id = res_id_base | 1u;
     uint32_t gc_id = res_id_base | 2u;
 
@@ -405,10 +391,6 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
         uint8_t pkt_type = pkt[0];
         uint16_t pkt_seq = get_u16_le(pkt + 2);
         if (pkt_type == 0u) {
-            if (free_seq != 0u && pkt_seq == free_seq) {
-                /* Stale prev_pixmap_id BadPixmap error is expected and harmless. */
-                continue;
-            }
             sync_ok = 0;
             break;
         }
@@ -437,19 +419,35 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
     }
 
     if (sync_ok) {
-        /* Phase B: RetainPermanent only after zero X11 errors so failures never leak the pixmap. */
-        uint8_t retain_reqs[8];
+        /* Phase B: RetainPermanent only after zero X11 errors, then KillClient previous retained slot. */
+        uint8_t retain_reqs[16];
         memset(retain_reqs, 0, sizeof(retain_reqs));
-        retain_reqs[0] = 112; /* SetCloseDownMode */
-        retain_reqs[1] = 1;   /* RetainPermanent */
-        put_u16_le(retain_reqs + 2, 1);
+        size_t req_len = 0u;
+        uint16_t b_seq = sync_seq;
 
-        retain_reqs[4] = 43; /* GetInputFocus (sync) */
-        put_u16_le(retain_reqs + 6, 1);
+        retain_reqs[req_len + 0] = 112; /* SetCloseDownMode */
+        retain_reqs[req_len + 1] = 1;   /* RetainPermanent */
+        put_u16_le(retain_reqs + req_len + 2, 1);
+        req_len += 4u;
+        b_seq++;
 
-        uint16_t retain_seq = (uint16_t)(sync_seq + 2u);
+        uint16_t kill_seq = 0u;
+        if (prev_pixmap_id != 0 && (uint32_t)prev_pixmap_id != pixmap_id) {
+            retain_reqs[req_len + 0] = 113; /* KillClient */
+            retain_reqs[req_len + 1] = 0;
+            put_u16_le(retain_reqs + req_len + 2, 2);
+            put_u32_le(retain_reqs + req_len + 4, (uint32_t)prev_pixmap_id);
+            req_len += 8u;
+            kill_seq = (uint16_t)(++b_seq);
+        }
+
+        retain_reqs[req_len + 0] = 43; /* GetInputFocus (sync) */
+        put_u16_le(retain_reqs + req_len + 2, 1);
+        req_len += 4u;
+        uint16_t retain_seq = (uint16_t)(++b_seq);
+
         sync_ok = 0;
-        if (write_all_fd(fd, retain_reqs, sizeof(retain_reqs)) == 0) {
+        if (write_all_fd(fd, retain_reqs, req_len) == 0) {
             for (int pkt_i = 0; pkt_i < 16; pkt_i++) {
                 uint8_t pkt[32];
                 if (read_all_fd(fd, pkt, sizeof(pkt)) != 0) {
@@ -459,6 +457,10 @@ Java_io_github_trespssr_vagwine_x11_NativeX11Wallpaper_nativeSetRootWallpaper(
                 uint8_t pkt_type = pkt[0];
                 uint16_t pkt_seq = get_u16_le(pkt + 2);
                 if (pkt_type == 0u) {
+                    if (kill_seq != 0u && pkt_seq == kill_seq) {
+                        /* Stale prev_pixmap_id BadValue is expected if the old client already exited. */
+                        continue;
+                    }
                     sync_ok = 0;
                     break;
                 }

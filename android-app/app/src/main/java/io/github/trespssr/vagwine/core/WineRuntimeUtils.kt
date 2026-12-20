@@ -58,6 +58,9 @@ object WineRuntimeUtils {
         "windows", "users", "dosdevices", "programdata",
     )
 
+    private val ftdiBackupLock = Any()
+    private val ftdiStageOwners = HashMap<String, String>()
+
     private val SKIP_PROGRAM_FILES_DIRS = setOf(
         "common files", "internet explorer",
     )
@@ -88,7 +91,8 @@ object WineRuntimeUtils {
             else -> {
                 if (prefixDriveC != null) {
                     val parentName = file.parentFile?.name?.lowercase(Locale.US).orEmpty()
-                    if (parentName.contains("ross-tech")) 80 else 50
+                    val grandParentName = file.parentFile?.parentFile?.name?.lowercase(Locale.US).orEmpty()
+                    if (parentName.contains("ross-tech") || grandParentName.contains("ross-tech")) 80 else 50
                 } else {
                     50
                 }
@@ -150,8 +154,18 @@ object WineRuntimeUtils {
         val lower = fileName.lowercase(Locale.US)
         if (!lower.endsWith(".exe")) return false
         if (lower == "vcds.exe" || lower == "vcds.exel" || lower == "vcds-32.exe") return false
-        if (lower.contains("installer") || lower.contains("setup") || lower.contains("uninst")) return false
-        return lower.startsWith("vcdsloader") || lower.startsWith("viiplusloader") || lower.contains("loader")
+        if (lower.contains("installer") ||
+            lower.contains("setup") ||
+            lower.contains("uninst") ||
+            lower.contains("-full") ||
+            lower.contains("_full")
+        ) {
+            return false
+        }
+        return lower.startsWith("vcdsloader") ||
+            lower.startsWith("viiplusloader") ||
+            lower.startsWith("vcds-loader") ||
+            lower.startsWith("rt-loader")
     }
 
     fun findSerialHelperExe(appDir: File): File? {
@@ -187,8 +201,10 @@ object WineRuntimeUtils {
         return variants.maxByOrNull { it.lastModified() }
     }
 
-    fun clearFtdiBackupMarkers(targetDir: File) {
+    fun clearFtdiBackupMarkers(targetDir: File) = synchronized(ftdiBackupLock) {
         if (!targetDir.isDirectory) return
+        val canon = runCatching { targetDir.canonicalPath }.getOrNull()
+        if (canon != null) ftdiStageOwners.remove(canon)
         targetDir.listFiles()?.forEach { file ->
             if (file.isFile && (
                     file.name.endsWith(".vagwine-orig", ignoreCase = true) ||
@@ -206,10 +222,15 @@ object WineRuntimeUtils {
         dllName: String,
         backups: MutableList<Pair<File, File>>,
         onLog: (String) -> Unit,
-    ) {
+        ownerToken: String? = null,
+    ) = synchronized(ftdiBackupLock) {
         if (!shimDll.isFile) {
             onLog("[usb] Missing FTDI shim asset at ${shimDll.absolutePath}")
             return
+        }
+        val canon = runCatching { targetDir.canonicalPath }.getOrNull()
+        if (canon != null && ownerToken != null) {
+            ftdiStageOwners[canon] = ownerToken
         }
         val existing = findCaseInsensitive(targetDir, dllName)
         val targetFile = existing ?: File(targetDir, dllName)
@@ -241,8 +262,19 @@ object WineRuntimeUtils {
         targetDir: File,
         onLog: (String) -> Unit,
         isCleanTeardown: Boolean = false,
-    ) {
+        ownerToken: String? = null,
+    ) = synchronized(ftdiBackupLock) {
         if (!targetDir.isDirectory) return
+        val canon = runCatching { targetDir.canonicalPath }.getOrNull()
+        if (canon != null) {
+            val activeOwner = ftdiStageOwners[canon]
+            if (activeOwner != null && activeOwner != ownerToken) {
+                return
+            }
+            if (activeOwner != null && activeOwner == ownerToken) {
+                ftdiStageOwners.remove(canon)
+            }
+        }
         val backups = targetDir.listFiles()?.filter {
             it.isFile && it.name.endsWith(".vagwine-orig", ignoreCase = true)
         }.orEmpty()
@@ -906,6 +938,7 @@ object WineRuntimeUtils {
         val dirsToClear = listOf(
             File(context.cacheDir, "vcds-installer"),
             File(context.cacheDir, "vagwine-helper-stage"),
+            File(context.cacheDir, "vagwine-runtime-import"),
             File(context.filesDir, "dl-cache"),
             File(context.filesDir, "wine-tmp"),
             File(context.filesDir, "fex-cache"),

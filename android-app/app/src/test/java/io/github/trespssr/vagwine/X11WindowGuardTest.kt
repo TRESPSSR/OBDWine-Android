@@ -98,4 +98,19 @@ class X11WindowGuardTest {
         )
         assertEquals(listOf(0x150L, 0x100L, 0x200L), finalOrder)
     }
+
+    @Test
+    fun `preserves stacking order for multiple sibling transients of same owner`() {
+        // Bottom-to-top: [A=0x201, B=0x202, C=0x203] are all owned by main window 0x100 which sits on top.
+        val (finalOrder, raises) = X11TransientStacking.computeRaises(
+            listOf(
+                X11StackEntry(win = 0x201L, transientFor = 0x100L),
+                X11StackEntry(win = 0x202L, transientFor = 0x100L),
+                X11StackEntry(win = 0x203L, transientFor = 0x100L),
+                X11StackEntry(win = 0x100L, transientFor = 0L),
+            ),
+        )
+        assertEquals(listOf(0x100L, 0x201L, 0x202L, 0x203L), finalOrder)
+        assertEquals(listOf(0x201L to 0x100L, 0x202L to 0x201L, 0x203L to 0x202L), raises)
+    }
 }

@@ -3,6 +3,7 @@ package io.github.trespssr.vagwine.x11
 import android.content.Context
 import android.content.res.AssetManager
 import com.termux.x11.CmdEntryPoint
+import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.model.WallpaperMode
 import java.io.File
 import java.io.FileOutputStream
@@ -18,10 +19,71 @@ object EmbeddedX11Runtime {
     const val ACTION_X11_READY = "io.github.trespssr.vagwine.x11.READY"
     const val EXTRA_USB_LABEL = "usb_label"
     const val EXTRA_USB_CONNECTED = "usb_connected"
+    const val EXTRA_USB_STATE = "usb_state"
+
+    const val USB_STATE_NONE = 0
+    const val USB_STATE_CONNECTED = 1
+    const val USB_STATE_DISCONNECTED = 2
 
     private const val FILE_USB_BANNER = "x11-usb-banner.txt"
     private const val FILE_GEOMETRY = "x11-geometry.txt"
     private const val FILE_WALLPAPER = "x11-wallpaper.txt"
+    private const val XKB_STAMP_FILE = ".obdwine-xkb-version"
+
+    private val wallpaperLock = Any()
+    private var lastRootPixmapId = 0
+    private var lastPaintedW = -1
+    private var lastPaintedH = -1
+    private var lastPaintedMode: WallpaperMode? = null
+    private var lastPaintedCustomMtime = -1L
+
+    fun resetWallpaperState() = synchronized(wallpaperLock) {
+        lastRootPixmapId = 0
+        lastPaintedW = -1
+        lastPaintedH = -1
+        lastPaintedMode = null
+        lastPaintedCustomMtime = -1L
+    }
+
+    fun getWallpaperState(): WallpaperPaintState = synchronized(wallpaperLock) {
+        WallpaperPaintState(
+            pixmapId = lastRootPixmapId,
+            width = lastPaintedW,
+            height = lastPaintedH,
+            mode = lastPaintedMode,
+            customMtime = lastPaintedCustomMtime,
+        )
+    }
+
+    fun updateWallpaperState(
+        pixmapId: Int,
+        width: Int,
+        height: Int,
+        mode: WallpaperMode,
+        customMtime: Long,
+    ) = synchronized(wallpaperLock) {
+        lastRootPixmapId = pixmapId
+        lastPaintedW = width
+        lastPaintedH = height
+        lastPaintedMode = mode
+        lastPaintedCustomMtime = customMtime
+    }
+
+    data class WallpaperPaintState(
+        val pixmapId: Int,
+        val width: Int,
+        val height: Int,
+        val mode: WallpaperMode?,
+        val customMtime: Long,
+    )
+
+    data class UsbBannerSnapshot(
+        val label: String,
+        val state: Int,
+    ) {
+        val connected: Boolean get() = state == USB_STATE_CONNECTED
+        val disconnected: Boolean get() = state == USB_STATE_DISCONNECTED
+    }
 
     @Volatile
     var cmdEntryPoint: CmdEntryPoint? = null
@@ -44,25 +106,34 @@ object EmbeddedX11Runtime {
         }
     }
 
-    fun persistUsbBanner(context: Context, label: String, connected: Boolean) {
+    fun persistUsbBanner(context: Context, label: String, state: Int) {
         runCatching {
             writeFileAtomically(
                 File(context.cacheDir, FILE_USB_BANNER),
-                "${if (connected) 1 else 0}|$label",
+                "$state|$label",
             )
         }
     }
 
-    fun readPersistedUsbBanner(context: Context): Pair<String, Boolean> {
+    fun persistUsbBanner(context: Context, label: String, connected: Boolean) {
+        persistUsbBanner(context, label, if (connected) USB_STATE_CONNECTED else USB_STATE_NONE)
+    }
+
+    fun readPersistedUsbBannerState(context: Context, defaultNoneLabel: String): UsbBannerSnapshot {
         val raw = runCatching {
             val f = File(context.cacheDir, FILE_USB_BANNER)
             if (f.isFile) f.readText(Charsets.UTF_8) else null
-        }.getOrNull() ?: return "USB: none" to false
+        }.getOrNull() ?: return UsbBannerSnapshot(defaultNoneLabel, USB_STATE_NONE)
         val sep = raw.indexOf('|')
-        if (sep <= 0) return "USB: none" to false
-        val connected = raw.substring(0, sep).trim() == "1"
-        val label = raw.substring(sep + 1).trim().ifEmpty { "USB: none" }
-        return label to connected
+        if (sep <= 0) return UsbBannerSnapshot(defaultNoneLabel, USB_STATE_NONE)
+        val state = raw.substring(0, sep).trim().toIntOrNull() ?: USB_STATE_NONE
+        val label = raw.substring(sep + 1).trim().ifEmpty { defaultNoneLabel }
+        return UsbBannerSnapshot(label, state)
+    }
+
+    fun readPersistedUsbBanner(context: Context): Pair<String, Boolean> {
+        val snap = readPersistedUsbBannerState(context, "USB: none")
+        return snap.label to snap.connected
     }
 
     fun persistGeometryPreset(context: Context, preset: String) {
@@ -88,28 +159,52 @@ object EmbeddedX11Runtime {
     }.getOrDefault(WallpaperMode.DEFAULT)
 
     fun resolveOrExtractXkbDir(context: Context, onLog: (String) -> Unit): File? {
-        val candidates = listOf(
+        val expectedStamp = BuildConfig.VERSION_CODE.toString()
+        val target = File(context.filesDir, "xkb")
+        val stampFile = File(target, XKB_STAMP_FILE)
+        val hasValidTarget = File(target, "rules/evdev").isFile &&
+            File(target, "keycodes").isDirectory &&
+            stampFile.isFile &&
+            runCatching { stampFile.readText(Charsets.UTF_8).trim() == expectedStamp }.getOrDefault(false)
+        if (hasValidTarget) return target
+
+        val staging = File(context.filesDir, "xkb.staging")
+        val oldDir = File(context.filesDir, "xkb.old")
+        val extracted = runCatching {
+            val topEntries = context.assets.list("xkb")
+            if (topEntries.isNullOrEmpty()) return@runCatching null
+            if (staging.exists()) staging.deleteRecursively()
+            staging.mkdirs()
+            copyAssetTree(context.assets, "xkb", staging)
+            if (!File(staging, "rules/evdev").isFile) {
+                staging.deleteRecursively()
+                return@runCatching null
+            }
+            File(staging, XKB_STAMP_FILE).writeText(expectedStamp, Charsets.UTF_8)
+            if (oldDir.exists()) oldDir.deleteRecursively()
+            if (target.exists() && !target.renameTo(oldDir)) {
+                target.deleteRecursively()
+            }
+            if (!staging.renameTo(target)) {
+                if (oldDir.exists() && !target.exists()) oldDir.renameTo(target)
+                staging.deleteRecursively()
+                return@runCatching null
+            }
+            if (oldDir.exists()) oldDir.deleteRecursively()
+            onLog("Extracted bundled XKB keymaps (v$expectedStamp) to ${target.absolutePath}")
+            target
+        }.onFailure { err ->
+            runCatching { if (staging.exists()) staging.deleteRecursively() }
+            onLog("Failed to extract bundled XKB assets: ${err.message}")
+        }.getOrNull()
+        if (extracted != null) return extracted
+
+        val fallbacks = listOf(
             File(context.filesDir, "xkb"),
             File(context.filesDir, "wine/share/X11/xkb"),
             File(context.filesDir, "rootfs/usr/share/X11/xkb"),
         )
-        candidates.firstOrNull { File(it, "rules/evdev").isFile && File(it, "keycodes").isDirectory }
-            ?.let { return it }
-
-        val target = File(context.filesDir, "xkb")
-        return runCatching {
-            val topEntries = context.assets.list("xkb")
-            if (topEntries.isNullOrEmpty()) return@runCatching null
-            copyAssetTree(context.assets, "xkb", target)
-            if (File(target, "rules/evdev").isFile) {
-                onLog("Extracted bundled XKB keymaps to ${target.absolutePath}")
-                target
-            } else {
-                null
-            }
-        }.onFailure { err ->
-            onLog("Failed to extract bundled XKB assets: ${err.message}")
-        }.getOrNull()
+        return fallbacks.firstOrNull { File(it, "rules/evdev").isFile && File(it, "keycodes").isDirectory }
     }
 
     private fun copyAssetTree(assets: AssetManager, assetPath: String, dest: File) {

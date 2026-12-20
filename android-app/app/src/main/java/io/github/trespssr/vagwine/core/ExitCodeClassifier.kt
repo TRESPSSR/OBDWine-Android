@@ -20,11 +20,7 @@ object ExitCodeClassifier {
         val banners = mutableListOf<DiagnosticBanner>()
         val joined = recentLogLines.joinToString("\n")
 
-        val hasNonBenignPermDenied = recentLogLines.any { line ->
-            !line.contains("winemenubuilder", ignoreCase = true) &&
-                (line.contains("EACCES", ignoreCase = true) || line.contains("Permission denied", ignoreCase = true))
-        }
-        if (exitCode == 126 || hasNonBenignPermDenied) {
+        if (exitCode == 126) {
             banners += DiagnosticBanner(
                 code = "W_XOR_X_126",
                 title = str(context, R.string.banner_exec_blocked_title, "Unable to start Wine runtime"),

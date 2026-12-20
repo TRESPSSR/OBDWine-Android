@@ -109,8 +109,7 @@ object BionicRuntimeBootstrapper {
         return if (parent.name.lowercase(Locale.US) in PROTECTED_TOP_DIR_NAMES) defaultDir else parent
     }
 
-    fun areRuntimeBinariesReady(context: Context, settings: AppSettings): Boolean {
-        val wDir = wineDir(context, settings)
+    internal fun areRuntimeBinariesReadyInDir(wDir: File): Boolean {
         val wineBin = resolveWineBinary(wDir)
         val serverBin = resolveWineserverBinary(wDir)
         val sevenZipBin = File(wDir, "bin/7zz")
@@ -125,6 +124,35 @@ object BionicRuntimeBootstrapper {
             sevenZipBin.canExecute() &&
             fex32Dll.isFile &&
             fex64Dll.isFile
+    }
+
+    fun areRuntimeBinariesReady(context: Context, settings: AppSettings): Boolean =
+        areRuntimeBinariesReadyInDir(wineDir(context, settings))
+
+    private fun atomicSwapRuntimeDir(
+        stagingDir: File,
+        targetDir: File,
+        onLog: (String) -> Unit,
+    ) {
+        val parentDir = targetDir.parentFile ?: error("Runtime directory has no parent: ${targetDir.absolutePath}")
+        val backupDir = File(parentDir, "${targetDir.name}.old")
+        if (backupDir.exists()) {
+            backupDir.deleteRecursively()
+        }
+        val hadExisting = targetDir.exists()
+        if (hadExisting && !targetDir.renameTo(backupDir)) {
+            error("Failed moving existing runtime aside to ${backupDir.name}")
+        }
+        if (!stagingDir.renameTo(targetDir)) {
+            if (hadExisting) {
+                val restored = backupDir.renameTo(targetDir)
+                onLog("[bionic] Runtime swap failed; rollback restored=$restored")
+            }
+            error("Failed activating staged runtime at ${targetDir.absolutePath}")
+        }
+        if (backupDir.exists() && !backupDir.deleteRecursively()) {
+            onLog("[bionic] WARNING: Could not fully remove previous runtime backup ${backupDir.name}")
+        }
     }
 
     fun isRuntimeReady(context: Context, settings: AppSettings): Boolean =
@@ -207,7 +235,10 @@ object BionicRuntimeBootstrapper {
             return@withContext false
         }
         val dlCache = File(context.filesDir, "dl-cache").apply { mkdirs() }
-        val wDir = wineDir(context, settings).apply { mkdirs() }
+        val wDir = wineDir(context, settings)
+        val parentDir = wDir.parentFile ?: context.filesDir
+        parentDir.mkdirs()
+        val stagingDir = File(parentDir, "${wDir.name}.staging")
         val tarFile = File(dlCache, RUNTIME_TAR_NAME)
         val tmpPart = File(dlCache, "$RUNTIME_TAR_NAME.part")
 
@@ -221,6 +252,8 @@ object BionicRuntimeBootstrapper {
         }
 
         try {
+            stagingDir.deleteRecursively()
+            stagingDir.mkdirs()
             val bundledAvailable = runCatching {
                 context.assets.open("runtime/$RUNTIME_TAR_NAME").use { true }
             }.getOrDefault(false)
@@ -232,7 +265,7 @@ object BionicRuntimeBootstrapper {
                     WineRuntimeUtils.extractTarInputStream(
                         rawInput = assetStream,
                         archiveNameHint = RUNTIME_TAR_NAME,
-                        destDir = wDir,
+                        destDir = stagingDir,
                         stripComponents = 0,
                         onProgress = { msg -> onProgress(msg) },
                     )
@@ -265,16 +298,19 @@ object BionicRuntimeBootstrapper {
                 onProgress("Extracting Wine 11.18...")
                 WineRuntimeUtils.extractTarArchive(
                     archiveFile = tarFile,
-                    destDir = wDir,
+                    destDir = stagingDir,
                     stripComponents = 0,
                     onProgress = { msg -> onProgress(msg) },
                 )
             }
-            extractShims(context, wDir)
+            extractShims(context, stagingDir)
 
-            if (!areRuntimeBinariesReady(context, settings)) {
+            if (!areRuntimeBinariesReadyInDir(stagingDir)) {
                 error("Extracted Bionic bundle is missing bin/wine, bin/7zz, or FEXCore DLLs")
             }
+
+            BionicArm64ecEngine.stopAllProcesses(context, settings)
+            atomicSwapRuntimeDir(stagingDir, wDir, onLog)
 
             onProgress("Preparing Wine prefix...")
             initializeWinePrefix(context, settings, onLog)
@@ -288,6 +324,7 @@ object BionicRuntimeBootstrapper {
             false
         } finally {
             if (tmpPart.exists()) tmpPart.delete()
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
         }
     }
 
@@ -297,25 +334,34 @@ object BionicRuntimeBootstrapper {
         settings: AppSettings,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
-        val wDir = wineDir(context, settings).apply { mkdirs() }
+        val wDir = wineDir(context, settings)
+        val parentDir = wDir.parentFile ?: context.filesDir
+        parentDir.mkdirs()
+        val stagingDir = File(parentDir, "${wDir.name}.staging")
         try {
-            onLog("[bionic] Extracting ${archiveFile.name} into ${wDir.absolutePath}...")
+            stagingDir.deleteRecursively()
+            stagingDir.mkdirs()
+            onLog("[bionic] Extracting ${archiveFile.name} into staging directory...")
             WineRuntimeUtils.extractTarArchive(
                 archiveFile = archiveFile,
-                destDir = wDir,
+                destDir = stagingDir,
                 stripComponents = 0,
             )
-            extractShims(context, wDir)
-            if (!areRuntimeBinariesReady(context, settings)) {
+            extractShims(context, stagingDir)
+            if (!areRuntimeBinariesReadyInDir(stagingDir)) {
                 onLog("[bionic] ERROR: Archive does not contain bin/wine, bin/7zz, and FEXCore DLLs")
                 return@withContext false
             }
+            BionicArm64ecEngine.stopAllProcesses(context, settings)
+            atomicSwapRuntimeDir(stagingDir, wDir, onLog)
             initializeWinePrefix(context, settings, onLog)
             onLog("[bionic] Imported Bionic Wine 11.18 runtime from archive")
             true
         } catch (t: Throwable) {
             onLog("[bionic] Archive import failed: ${t.message}")
             false
+        } finally {
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
         }
     }
 
@@ -364,7 +410,7 @@ object BionicRuntimeBootstrapper {
                 context = context,
                 settings = settings,
                 wineArgs = listOf("wineboot", bootFlag),
-                extraOverrides = "mscoree,mshtml=,winemenubuilder.exe=d",
+                extraOverrides = "mscoree,mshtml=;winemenubuilder.exe=d",
                 timeoutMs = 120_000L,
                 onLog = initLog,
             )

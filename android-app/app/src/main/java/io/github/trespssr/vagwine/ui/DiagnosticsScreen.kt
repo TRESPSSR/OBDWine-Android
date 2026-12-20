@@ -53,6 +53,7 @@ import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.AppFilesBrowser
 import io.github.trespssr.vagwine.core.BrowserFileEntry
 import io.github.trespssr.vagwine.core.QuickFolder
+import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
@@ -76,6 +77,7 @@ fun DiagnosticsScreen(
     onSaveFile: (File) -> Unit,
     onDeleteFile: (File) -> Boolean,
     onSelectTargetExe: (String) -> Unit,
+    isOperationBusy: Boolean = false,
 ) {
     var modeTab by rememberSaveable { mutableIntStateOf(0) }
     val isLandscape = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
@@ -110,11 +112,14 @@ fun DiagnosticsScreen(
                 onShareLog = onShareLog,
                 onExportLog = onExportLog,
                 onClearLog = onClearLog,
+                isOperationBusy = isOperationBusy,
             )
         } else {
             FilesBrowserView(
                 sandboxRoot = sandboxRoot,
                 resolveQuickFolder = resolveQuickFolder,
+                primaryExePath = session.installSummary.primaryExePath,
+                isOperationBusy = session.isBusy || session.bootstrapProgress != null || isOperationBusy,
                 onShareFile = onShareFile,
                 onSaveFile = onSaveFile,
                 onDeleteFile = onDeleteFile,
@@ -133,14 +138,17 @@ private fun SessionLogView(
     onShareLog: () -> Unit,
     onExportLog: () -> Unit,
     onClearLog: () -> Unit,
+    isOperationBusy: Boolean = false,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(logLines.size, logLines.lastOrNull()) {
+    val headerItems = (if (session.probeStages.isNotEmpty()) 1 else 0) + session.diagnosticBanners.size
+    LaunchedEffect(headerItems, logLines.size, logLines.lastOrNull()) {
         if (logLines.isNotEmpty()) {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val nearBottom = lastVisible < 0 || lastVisible >= logLines.lastIndex - 3
+            val totalLastIdx = headerItems + logLines.lastIndex
+            val nearBottom = lastVisible < 0 || lastVisible >= totalLastIdx - 3
             if (nearBottom) {
-                listState.scrollToItem(logLines.lastIndex)
+                listState.scrollToItem(totalLastIdx)
             }
         }
     }
@@ -158,7 +166,7 @@ private fun SessionLogView(
         ) {
             Button(
                 onClick = onRunProbe,
-                enabled = !session.isBusy && session.nonRootRuntimeReady && session.bootstrapProgress == null,
+                enabled = !session.isBusy && session.nonRootRuntimeReady && session.bootstrapProgress == null && !isOperationBusy,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Text(stringResource(R.string.diag_run_check), maxLines = 1, softWrap = false)
@@ -194,61 +202,64 @@ private fun SessionLogView(
             )
         }
 
-        if (session.probeStages.isNotEmpty()) {
-            Card(
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = stringResource(R.string.diag_probe_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    session.probeStages.forEach { st ->
-                        val mark = stringResource(
-                            if (st.passed) R.string.diag_probe_pass else R.string.diag_probe_fail,
-                        )
-                        Text(
-                            text = "${st.stage}. [$mark] ${st.name}: ${st.detail}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-
-        session.diagnosticBanners.forEach { banner ->
-            val bg = when (banner.severity) {
-                BannerSeverity.ERROR -> MaterialTheme.colorScheme.errorContainer
-                BannerSeverity.WARNING -> MaterialTheme.colorScheme.tertiaryContainer
-                BannerSeverity.INFO -> MaterialTheme.colorScheme.secondaryContainer
-            }
-            Card(
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = bg),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Text(banner.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(banner.detail, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-
         LazyColumn(
             state = listState,
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .background(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = MaterialTheme.shapes.medium,
                 )
                 .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (session.probeStages.isNotEmpty()) {
+                item(key = "probe_stages") {
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = stringResource(R.string.diag_probe_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            session.probeStages.forEach { st ->
+                                val mark = stringResource(
+                                    if (st.passed) R.string.diag_probe_pass else R.string.diag_probe_fail,
+                                )
+                                Text(
+                                    text = "${st.stage}. [$mark] ${st.name}: ${st.detail}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(session.diagnosticBanners) { banner ->
+                val bg = when (banner.severity) {
+                    BannerSeverity.ERROR -> MaterialTheme.colorScheme.errorContainer
+                    BannerSeverity.WARNING -> MaterialTheme.colorScheme.tertiaryContainer
+                    BannerSeverity.INFO -> MaterialTheme.colorScheme.secondaryContainer
+                }
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = bg),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(banner.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(banner.detail, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
             if (logLines.isEmpty()) {
                 item {
                     Text(
@@ -286,6 +297,8 @@ private data class BrowserDirState(
 private fun FilesBrowserView(
     sandboxRoot: File,
     resolveQuickFolder: (QuickFolder) -> File,
+    primaryExePath: String,
+    isOperationBusy: Boolean,
     onShareFile: (File) -> Unit,
     onSaveFile: (File) -> Unit,
     onDeleteFile: (File) -> Boolean,
@@ -318,7 +331,6 @@ private fun FilesBrowserView(
                 loading = false,
             )
         }
-        currentDirPath = loaded.dir?.absolutePath
         dirState = loaded
     }
 
@@ -422,14 +434,22 @@ private fun FilesBrowserView(
                 items(dirState.entries, key = { it.file.absolutePath }) { entry ->
                     val lowerPath = entry.file.absolutePath.replace('\\', '/').lowercase(Locale.ROOT)
                     val ext = entry.file.extension.lowercase(Locale.ROOT)
+                    val isActiveExe = !entry.isDirectory && primaryExePath.isNotBlank() && (
+                        entry.file.absolutePath == primaryExePath ||
+                            runCatching { entry.file.canonicalPath == File(primaryExePath).canonicalPath }.getOrDefault(false)
+                        )
                     val canSetAsLaunchApp = !entry.isDirectory &&
                         (ext == "exe" || ext == "exel") &&
                         lowerPath.contains("/wine-prefix/drive_c/") &&
-                        !lowerPath.contains("/wine-prefix/drive_c/windows/")
+                        !lowerPath.contains("/wine-prefix/drive_c/windows/") &&
+                        !WineRuntimeUtils.isHelperExeName(entry.name) &&
+                        !WineRuntimeUtils.isExcludedFromAppDiscovery(entry.name)
                     FileEntryRow(
                         entry = entry,
                         formattedDate = dateFmt.format(Date(entry.lastModifiedMs)),
                         canSetAsLaunchApp = canSetAsLaunchApp,
+                        isActiveExe = isActiveExe,
+                        isOperationBusy = isOperationBusy,
                         onOpen = {
                             if (entry.isDirectory) {
                                 selectedQuickId = null
@@ -524,6 +544,7 @@ private fun FilesBrowserView(
             text = { Text(stringResource(R.string.files_delete_confirm, target.name)) },
             confirmButton = {
                 TextButton(
+                    enabled = !isOperationBusy,
                     onClick = {
                         scope.launch {
                             withContext(Dispatchers.IO) { onDeleteFile(target) }
@@ -550,6 +571,8 @@ private fun FileEntryRow(
     entry: BrowserFileEntry,
     formattedDate: String,
     canSetAsLaunchApp: Boolean,
+    isActiveExe: Boolean,
+    isOperationBusy: Boolean,
     onOpen: () -> Unit,
     onSetLaunchApp: () -> Unit,
     onShare: () -> Unit,
@@ -561,7 +584,13 @@ private fun FileEntryRow(
             .fillMaxWidth()
             .clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActiveExe) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        ),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -600,6 +629,7 @@ private fun FileEntryRow(
                     if (canSetAsLaunchApp) {
                         OutlinedButton(
                             onClick = onSetLaunchApp,
+                            enabled = !isOperationBusy && !isActiveExe,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(stringResource(R.string.files_set_launch_app), maxLines = 1, softWrap = false)
@@ -628,6 +658,7 @@ private fun FileEntryRow(
                     if (entry.canDelete) {
                         TextButton(
                             onClick = onDelete,
+                            enabled = !isOperationBusy,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Text(
