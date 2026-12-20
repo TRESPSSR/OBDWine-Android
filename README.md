@@ -1,6 +1,6 @@
 # OBDWine
 
-> ⚠️ **RELEASE `v0.2.0`** — Independent Android compatibility utility. FTDI `0403:FA24` is vehicle-tested; other USB adapters and untested phone kernels remain experimental. No guarantees.
+> ⚠️ **RELEASE `v0.2.1`** — Independent Android compatibility utility. FTDI `0403:FA24` is vehicle-tested; other USB adapters and untested phone kernels remain experimental. No guarantees.
 
 **OBDWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
 

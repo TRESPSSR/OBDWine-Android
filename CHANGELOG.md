@@ -4,10 +4,11 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-20
 
 ### Changed
 - **Renamed to OBDWine (`TRESPSSR/OBDWine-Android`):** Renamed the app display name (EN/RU/FR), GitHub repository, documentation, log export filenames, and API/runtime URLs from `VagWine` (`VagWine-Android`) to `OBDWine` (`OBDWine-Android`). Preserved `applicationId = io.github.trespssr.vagwine`, signing key, and runtime asset filename (`vagwine-11.18-bionic-arm64ec.tar.xz`) so future releases install in-place over `v0.2.0`.
+- **Settings Quick Guide placement & styling:** Bumped `versionCode = 18` (`0.2.1`), moved **Step-by-Step Guide** in Settings directly above **Diagnostic Software** and **Wine Environment** with Material You accent highlighting (`primaryContainer` + border + info icon + safety note).
 
 ### Added
 - **French localization & Android 13+ language picker (PR #2):** Added `values-fr/strings.xml` (`216` keys, enforced by `StringResourcesParityTest`), native per-app language selection (`InterfaceLanguageCard` / `locale_config.xml`), split Settings sections (`Diagnostic Software` / `Wine Environment`), button wrapping fixes, and brand-neutral wallpaper labels (`Sport Wagon & Robot`, `Sport Coupe & Robot`).
@@ -17,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Unrestricted multi-app, Cyrillic & archive handling:** Preserved Unicode filenames (Cyrillic/French accents) in `AppFileImporter`, added `UTF-8 -> IBM866 -> windows-1251 -> IBM437` ZIP fallback extraction with `destDir` wipe and 20k-entry / 2 GiB caps on `7z`, prioritized primary apps over helpers in mixed archives, bypassed helper substitution in `AUTO` mode for custom non-VCDS `.exe`s, fixed `NsisPackageExtractor` `VCDS-Config.exe` filtering, added `VD.exe` CP1251 detection, and validated COFF `Machine`/non-DLL flags in `PeHeaderParser`.
 - **Runtime staging swap, X11, UI & CI hardening:** Switched runtime installs/imports to atomic `wine.staging` swap with rollback, fixed `extraOverrides` `;` separator, fixed `wine_locale`/`wallpaper` pre-kill stale registry reads, fixed `vagwine_x11_zorder.c` multi-sibling stacking and instant wake shutdown, switched `vagwine_x11_bg.c` previous-pixmap cleanup to `KillClient`, made XKB extraction atomic with `fr` symbols, fixed `LorieView` clipboard/pinch/cutout handling, moved `probeStages`/banners inside the scrollable log list, added `Snackbar` notices and reactive busy states, fixed Settings Launch Executable selector disambiguation and button wrapping, and scoped release signing secrets with `-PrequireReleaseKeystore=true` in `android-apk.yml`.
 - **Wine 11.18 Bionic runtime hardening:** Hardened `bus_android_usb.c` with strict lock ordering, exclusive `android_data_fd` ownership in `android_usb_bus_wait()`, non-blocking control-pipe wake/shutdown, and transient `ctrl_fd` reconnection (without blind TX retries); replaced the static 39-bit VA cap in `virtual.c` with dynamic clamping for 16 KB Android 15–17 kernels; fixed `wow64/syscall.c` `HODLL` buffer sizing and colon-separated `XDG_DATA_DIRS` parsing in `server/unicode.c`; expanded offline `ws2_32` host blocking to localized distributor update domains; enforced strict 16 KB ELF LOAD alignment on all bundled ELFs (including `wine-preloader` and NDK-built `libXcursor.so`); and pinned SHA-256 checksums for CI runtime build downloads.
+- **Home status row & filename wrapping:** Fixed Home status card (`StatusIndicatorRow`) layout and right-edge alignment where a competing `Spacer` weight and single-line clipping truncated executable/helper names and USB cable names/VID:PID, and allowed long executable filenames in Settings chips, Files & Reports, and the built-in file picker to wrap cleanly (`maxLines = 2`).
+
+### Upgrade Notes
+- Installs in-place over privately signed `VagWine v0.2.0` (`io.github.trespssr.vagwine`) while preserving your Wine prefix, installed software, and logs. After updating in-place from `v0.2.0`, tap **Settings -> Wine Environment -> Repair Wine** once to pull the updated `runtime-bionic-11.18` archive.
 
 ## [0.2.0] - 2026-12-19
 
