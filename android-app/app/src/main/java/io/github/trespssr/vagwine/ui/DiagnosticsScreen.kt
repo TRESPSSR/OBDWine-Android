@@ -606,7 +606,7 @@ private fun FileEntryRow(
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(

@@ -3,6 +3,7 @@ package io.github.trespssr.vagwine.ui
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.PowerManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,6 +47,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.R
@@ -204,6 +207,61 @@ fun SettingsScreen(
             }
         }
 
+        // Quick guide
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showGuide = !showGuide },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = stringResource(R.string.guide_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = if (showGuide) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(
+                            if (showGuide) R.string.action_collapse else R.string.action_expand,
+                        ),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                if (showGuide) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f))
+                    Text(text = stringResource(R.string.guide_step1), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step2), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step3), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step4), style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guide_step5), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = stringResource(R.string.guide_safety_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+        }
+
         // Diagnostic software
         Card(
             shape = MaterialTheme.shapes.large,
@@ -278,7 +336,7 @@ fun SettingsScreen(
                                 selected = exePath == install.primaryExePath,
                                 onClick = { onSelectTargetExe(exePath) },
                                 enabled = canEditFiles,
-                                label = { Text(label, maxLines = 1, softWrap = false) },
+                                label = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             )
                         }
                     }
@@ -385,41 +443,6 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_clean_caches))
                 }
 
-            }
-        }
-
-        // Quick guide
-        Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showGuide = !showGuide },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.guide_title),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Icon(
-                        imageVector = if (showGuide) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                        contentDescription = stringResource(
-                            if (showGuide) R.string.action_collapse else R.string.action_expand,
-                        ),
-                    )
-                }
-                if (showGuide) {
-                    Text(text = stringResource(R.string.guide_step1), style = MaterialTheme.typography.bodySmall)
-                    Text(text = stringResource(R.string.guide_step2), style = MaterialTheme.typography.bodySmall)
-                    Text(text = stringResource(R.string.guide_step3), style = MaterialTheme.typography.bodySmall)
-                    Text(text = stringResource(R.string.guide_step4), style = MaterialTheme.typography.bodySmall)
-                    Text(text = stringResource(R.string.guide_step5), style = MaterialTheme.typography.bodySmall)
-                }
             }
         }
 

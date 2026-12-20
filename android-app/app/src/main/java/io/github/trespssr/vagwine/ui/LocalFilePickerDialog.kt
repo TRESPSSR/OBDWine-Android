@@ -376,7 +376,7 @@ fun LocalFilePickerDialog(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         modifier = Modifier.weight(1f),
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
