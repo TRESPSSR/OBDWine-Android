@@ -201,17 +201,19 @@ object WineRuntimeUtils {
         return variants.maxByOrNull { it.lastModified() }
     }
 
-    fun clearFtdiBackupMarkers(targetDir: File) = synchronized(ftdiBackupLock) {
-        if (!targetDir.isDirectory) return
-        val canon = runCatching { targetDir.canonicalPath }.getOrNull()
-        if (canon != null) ftdiStageOwners.remove(canon)
-        targetDir.listFiles()?.forEach { file ->
-            if (file.isFile && (
-                    file.name.endsWith(".vagwine-orig", ignoreCase = true) ||
-                        file.name.endsWith(".vagwine-staged", ignoreCase = true)
-                    )
-            ) {
-                runCatching { file.delete() }
+    fun clearFtdiBackupMarkers(targetDir: File) {
+        synchronized(ftdiBackupLock) {
+            if (!targetDir.isDirectory) return
+            val canon = runCatching { targetDir.canonicalPath }.getOrNull()
+            if (canon != null) ftdiStageOwners.remove(canon)
+            targetDir.listFiles()?.forEach { file ->
+                if (file.isFile && (
+                        file.name.endsWith(".vagwine-orig", ignoreCase = true) ||
+                            file.name.endsWith(".vagwine-staged", ignoreCase = true)
+                        )
+                ) {
+                    runCatching { file.delete() }
+                }
             }
         }
     }

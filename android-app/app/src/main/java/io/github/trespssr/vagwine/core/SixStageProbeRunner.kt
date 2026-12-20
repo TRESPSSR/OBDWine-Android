@@ -183,7 +183,7 @@ object SixStageProbeRunner {
             val ftdiDev = ftdiCable?.let { androidUsb.findDeviceForCable(it) }
             if (ftdiDev != null && androidUsb.hasPermission(ftdiDev)) {
                 if (CableCatalog.isDirectFtdiD2xx(ftdiDev.vendorId, ftdiDev.productId)) {
-                    val port = ftdiD2xx.start(context, ftdiDev, settings.diagnosticPreset, onLog)
+                    val port = ftdiD2xx.start(context, ftdiDev, settings.diagnosticPreset, onLog = onLog)
                     val info = ftdiD2xx.descriptorInfo()
                     val ee0 = ftdiD2xx.readEepromWord(0)
                     ftdiD2xx.stop()
@@ -197,7 +197,7 @@ object SixStageProbeRunner {
                         "$s6Detail | FTDI D2XX=FAIL"
                     }
                 } else {
-                    val ok = ftdi.start(context, ftdiDev, prefixDir.absolutePath, settings.diagnosticPreset, onLog)
+                    val ok = ftdi.start(context, ftdiDev, prefixDir.absolutePath, settings.diagnosticPreset, onLog = onLog)
                     ftdi.stop()
                     ftdiPhysicalOk = ok
                     s6Detail = "$s6Detail | FTDI PTY com1=${if (ok) "OK" else "FAIL"}"
@@ -209,7 +209,7 @@ object SixStageProbeRunner {
             val hidDev = hidCable?.let { androidUsb.findDeviceForCable(it) }
             val physicalHid = hidDev != null && androidUsb.hasPermission(hidDev)
             val started = if (physicalHid && hidDev != null) {
-                hidBroker.start(context, hidDev, hidTestSock, settings.diagnosticPreset, onLog)
+                hidBroker.start(context, hidDev, hidTestSock, settings.diagnosticPreset, onLog = onLog)
             } else {
                 hidBroker.startLoopbackTestServer(hidTestSock, onLog = onLog)
             }
