@@ -273,7 +273,7 @@ class WineRuntimeUtilsTest {
         val original = File(appDir, "rt-usb.dll").apply { writeBytes("GENUINE_DLL".toByteArray()) }
 
         val backups = mutableListOf<Pair<File, File>>()
-        WineRuntimeUtils.stageFtdiDllOverride(appDir, shim, "rt-usb.dll", backups) {}
+        WineRuntimeUtils.stageFtdiDllOverride(appDir, shim, "rt-usb.dll", backups, onLog = {})
         assertEquals("SHIM_DLL", original.readText())
         assertEquals("GENUINE_DLL", File(appDir, "rt-usb.dll.vagwine-orig").readText())
         assertTrue(File(appDir, "rt-usb.dll.vagwine-staged").isFile)
