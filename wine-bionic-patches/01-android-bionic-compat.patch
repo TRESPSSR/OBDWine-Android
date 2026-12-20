@@ -95,23 +95,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 index 1111111..2222222 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -184,9 +184,15 @@
- /* Note: these are Windows limits, you cannot change them. */
- static void *address_space_start = (void *)0x10000;
- #ifdef _WIN64
-+#ifdef __ANDROID__
-+static void *address_space_limit = (void *)0x7fffff0000;  /* top of the total available address space */
-+static void *user_space_limit    = (void *)0x7fffff0000;  /* top of the user address space */
-+static void *working_set_limit   = (void *)0x7fffff0000;  /* top of the current working set */
-+#else
- static void *address_space_limit = (void *)0x7fffffff0000;  /* top of the total available address space */
- static void *user_space_limit    = (void *)0x7fffffff0000;  /* top of the user address space */
- static void *working_set_limit   = (void *)0x7fffffff0000;  /* top of the current working set */
-+#endif
- #else
- static void *address_space_limit = (void *)0xc0000000;
- static void *user_space_limit    = (void *)0x7fff0000;
-@@ -285,6 +291,11 @@ static void *anon_mmap_alloc( size_t size, int prot )
+@@ -285,6 +285,11 @@ static void *anon_mmap_alloc( size_t size, int prot )
  #ifdef USE_UFFD_WRITEWATCH
  static void kernel_writewatch_init(void)
  {
@@ -123,7 +107,7 @@ index 1111111..2222222 100644
      struct uffdio_api uffdio_api;
  
      uffd_fd = syscall( __NR_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY );
-@@ -307,6 +318,7 @@ static void kernel_writewatch_init(void)
+@@ -307,6 +312,7 @@ static void kernel_writewatch_init(void)
      }
      use_kernel_writewatch = 1;
      TRACE( "Using kernel write watches.\n" );
@@ -131,6 +115,21 @@ index 1111111..2222222 100644
  }
  
  static void kernel_writewatch_reset( void *start, SIZE_T len )
+@@ -3690,6 +3696,14 @@ void virtual_init(void)
+ #ifdef _WIN64
+     host_addr_space_limit = get_host_addr_space_limit();
+     TRACE( "host addr space limit: %p\n", host_addr_space_limit );
++#ifdef __ANDROID__
++    if (host_addr_space_limit < address_space_limit)
++    {
++        address_space_limit = host_addr_space_limit;
++        user_space_limit    = host_addr_space_limit;
++        working_set_limit   = host_addr_space_limit;
++    }
++#endif
+ #else
+     host_addr_space_limit = address_space_limit;
+ #endif
 diff --git a/dlls/wow64/syscall.c b/dlls/wow64/syscall.c
 index 1111111..2222222 100644
 --- a/dlls/wow64/syscall.c
@@ -167,8 +166,8 @@ index 1111111..2222222 100644
      ULONG size;
  
 +    WCHAR *cpu_dll = (WCHAR *)buffer;
-+    UINT res = wow64GetEnvironmentVariableW( L"HODLL", cpu_dll, ARRAY_SIZE(buffer) );
-+    if (res && res < ARRAY_SIZE(buffer))
++    UINT res = wow64GetEnvironmentVariableW( L"HODLL", cpu_dll, sizeof(buffer) / sizeof(WCHAR) );
++    if (res && res < sizeof(buffer) / sizeof(WCHAR))
 +        return cpu_dll;
 +
      switch (current_machine)
@@ -188,7 +187,7 @@ index 1111111..2222222 100644
  #include <unistd.h>
  #include <sys/types.h>
  #include <sys/socket.h>
-@@ -693,6 +696,36 @@ static BOOL addrinfo_in_list( const struct WS_addrinfo *list, const struct WS_ad
+@@ -693,6 +696,42 @@ static BOOL addrinfo_in_list( const struct WS_addrinfo *list, const struct WS_ad
      return FALSE;
  }
  
@@ -219,13 +218,19 @@ index 1111111..2222222 100644
 +        if (!allow || !strcmp( allow, "1" )) return FALSE;
 +    }
 +    return vagwine_is_domain_match( host, "ross-tech.com" ) ||
-+           vagwine_is_domain_match( host, "ross-tech.de" );
++           vagwine_is_domain_match( host, "ross-tech.de" ) ||
++           vagwine_is_domain_match( host, "rosstech.fr" ) ||
++           vagwine_is_domain_match( host, "vcdspro.de" ) ||
++           vagwine_is_domain_match( host, "pci-diagnosetechnik.de" ) ||
++           vagwine_is_domain_match( host, "auto-intern.de" ) ||
++           vagwine_is_domain_match( host, "car2diag.ru" ) ||
++           vagwine_is_domain_match( host, "vasyadiagnost.com" );
 +}
 +
  static NTSTATUS unix_getaddrinfo( void *args )
  {
  #ifdef HAVE_GETADDRINFO
-@@ -704,12 +748,21 @@ static NTSTATUS unix_getaddrinfo( void *args )
+@@ -704,12 +743,21 @@ static NTSTATUS unix_getaddrinfo( void *args )
      unsigned int needed_size = 0;
      int ret;
  
@@ -247,7 +252,7 @@ index 1111111..2222222 100644
  
          if (hints->ai_family)
              unix_hints.ai_family = family_to_unix( hints->ai_family );
-@@ -986,6 +1039,12 @@ static NTSTATUS unix_gethostbyname( void *args )
+@@ -986,6 +1034,12 @@ static NTSTATUS unix_gethostbyname( void *args )
      int locerr;
      int ret;
  
@@ -260,7 +265,7 @@ index 1111111..2222222 100644
      if (!(unix_buffer = malloc( unix_size )))
          return WSAENOBUFS;
  
-@@ -1021,6 +1080,12 @@ static NTSTATUS unix_gethostbyname( void *args )
+@@ -1021,6 +1075,12 @@ static NTSTATUS unix_gethostbyname( void *args )
      struct hostent *unix_host;
      int ret;
  
@@ -273,37 +278,48 @@ index 1111111..2222222 100644
      pthread_mutex_lock( &host_mutex );
  
      if (!(unix_host = gethostbyname( params->name )))
-diff --git a/loader/preloader.c b/loader/preloader.c
+diff --git a/loader/Makefile.in b/loader/Makefile.in
 index 1111111..2222222 100644
---- a/loader/preloader.c
-+++ b/loader/preloader.c
-@@ -1449,6 +1449,8 @@ void* wld_start( void **stack )
-             if (preload_info[i].addr >= (void *)0x10000
- #ifdef __aarch64__
-                 && preload_info[i].addr < (void *)0x7fffffffff /* ARM64 address space might end here*/
-+#elif defined(__ANDROID__)
-+                && preload_info[i].addr < (void *)0x7fffffffff /* Android VA space limit */
- #endif
-             )
-                 wld_printf( "preloader: Warning: failed to reserve range %p-%p\n",
+--- a/loader/Makefile.in
++++ b/loader/Makefile.in
+@@ -18,4 +18,4 @@ wine_LDFLAGS = $(WINELOADER_LDFLAGS) $(LDEXECFLAGS) $(PTHREAD_LIBS)
+ 
+ wine_preloader_OBJS = preloader.o preloader_mac.o
+ wine_preloader_DEPS = $(WINELOADER_DEPENDS)
+-wine_preloader_LDFLAGS = $(WINEPRELOADER_LDFLAGS)
++wine_preloader_LDFLAGS = $(WINEPRELOADER_LDFLAGS) -Wl,-z,max-page-size=16384
 diff --git a/server/unicode.c b/server/unicode.c
 index 1111111..2222222 100644
 --- a/server/unicode.c
 +++ b/server/unicode.c
-@@ -349,6 +349,18 @@ struct fd *load_intl_file(void)
+@@ -23,6 +23,7 @@
+ #include <ctype.h>
+ #include <fcntl.h>
+ #include <stdio.h>
++#include <string.h>
+ #include <stdarg.h>
+ #include <unistd.h>
+ #include <limits.h>
+@@ -349,6 +350,24 @@ struct fd *load_intl_file(void)
                             FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT ))) break;
          free( path );
      }
 +    if (!fd && getenv( "XDG_DATA_DIRS" ))
 +    {
-+        const char *share_dir = getenv( "XDG_DATA_DIRS" );
-+        if (share_dir && *share_dir &&
-+            asprintf( &path, "%s/wine/nls/l_intl.nls", share_dir ) != -1)
++        const char *p = getenv( "XDG_DATA_DIRS" );
++        while (!fd && p && *p)
 +        {
-+            fd = open_fd( NULL, path, nt_name, O_RDONLY, &mode, FILE_READ_DATA,
-+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-+                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT );
-+            if (!fd) free( path );
++            const char *sep = strchr( p, ':' );
++            size_t len = sep ? (size_t)(sep - p) : strlen( p );
++            if (len && len < PATH_MAX &&
++                asprintf( &path, "%.*s/wine/nls/l_intl.nls", (int)len, p ) != -1)
++            {
++                fd = open_fd( NULL, path, nt_name, O_RDONLY, &mode, FILE_READ_DATA,
++                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                              FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT );
++                if (!fd) free( path );
++            }
++            p = sep ? sep + 1 : NULL;
 +        }
 +    }
      if (!fd) fatal_error( "failed to load l_intl.nls\n" );

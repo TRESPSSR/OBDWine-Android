@@ -33,10 +33,16 @@ jobs:
       FEX_COMMIT: 5c82a4d3ccfdc30db601e32b2abdefe33eb968d5
       SEVENZIP_VERSION: "24.09"
       SEVENZIP_URL: "https://github.com/ip7z/7zip/releases/download/24.09/7z2409-src.tar.xz"
+      SEVENZIP_SHA256: "49c05169f49572c1128453579af1632a952409ced028259381dac30726b6133a"
       NDK_VERSION: "27.3.13750724"
       LLVM_MINGW_TAG: "20250920"
       LLVM_MINGW_TAR: "llvm-mingw-20250920-ucrt-ubuntu-22.04-x86_64.tar.xz"
+      LLVM_MINGW_SHA256: "8dd8c34fc051a50c2fae86015f35057f8aae93fe1e19b34537ef1269a8b4c772"
       TERMUXFS_URL: "https://github.com/GameNative/termux-on-gha/releases/download/build-20260218/termuxfs-aarch64.tar"
+      TERMUXFS_SHA256: "b088df560c9395d7c2cc797d208d8a727d1f06fc70e5ea34eef6118ef64a7e42"
+      LIBXCURSOR_VERSION: "1.2.3"
+      LIBXCURSOR_URL: "https://www.x.org/releases/individual/lib/libXcursor-1.2.3.tar.xz"
+      LIBXCURSOR_SHA256: "fde9402dd4cfe79da71e2d96bb980afc5e6ff4f8a7d74c159e1966afb2b2c2c0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -71,9 +77,9 @@ jobs:
         with:
           path: |
             ~/.cache/vagwine-bionic-deps
-          key: bionic-deps-${{ env.LLVM_MINGW_TAG }}-termuxfs-20260218-7z${{ env.SEVENZIP_VERSION }}
+          key: bionic-deps-${{ env.LLVM_MINGW_TAG }}-termuxfs-20260218-7z${{ env.SEVENZIP_VERSION }}-xcursor${{ env.LIBXCURSOR_VERSION }}
 
-      - name: Fetch llvm-mingw, termuxfs, and 7-Zip source
+      - name: Fetch llvm-mingw, termuxfs, 7-Zip, and libXcursor sources
         run: |
           DEPS_CACHE="$HOME/.cache/vagwine-bionic-deps"
           mkdir -p "$DEPS_CACHE" "$HOME/toolchains" "$HOME/termuxfs"
@@ -82,22 +88,32 @@ jobs:
             curl -fsSL -o "$DEPS_CACHE/${LLVM_MINGW_TAR}" \
               "https://github.com/bylaws/llvm-mingw/releases/download/${LLVM_MINGW_TAG}/${LLVM_MINGW_TAR}"
           fi
-          tar -xf "$DEPS_CACHE/${LLVM_MINGW_TAR}" -C "$HOME/toolchains"
 
           if [ ! -f "$DEPS_CACHE/termuxfs-aarch64.tar" ]; then
             curl -fsSL -o "$DEPS_CACHE/termuxfs-aarch64.tar" "${TERMUXFS_URL}"
           fi
-          tar -xf "$DEPS_CACHE/termuxfs-aarch64.tar" -C "$HOME/termuxfs"
 
           if [ ! -f "$DEPS_CACHE/7z2409-src.tar.xz" ]; then
             curl -fsSL -o "$DEPS_CACHE/7z2409-src.tar.xz" "${SEVENZIP_URL}"
           fi
 
-          echo "=== External toolchain/archive SHA-256 checksums ==="
-          sha256sum \
-            "$DEPS_CACHE/${LLVM_MINGW_TAR}" \
-            "$DEPS_CACHE/termuxfs-aarch64.tar" \
-            "$DEPS_CACHE/7z2409-src.tar.xz"
+          if [ ! -f "$DEPS_CACHE/libXcursor-${LIBXCURSOR_VERSION}.tar.xz" ]; then
+            curl -fsSL -o "$DEPS_CACHE/libXcursor-${LIBXCURSOR_VERSION}.tar.xz" "${LIBXCURSOR_URL}"
+          fi
+
+          echo "=== Verifying external toolchain/archive SHA-256 checksums ==="
+          (
+            cd "$DEPS_CACHE"
+            sha256sum -c <<EOF
+          ${LLVM_MINGW_SHA256}  ${LLVM_MINGW_TAR}
+          ${TERMUXFS_SHA256}  termuxfs-aarch64.tar
+          ${SEVENZIP_SHA256}  7z2409-src.tar.xz
+          ${LIBXCURSOR_SHA256}  libXcursor-${LIBXCURSOR_VERSION}.tar.xz
+          EOF
+          )
+
+          tar -xf "$DEPS_CACHE/${LLVM_MINGW_TAR}" -C "$HOME/toolchains"
+          tar -xf "$DEPS_CACHE/termuxfs-aarch64.tar" -C "$HOME/termuxfs"
 
       - name: Restore patched FEXCore DLLs cache
         id: cache-fex
@@ -350,6 +366,39 @@ jobs:
             find "$SYSROOT_USR/lib" -maxdepth 1 \( -name "${libname}*" \) -exec cp -a {} "$STAGE_DIR/lib/" \; || true
           done
 
+          # Rebuild libXcursor.so with NDK r27d for strict 16 KB ELF LOAD alignment
+          rm -f "$STAGE_DIR/lib/libXcursor.so"*
+          rm -rf "$HOME/libxcursor-src"
+          mkdir -p "$HOME/libxcursor-src"
+          tar -xJf "$DEPS_CACHE/libXcursor-${LIBXCURSOR_VERSION}.tar.xz" --strip-components=1 -C "$HOME/libxcursor-src"
+          python3 - "$HOME/libxcursor-src" << 'PYEOF'
+          import os, sys
+          src = sys.argv[1]
+          tpl = open(os.path.join(src, "include/X11/Xcursor/Xcursor.h.in"), "r", encoding="utf-8").read()
+          out = (
+              tpl.replace("#undef XCURSOR_LIB_MAJOR", "#define XCURSOR_LIB_MAJOR 1")
+                 .replace("#undef XCURSOR_LIB_MINOR", "#define XCURSOR_LIB_MINOR 2")
+                 .replace("#undef XCURSOR_LIB_REVISION", "#define XCURSOR_LIB_REVISION 3")
+          )
+          open(os.path.join(src, "include/X11/Xcursor/Xcursor.h"), "w", encoding="utf-8").write(out)
+          PYEOF
+          "$TOOLCHAIN/aarch64-linux-android28-clang" \
+            -O2 -fPIC -shared \
+            -D_GNU_SOURCE -DHAVE_XFIXES \
+            -DICONDIR='"/usr/share/icons"' \
+            -DXCURSORPATH='"~/.local/share/icons:~/.icons:/usr/share/icons:/usr/share/pixmaps"' \
+            -I"$HOME/libxcursor-src/include/X11/Xcursor" \
+            -I"$SYSROOT_USR/include" \
+            "$HOME/libxcursor-src/src/cursor.c" \
+            "$HOME/libxcursor-src/src/display.c" \
+            "$HOME/libxcursor-src/src/file.c" \
+            "$HOME/libxcursor-src/src/library.c" \
+            "$HOME/libxcursor-src/src/xlib.c" \
+            -L"$SYSROOT_USR/lib" -lXrender -lXfixes -lX11 \
+            -Wl,-soname,libXcursor.so -Wl,-z,max-page-size=16384 -Wl,--no-undefined \
+            -o "$STAGE_DIR/lib/libXcursor.so"
+          ln -sf libXcursor.so "$STAGE_DIR/lib/libXcursor.so.1"
+
           # Resolve transitive DT_NEEDED shared libraries from termuxfs sysroot
           python3 - "$STAGE_DIR" "$SYSROOT_USR/lib" << 'PYEOF'
           import os, shutil, subprocess, sys
@@ -478,12 +527,12 @@ jobs:
             fi
           done
 
-          # Verify 16 KB ELF LOAD alignment on Wine-compiled binaries and unixlibs
+          # Verify strict 16 KB ELF LOAD alignment on every AArch64 ELF binary and shared library
           python3 - "$STAGE_DIR" << 'PYEOF'
           import os, subprocess, sys
           root = sys.argv[1]
-          wine_bad = []
-          dep_warn = []
+          bad = []
+          checked = 0
           for dirpath, _, files in os.walk(root):
               for fn in files:
                   path = os.path.join(dirpath, fn)
@@ -492,26 +541,25 @@ jobs:
                   with open(path, 'rb') as fp:
                       if fp.read(4) != b'\x7fELF':
                           continue
+                  checked += 1
                   out = subprocess.check_output(['readelf', '-lW', path], text=True, stderr=subprocess.DEVNULL)
                   for line in out.splitlines():
-                      if 'LOAD' in line:
-                          align = int(line.split()[-1], 16)
+                      parts = line.split()
+                      if parts and parts[0] == 'LOAD':
+                          offset = int(parts[1], 16)
+                          vaddr = int(parts[2], 16)
+                          align = int(parts[-1], 16)
+                          rel = os.path.relpath(path, root)
                           if align < 0x4000:
-                              rel = os.path.relpath(path, root)
-                              if (rel.startswith('bin/') or rel.startswith('lib/wine/')) and os.path.basename(path) != 'wine-preloader':
-                                  wine_bad.append((rel, hex(align)))
-                              else:
-                                  dep_warn.append((rel, hex(align)))
-          if dep_warn:
-              print("Note: prebuilt termuxfs libs below 16KB align (loaded via dlopen/LD_LIBRARY_PATH):")
-              for p, a in dep_warn[:20]:
-                  print(f"  {p}: {a}")
-          if wine_bad:
-              print("16KB ELF alignment check failed on Wine binaries:")
-              for p, a in wine_bad[:20]:
-                  print(f"  {p}: {a}")
+                              bad.append((rel, f"align={hex(align)} < 0x4000"))
+                          elif (offset % 0x4000) != (vaddr % 0x4000):
+                              bad.append((rel, f"offset%16k={hex(offset % 0x4000)} != vaddr%16k={hex(vaddr % 0x4000)}"))
+          if bad:
+              print("16KB ELF alignment check failed:")
+              for p, reason in bad[:40]:
+                  print(f"  {p}: {reason}")
               sys.exit(1)
-          print("16KB ELF alignment passed for all Wine binaries and unixlibs.")
+          print(f"16KB ELF alignment passed strictly for all {checked} ELF binaries and shared libraries.")
           PYEOF
 
           # Remove static archives/headers/manpages to keep bundle slim
@@ -559,6 +607,7 @@ jobs:
             "- CPU translators: patched \`libwow64fex.dll\` & \`libarm64ecfex.dll\` (\`5c82a4d3ccfdc30db601e32b2abdefe33eb968d5\` with \`#DE\` divide-by-zero & nonfatal config patches)" \
             "- Bundled native Bionic ARM64 \`bin/7zz\` (7-Zip 24.09, \`DISABLE_RAR=1\`) for 32-bit NSIS extraction" \
             "- Built-in \`winebus.so\` Android USB HID broker (\`VCDS_HID_SOCK\`) & \`ws2_32\` DNS filter (\`VCDS_BLOCK_ROSSTECH\`)" \
+            "- Strict 16 KB ELF LOAD alignment across all bundled binaries and libraries (including \`wine-preloader\` and NDK-built \`libXcursor.so\`)" \
             "- SHA-256: \`${SHA}\`")
           if gh release view runtime-bionic-11.18 -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload runtime-bionic-11.18 \
