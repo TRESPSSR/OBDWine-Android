@@ -14,6 +14,7 @@ Compiled APKs distribute **Termux:X11 (`libXlorie` / `LorieView`)**, which is li
 |---|---|---|---|
 | **Termux:X11 (`libXlorie` / `LorieView`)** | Embedded X11 server & SurfaceView host | GPLv3 | `https://github.com/termux/termux-x11` |
 | **Wine 11.18 (Bionic ARM64EC)** | Windows compatibility layer & `winebus.sys` | LGPL-2.1+ | `https://gitlab.winehq.org/wine/wine` |
+| **Wine Mono (`11.3.0-arm64`, optional download)** | Optional `.NET` runtime for Windows apps | MIT / Apache-2.0 / LGPL-2.1+ | `https://github.com/wine-mono/wine-mono` |
 | **FEXCore (`libwow64fex.dll`, `libarm64ecfex.dll`)** | ARM64EC / WoW64 CPU emulator DLLs | MIT | `https://github.com/FEX-Emu/FEX` |
 | **usb-serial-for-android** | Non-root Android `UsbManager` FTDI VCP driver | MIT | `https://github.com/mik3y/usb-serial-for-android` |
 | **Apache Commons Compress** | `.tar` / `.7z` archive extraction | Apache-2.0 | `https://commons.apache.org/proper/commons-compress/` |

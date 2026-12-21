@@ -8,7 +8,7 @@
 
 ## Disclaimer & Safety
 
-- **Independent software:** This project is not affiliated with, endorsed by, or connected to **Ross-Tech, LLC** or **Volkswagen AG**. `"VCDS"`, `"VAG-COM"`, `"HEX-V2"`, and `"HEX-NET"` are registered trademarks of Ross-Tech, LLC.
+- **Independent software:** This project is not affiliated with, endorsed by, or connected to **Ross-Tech, LLC**, **Volkswagen AG**, or any vehicle manufacturer or diagnostic tool vendor. All product names, trademarks, and registered trademarks (`"VCDS"`, `"VAG-COM"`, `"HEX-V2"`, `"HEX-NET"`, `"Techstream"`, `"FORScan"`, `"INPA"`, `"OP-COM"`, etc.) belong to their respective owners.
 - **No proprietary files included:** OBDWine contains no Windows diagnostic executables, installers, fault-code databases, label files (`.lbl`/`.clb`), or ODX/ROD data. You must supply your own licensed Windows software.
 - **ECU write risk:** ⚠️ Writing coding, adaptations, security access commands, or basic settings over a userspace USB bridge can corrupt module memory or leave an ECU inoperable. Keep vehicle battery voltage stable (`> 12.5 V`), never unplug the cable during writes, and back up original coding before changing anything. **Use at your own risk.**
 
@@ -34,8 +34,8 @@
 |  Native Android Bionic Wine 11.18 (NDK API 28, no Debian rootfs)  |
 |  - ARM64 Bionic Unix .so modules (incl. patched winebus.so)       |
 |  - Patched FEXCore PE translators (libwow64fex / libarm64ecfex)   |
-|  - Win32/Win64 PE D2XX shims (rt-usb.dll / rtus64.dll)            |
-|  - Native ARM64 7zz (32-bit NSIS extraction)                      |
+|  - Win32/Win64 PE D2XX shims (rt-usb / rtus64 / ftd2xx.dll)       |
+|  - Native ARM64 7zz + optional Wine Mono 11.3.0 (.NET)            |
 +-------------------------------------------------------------------+
 ```
 
@@ -43,28 +43,32 @@
 - **Patched FEXCore (`fex-patches/`):** Only Windows PE x86/x64 instructions are translated via `libwow64fex.dll` (32-bit) and `libarm64ecfex.dll` (64-bit). Includes `#DE` integer divide-by-zero forwarding (`EXCEPTION_INT_DIVIDE_BY_ZERO`) for Win32 SEH dispatch and nonfatal config fallback.
 - **Embedded X11 (`libXlorie.so`):** Runs in a `:x11` process inside the same app UID alongside the foreground service, exposing a Unix `X0` socket to Wine with touch/trackpad switching, right-click, window switcher, hold-drag positioning, virtual keyboard, and pinch-zoom reset.
 - **Direct USB-OTG passthrough (`UsbManager`):** Avoids `/dev/hidraw*` and `/dev/ttyUSB*` SELinux denials via three userspace bridges (disconnecting a cable fails closed and prompts to restart the session rather than hot-reattaching mid-session):
-  - **FTDI D2XX bridge (`FtdiD2xxBroker` + `rt-usb.dll` / `rtus64.dll`):** Bridges `0403:FA20/FA23/FA24/FA25/FA30` bulk endpoints over `127.0.0.1` TCP with 64 KB RX prefetch, bulk IN draining, per-session 128-bit auth token (`VAGWINE_FTDI_TOKEN`), and automatic backup/restore of original DLLs on teardown.
-  - **USB-Serial PTY bridge (`FtdiPtyUsbTransport` + `libvagwine_pty.so`):** Bridges VCP serial adapters via `usb-serial-for-android` (`3.12.0`) and a JNI pseudo-terminal mapped to Wine `COM1` with baud, parity, stop-bit, DTR, and RTS forwarding (defaults to **Direct EXE** launch mode).
+  - **FTDI D2XX bridge (`FtdiD2xxBroker` + `rt-usb.dll` / `rtus64.dll` / `ftd2xx.dll`):** Bridges FTDI direct-mode interfaces (`0403:FA20/FA23/FA24/FA25/FA30`, OP-COM `0403:4F50`, Tactrix OpenPort `0403:CC4D/CC48`, or any FTDI adapter when **Settings -> Advanced -> FTDI USB Mode** is set to `D2XX Bridge`) over `127.0.0.1` TCP with 64 KB RX prefetch, bulk IN draining, per-session 128-bit auth token (`VAGWINE_FTDI_TOKEN`), and automatic backup/restore of original DLLs across `syswow64`, `system32`, and app folders on teardown.
+  - **USB-Serial PTY bridge (`FtdiPtyUsbTransport` + `libvagwine_pty.so` + `WineSerialPortRegistry`):** Bridges VCP serial adapters via `usb-serial-for-android` (`3.12.0`) and a JNI pseudo-terminal mapped to Wine `COM1` with a `1 ms` FTDI latency timer, `HKLM\Software\Wine\Ports` -> `DEVICEMAP\SERIALCOMM` registration, and baud, parity, stop-bit, DTR, and RTS forwarding (defaults to **Direct EXE** launch mode).
   - **USB-HID bridge (`HidBrokerUsbTransport` + `wine-bionic-patches/`):** Bridges HID report descriptors and 64-byte interrupt IN/OUT transfers over `$TMPDIR/vcds-hid.sock` directly into native Bionic `winebus.so` (single-device socket per Wine session; swapping HID adapters while running requires relaunching the session).
 - **Wine-level update DNS filter (`VCDS_BLOCK_ROSSTECH=1`):** Default offline filter sinkholes `ross-tech.com`, `*.ross-tech.com`, and `ross-tech.de` inside Wine `ws2_32` / `dnsapi` without modifying `/etc/hosts` (toggleable in Settings for genuine online use).
+- **Secondary `.exe` / `.msi` installers & optional `.NET` (`Wine Mono`):** **Settings -> Diagnostic Software -> Run driver / add-on (.exe / .msi)** runs secondary installers (e.g. user-supplied J2534 pass-thru DLLs such as `MVCI32.dll` via `msiexec /i`) inside the existing prefix without replacing the selected launch executable. **Settings -> Wine Environment -> .NET Runtime (Wine Mono)** optionally downloads and SHA-256-verifies `wine-mono-11.3.0-arm64.tar.xz` (`~43 MB`) outside `files/wine/` so it persists across Wine repairs.
 
 ---
 
 ## Status & Hardware Support
 
 ### Working
-- **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~26 MB` lean APK + `~81 MB` SHA-256-verified runtime archive, or `~104 MB` offline full APK), Material You dynamic theme, EN/RU/FR interface (`CP1251` auto-detection for Russian software builds), built-in head-unit file browser fallback, in-app Files & Reports browser (`Logs`, `Debug`, `Scans`, with **Use as app** for executables), Settings **Launch Executable** selector for multi-app prefixes, 6-stage system check, and GitHub Releases update checker.
+- **Android 9.0–16 (`arm64-v8a`, unrooted):** Single-APK runtime (`~26 MB` lean APK + `~81 MB` SHA-256-verified runtime archive, or `~104 MB` offline full APK), Material You dynamic theme, EN/RU/FR interface (`CP1251` auto-detection for Russian software builds), built-in head-unit file browser fallback, in-app Files & Reports browser (`Logs`, `Debug`, `Scans`, with **Use as app** for executables), Settings **Launch Executable** selector for multi-app prefixes, `.msi` / secondary driver installer runner (with depth-4 app discovery), 6-stage system check, and GitHub Releases update checker.
 - **Fast 32-bit installer unpack (`bin/7zz`):** Extracts 32-bit Windows files directly into `drive_c` without running the Windows GUI setup wizard.
 - **FTDI D2XX cable `0403:FA24` (HEX-USB+CAN):** Vehicle-tested on an Audi Q5 (`8R`) — `Options -> USB -> Test` (`K1: OK`, `K2: OK`, `CAN: OK`), full **Auto-Scan**, individual ECU modules (`01-Engine`, `09-Cent. Elect.`, `17-Instruments`), Live Measuring Values, `VC-Scope`, and `LCode`. Saving diagnostic logs/scans inside the prefix works and is viewable in the app.
 
 ### Experimental / `[Untested]`
 - **Other FTDI D2XX PIDs (`0403:FA20`, `0403:FA23`, `0403:FA25`, `0403:FA30`) `[Untested]`**
-- **VCP USB-Serial adapters (`COM1`) `[Untested]`:** FTDI `0403:6001` / `6010` / `6011` / `6014` / `6015`, WCH `CH340/CH341/CH9102` (`1A86:7523`, `5523`, `55D4`), Silicon Labs `CP210x/CP2105` (`10C4:EA60`, `EA70`).
 - **USB-HID adapters (`0483:A0CB`, `0483:A00F`, `0483:5750`, `0403:FA2E`, `0403:FA2F`, USB HID class `0x03`) `[Untested on vehicles]`:** Verified with loopback HID probing and USB keepalive handling; not yet field-tested on a live car or physical STM32 adapter.
-- **Genuine signed binaries with unsigned D2XX shim `[Untested]`:** Unmodified signed Windows executables that check Authenticode (`WinVerifyTrust`) on `RT-USB.dll` may reject the unsigned bridge DLL over D2XX.
+- **Multi-brand COM1 serial tools (`1 ms` FTDI latency + `DEVICEMAP\SERIALCOMM`) `[Untested]`:** FTDI `0403:6001` / `6010` / `6011` / `6014` / `6015`, WCH `CH340/CH341/CH9102` (`1A86:7523`, `5523`, `55D4`), Silicon Labs `CP210x/CP2105` (`10C4:EA60`, `EA70`). Targets serial-based Windows tools such as **FORScan** (Ford/Mazda/Lincoln via OBDLink EX / vLinker FS `0403:6015` or ELM327), **BMW Standard Tools** (`INPA` / `NCS Expert` / `Tool32` over K+DCAN `0403:6001`), **VCDS-Lite / VAG KKL**, and **FreeSSM** (Subaru).
+- **Multi-brand FTDI D2XX (`ftd2xx.dll`) & FTDI J2534 tools `[Untested]`:** **OP-COM** (Opel/Vauxhall, `0403:4F50` / `0403:6001`), **Tactrix OpenPort 2.0 / 1.3** (`0403:CC4D` / `0403:CC48`), **Toyota/Lexus Techstream** and **Honda HDS** (via FTDI-based XHorse Mini-VCI `0403:6001` + user-supplied `MVCI32.dll` J2534 driver, or OpenPort 2.0), and **BMW Scanner 1.4**. Use **Settings -> Advanced -> FTDI USB Mode** (`COM1 Serial` or `D2XX Bridge`) if an `0403:6001` cable needs a specific transport.
+- **Optional `.NET` diagnostic tools (`Wine Mono 11.3.0`) `[Untested]`:** Tools requiring `.NET Framework`, such as **MultiECUScan** (Fiat/Alfa Romeo/Jeep) and **Nissan DataScan II/III** over `COM1`, once **Install .NET Runtime** is enabled in Settings.
+- **Genuine signed binaries with unsigned D2XX shim `[Untested]`:** Unmodified signed Windows executables that check Authenticode (`WinVerifyTrust`) on `RT-USB.dll` / `ftd2xx.dll` may reject the unsigned bridge DLL over D2XX.
 
-### Not Included
+### Not Included / Out of Scope
 - **Native diagnostic protocols:** OBDWine does not implement KWP1281, KWP2000, ISO 9141-2, TP2.0, UDS, or CAN in Kotlin or C. All vehicle protocol logic runs inside the user-supplied Windows software under Wine.
+- **Heavy OEM suites & proprietary kernel-driver adapters:** Multi-dozen-GB dealer suites (`ODIS`, `ISTA+`, `XENTRY`/`DAS`, `VIDA`, `DiagBox`/`Lexia`) and non-FTDI/non-HID J2534 cables requiring custom Windows kernel `.sys` USB-bulk drivers (e.g. proprietary Mongoose, VXDIAG, ACTIA) are out of scope for unrooted userspace USB passthrough.
 
 ---
 
@@ -88,7 +92,7 @@
 3. Allow **"Install from Unknown Sources"** if Android prompts.
 4. Open OBDWine and run the two one-time setup steps on Home:
    - **Step 1:** Tap **Install Runtime Engine**.
-   - **Step 2:** Tap **Install App (.exe)** to pick your Windows installer, add a helper `.exe` if your adapter requires one, connect your USB-OTG cable, and tap **Launch**.
+   - **Step 2:** Tap **Install App (.exe)** to pick your Windows installer (`.exe` or `.msi`), add a helper `.exe` if your adapter requires one, install any extra J2534 driver or optional `.NET` runtime from **Settings** if your software needs them, connect your USB-OTG cable, and tap **Launch**.
 
 ### Build from Source
 
