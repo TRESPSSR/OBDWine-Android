@@ -4,6 +4,18 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.1] - 2026-12-21
+
+### Added
+- **COM1 serial registry & 1 ms FTDI latency (`WineSerialPortRegistry`, `FtdiPtyUsbTransport`):** Writes `[Software\Wine\Ports]` `"COM1"` into `system.reg` before `wineserver` starts so Wine `11.18` `mountmgr.sys` populates `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`, and sets FTDI latency timer to `1 ms` on the active interface channel (targets FORScan, BMW INPA/NCS Expert/Tool32, VCDS-Lite, FreeSSM).
+- **Standard `ftd2xx.dll` staging, new FTDI VID:PIDs & `FTDI USB Mode`:** Stages standard `ftd2xx.dll` (32-bit/64-bit) alongside `RT-USB.dll`/`RTUS64.dll` with automatic multi-dir backup/restore; adds OP-COM (`0403:4F50`) and Tactrix OpenPort 2.0/1.3 (`0403:CC4D`, `0403:CC48`) to `CableDetector` and `device_filter.xml`; adds persisted **Settings -> Advanced -> FTDI USB Mode** (`Auto` / `COM1 Serial` / `D2XX Bridge`).
+- **Secondary `.exe` / `.msi` installer runner & depth-4 app discovery:** Launches `.msi` files via `msiexec /i`, adds **Settings -> Diagnostic Software -> Run driver / add-on (.exe / .msi)** (preserves existing primary app without hijacking), raises `discoverInstalledApps` walk depth from `3` to `4` (catches nested apps such as `Toyota Diagnostics\Techstream\bin\MainMenu.exe`), and adds multi-brand primary executable hints.
+- **Optional on-demand `.NET` runtime (`WineMonoManager`):** Adds **Settings -> Wine Environment -> .NET Runtime (Wine Mono)** to download, SHA-256-verify, and install `wine-mono-11.3.0-arm64.tar.xz` (`~43 MB`) outside `files/wine/` so it persists across Wine repairs (targets `.NET` tools such as MultiECUScan and Nissan DataScan II/III).
+- **Localization & tests:** Added 14 EN/RU/FR string keys (`230` total, 3-locale parity verified) plus `WineSerialPortRegistryTest`, `WineMonoManagerTest`, and expanded cable/engine/discovery tests.
+
+### Notes
+- Pre-release test build published from `feat/multi-brand-obd` (`versionCode = 19`). Signed with the same private release key as `v0.2.0`/`v0.2.1` for in-place updates; stable `v0.2.1` remains the `Latest` release.
+
 ## [0.2.1] - 2026-12-20
 
 ### Changed
