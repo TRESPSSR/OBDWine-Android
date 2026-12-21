@@ -20,6 +20,9 @@
     <usb-device vendor-id="1027" product-id="24593" /> <!-- 0x0403:0x6011 FT4232H -->
     <usb-device vendor-id="1027" product-id="24596" /> <!-- 0x0403:0x6014 FT232H -->
     <usb-device vendor-id="1027" product-id="24597" /> <!-- 0x0403:0x6015 FT231X -->
+    <usb-device vendor-id="1027" product-id="20304" /> <!-- 0x0403:0x4F50 OP-COM USB V2 -->
+    <usb-device vendor-id="1027" product-id="52301" /> <!-- 0x0403:0xCC4D OpenPort 2.0 J2534 -->
+    <usb-device vendor-id="1027" product-id="52296" /> <!-- 0x0403:0xCC48 OpenPort 1.3 -->
 
     <!-- WCH CH340/CH341/CH9102 KKL serial adapters (0x1A86) -->
     <usb-device vendor-id="6790" product-id="29987" /> <!-- 0x1A86:0x7523 CH340 -->

@@ -3,6 +3,7 @@ package io.github.trespssr.vagwine.core
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CableType
+import io.github.trespssr.vagwine.model.FtdiBridgeMode
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.usb.UsbTransport
 
@@ -94,6 +95,21 @@ object CableCatalog {
             mode = LaunchMode.DIRECT_EXE,
             defaultName = "FTDI FT231X Serial",
         ),
+        (0x0403 to 0x4F50) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "OP-COM USB Interface (4F50)",
+        ),
+        (0x0403 to 0xCC4D) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "OpenPort 2.0 J2534 Interface",
+        ),
+        (0x0403 to 0xCC48) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "OpenPort 1.3 Interface",
+        ),
         (0x1A86 to 0x7523) to CableSpec(
             type = CableType.FTDI_SERIAL,
             mode = LaunchMode.DIRECT_EXE,
@@ -124,7 +140,16 @@ object CableCatalog {
     fun lookup(vendorId: Int, productId: Int): CableSpec? = knownSpecs[vendorId to productId]
 
     fun isDirectFtdiD2xx(vendorId: Int, productId: Int): Boolean =
-        vendorId == 0x0403 && productId in setOf(0xFA20, 0xFA23, 0xFA24, 0xFA25, 0xFA30)
+        vendorId == 0x0403 && productId in setOf(0xFA20, 0xFA23, 0xFA24, 0xFA25, 0xFA30, 0x4F50, 0xCC4D, 0xCC48)
+
+    fun shouldUseFtdiD2xx(vendorId: Int, productId: Int, mode: FtdiBridgeMode): Boolean {
+        if (vendorId != 0x0403) return false
+        return when (mode) {
+            FtdiBridgeMode.D2XX -> true
+            FtdiBridgeMode.COM_PORT -> false
+            FtdiBridgeMode.AUTO -> isDirectFtdiD2xx(vendorId, productId)
+        }
+    }
 
     fun allKnownVidPids(): List<Pair<Int, Int>> = knownSpecs.keys.toList()
 }

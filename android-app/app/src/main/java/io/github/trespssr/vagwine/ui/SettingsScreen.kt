@@ -54,9 +54,11 @@ import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.OemDeviceHints
 import io.github.trespssr.vagwine.core.OemFamily
 import io.github.trespssr.vagwine.core.UpdateCheckState
+import io.github.trespssr.vagwine.core.WineMonoManager
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.DiagnosticPreset
+import io.github.trespssr.vagwine.model.FtdiBridgeMode
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
@@ -78,12 +80,16 @@ fun SettingsScreen(
     onSelectWallpaperMode: (WallpaperMode) -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onPickInstallerExe: () -> Unit,
+    onPickExtraInstaller: () -> Unit,
     onPickLoaderExe: () -> Unit,
     onSelectTargetExe: (String) -> Unit,
     onConvertTo32Bit: () -> Unit,
     onCleanupCaches: () -> Unit,
     onResetAppFiles: () -> Unit,
+    onInstallWineMono: () -> Unit,
+    onRemoveWineMono: () -> Unit,
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
+    onSelectFtdiBridgeMode: (FtdiBridgeMode) -> Unit,
     onToggleBuiltInFilePicker: (Boolean) -> Unit,
     onToggleAllowNet: (Boolean) -> Unit,
     onToggleCheckUpdates: (Boolean) -> Unit,
@@ -360,6 +366,13 @@ fun SettingsScreen(
                     Text(stringResource(R.string.step2_install_exe))
                 }
                 OutlinedButton(
+                    onClick = onPickExtraInstaller,
+                    enabled = canEditFiles,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.settings_run_extra_installer))
+                }
+                OutlinedButton(
                     onClick = onPickLoaderExe,
                     enabled = canEditFiles,
                     modifier = Modifier.fillMaxWidth(),
@@ -443,6 +456,33 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_clean_caches))
                 }
 
+                HorizontalDivider()
+
+                Text(
+                    text = stringResource(R.string.settings_mono_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = if (install.hasWineMono) {
+                        stringResource(R.string.settings_mono_installed, WineMonoManager.MONO_VERSION)
+                    } else {
+                        stringResource(R.string.settings_mono_desc)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = if (install.hasWineMono) onRemoveWineMono else onInstallWineMono,
+                    enabled = !session.isBusy && !bootstrapping && !isOperationBusy && (install.hasWineMono || runtimeReady),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (install.hasWineMono) R.string.settings_mono_remove else R.string.settings_mono_install,
+                        ),
+                    )
+                }
+
             }
         }
 
@@ -519,6 +559,29 @@ fun SettingsScreen(
                         }
                         Text(
                             text = stringResource(settings.diagnosticPreset.descriptionRes()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.settings_ftdi_mode_title), style = MaterialTheme.typography.bodyLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            FtdiBridgeMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.ftdiBridgeMode == mode,
+                                    onClick = { onSelectFtdiBridgeMode(mode) },
+                                    label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(settings.ftdiBridgeMode.descriptionRes()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

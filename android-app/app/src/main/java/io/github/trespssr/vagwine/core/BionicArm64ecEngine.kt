@@ -252,6 +252,19 @@ object BionicArm64ecEngine : RuntimeEngine {
         return WineRuntimeUtils.executeProcess(pb, timeoutMs, onProcessStarted, onLog)
     }
 
+    internal fun buildTargetWineArgs(targetName: String, geometryPreset: String): List<String> {
+        val baseCmd = if (targetName.endsWith(".msi", ignoreCase = true)) {
+            listOf("msiexec", "/i", targetName)
+        } else {
+            listOf(targetName)
+        }
+        return if (geometryPreset.isNotBlank()) {
+            listOf("explorer", "/desktop=OBDWine,$geometryPreset") + baseCmd
+        } else {
+            baseCmd
+        }
+    }
+
     override fun launchTargetApp(
         context: Context,
         settings: AppSettings,
@@ -261,6 +274,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         hidSocketPath: String?,
         ftdiBrokerPort: Int?,
         ftdiSessionTokenHex: String?,
+        com1SlavePath: String?,
         installerExeHostPath: String?,
         onProcessStarted: (Process) -> Unit,
         onLog: (String) -> Unit,
@@ -282,14 +296,18 @@ object BionicArm64ecEngine : RuntimeEngine {
             WineRuntimeUtils.cleanupDownloadCache(context, onLog)
         }
         val appDir = BionicRuntimeBootstrapper.resolveVcdsDir(context, settings)
+        val syswow64Dir = File(prefixDir, "drive_c/windows/syswow64")
+        val system32Dir = File(prefixDir, "drive_c/windows/system32")
         WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, onLog)
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(syswow64Dir, onLog)
+        WineRuntimeUtils.restoreOrphanedFtdiBackups(system32Dir, onLog)
         cleanupOrphanTempExeMarker(appDir)
 
         var tempLink: File? = null
         var tempLinkMarker: File? = null
         val swappedDllBackups = mutableListOf<Pair<File, File>>()
         val ftdiOwnerToken = UUID.randomUUID().toString()
-        var dllDirForRestore: File = appDir
+        val stagedDllDirs = linkedSetOf<File>()
         val isInstallerRun = !installerExeHostPath.isNullOrBlank() && File(installerExeHostPath).isFile
         val primaryCandidate = if (!isInstallerRun) {
             BionicRuntimeBootstrapper.resolvePrimaryExe(context, settings)
@@ -373,11 +391,16 @@ object BionicArm64ecEngine : RuntimeEngine {
             BionicRuntimeBootstrapper.extractShims(context, wineDir)
             val targetParent = targetExe.parentFile ?: appDir
             val dllDir = if (!isInstallerRun && isLoader && appDir.isDirectory) appDir else targetParent
-            dllDirForRestore = dllDir
             if (targetParent.canonicalPath != appDir.canonicalPath) {
                 WineRuntimeUtils.restoreOrphanedFtdiBackups(targetParent, onLog)
                 cleanupOrphanTempExeMarker(targetParent)
             }
+            WineSerialPortRegistry.syncCom1Port(
+                prefixDir = prefixDir,
+                slavePath = if (isInstallerRun) null else com1SlavePath,
+                onBeforeWrite = { killWineserver(context, settings) },
+                onLog = onLog,
+            )
             val resolvedLocale = WineLocaleManager.resolveEffectiveLocale(
                 mode = settings.localeMode,
                 appDir = dllDir,
@@ -407,16 +430,16 @@ object BionicArm64ecEngine : RuntimeEngine {
                 startWineserverLinger(context, settings)
             }
 
-            val wineArgs = if (settings.geometryPreset.isNotBlank()) {
-                listOf("explorer", "/desktop=OBDWine,${settings.geometryPreset}", targetExe.name)
-            } else {
-                listOf(targetExe.name)
-            }
+            val wineArgs = buildTargetWineArgs(targetExe.name, settings.geometryPreset)
+            val hasFtdiBroker = !isInstallerRun && ftdiBrokerPort != null && ftdiBrokerPort > 0
+            val rt32Shim = File(wineDir, "vagwine-shims/win32/rt-usb.dll")
+            val rt64Shim = File(wineDir, "vagwine-shims/win64/rtus64.dll")
 
-            if (!isInstallerRun && ftdiBrokerPort != null && ftdiBrokerPort > 0 && dllDir.isDirectory) {
+            if (hasFtdiBroker && dllDir.isDirectory) {
+                stagedDllDirs += dllDir
                 WineRuntimeUtils.stageFtdiDllOverride(
                     dllDir,
-                    File(wineDir, "vagwine-shims/win32/rt-usb.dll"),
+                    rt32Shim,
                     "RT-USB.dll",
                     swappedDllBackups,
                     onLog,
@@ -424,8 +447,42 @@ object BionicArm64ecEngine : RuntimeEngine {
                 )
                 WineRuntimeUtils.stageFtdiDllOverride(
                     dllDir,
-                    File(wineDir, "vagwine-shims/win64/rtus64.dll"),
+                    rt64Shim,
                     "RTUS64.dll",
+                    swappedDllBackups,
+                    onLog,
+                    ownerToken = ftdiOwnerToken,
+                )
+                val existingFtd2xx = WineRuntimeUtils.findCaseInsensitive(dllDir, "ftd2xx.dll")
+                if (existingFtd2xx != null) {
+                    val is64 = PeHeaderParser.parseEntryPage(existingFtd2xx)?.is64Bit == true
+                    WineRuntimeUtils.stageFtdiDllOverride(
+                        dllDir,
+                        if (is64) rt64Shim else rt32Shim,
+                        "ftd2xx.dll",
+                        swappedDllBackups,
+                        onLog,
+                        ownerToken = ftdiOwnerToken,
+                    )
+                }
+            }
+            if (hasFtdiBroker && syswow64Dir.isDirectory) {
+                stagedDllDirs += syswow64Dir
+                WineRuntimeUtils.stageFtdiDllOverride(
+                    syswow64Dir,
+                    rt32Shim,
+                    "ftd2xx.dll",
+                    swappedDllBackups,
+                    onLog,
+                    ownerToken = ftdiOwnerToken,
+                )
+            }
+            if (hasFtdiBroker && system32Dir.isDirectory) {
+                stagedDllDirs += system32Dir
+                WineRuntimeUtils.stageFtdiDllOverride(
+                    system32Dir,
+                    rt64Shim,
+                    "ftd2xx.dll",
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
@@ -450,6 +507,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 hidSocketPath = hidSocketPath,
                 ftdiBrokerPort = ftdiBrokerPort,
                 ftdiSessionTokenHex = ftdiSessionTokenHex,
+                extraOverrides = if (hasFtdiBroker) "winemenubuilder.exe=d;ftd2xx=n" else null,
                 posixLocale = resolvedLocale.posixLocale,
                 onProcessStarted = onProcessStarted,
                 onLog = onLog,
@@ -458,12 +516,14 @@ object BionicArm64ecEngine : RuntimeEngine {
             return DirectLaunchOutcome(rc)
         } finally {
             if (swappedDllBackups.isNotEmpty()) {
-                WineRuntimeUtils.restoreOrphanedFtdiBackups(
-                    dllDirForRestore,
-                    onLog,
-                    isCleanTeardown = true,
-                    ownerToken = ftdiOwnerToken,
-                )
+                for (dir in stagedDllDirs) {
+                    WineRuntimeUtils.restoreOrphanedFtdiBackups(
+                        dir,
+                        onLog,
+                        isCleanTeardown = true,
+                        ownerToken = ftdiOwnerToken,
+                    )
+                }
             }
             tempLink?.let { runCatching { it.delete() } }
             tempLinkMarker?.let { runCatching { it.delete() } }

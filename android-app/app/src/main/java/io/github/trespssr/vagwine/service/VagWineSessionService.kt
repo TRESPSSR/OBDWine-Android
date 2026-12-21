@@ -129,10 +129,12 @@ class VagWineSessionService : Service() {
             ACTION_LAUNCH_INSTALLER -> handleLaunch(
                 installerHostPath = intent.getStringExtra(EXTRA_INSTALLER_PATH),
                 skipUsbPrompt = true,
+                preservePrimary = intent.getBooleanExtra(EXTRA_PRESERVE_PRIMARY, false),
             )
             ACTION_LAUNCH -> handleLaunch(
                 installerHostPath = null,
                 skipUsbPrompt = intent.getBooleanExtra(EXTRA_SKIP_USB_PROMPT, false),
+                preservePrimary = false,
             )
             else -> {
                 if (activeJob?.isActive != true && killJob?.isActive != true) {
@@ -189,7 +191,11 @@ class VagWineSessionService : Service() {
         }
     }
 
-    private fun handleLaunch(installerHostPath: String?, skipUsbPrompt: Boolean) {
+    private fun handleLaunch(
+        installerHostPath: String?,
+        skipUsbPrompt: Boolean,
+        preservePrimary: Boolean = false,
+    ) {
         startForegroundSession("Starting session...")
         val currentJob = activeJob
         if (currentJob?.isActive == true && !isJobFinishing.get()) {
@@ -207,7 +213,7 @@ class VagWineSessionService : Service() {
             pendingKill?.join()
             prevFinishing?.join()
             if (sessionGen.get() != gen) return@launch
-            runNonRootLaunch(gen, settings, installerHostPath, skipUsbPrompt)
+            runNonRootLaunch(gen, settings, installerHostPath, skipUsbPrompt, preservePrimary)
         }
     }
 
@@ -216,6 +222,7 @@ class VagWineSessionService : Service() {
         settings: AppSettings,
         installerHostPath: String?,
         skipUsbPrompt: Boolean,
+        preservePrimary: Boolean = false,
     ) {
         val x11Host = X11HostResolver.resolve()
         var x11Session: X11Session? = null
@@ -251,7 +258,8 @@ class VagWineSessionService : Service() {
 
             if (!installerHostPath.isNullOrBlank()) {
                 val installerFile = File(installerHostPath)
-                if (installerFile.isFile) {
+                val isMsiInstaller = installerFile.name.endsWith(".msi", ignoreCase = true)
+                if (installerFile.isFile && !preservePrimary && !isMsiInstaller) {
                     if (NsisPackageExtractor.isHelperExecutableName(installerFile.name)) {
                         val appDir = engine.appDir(this, settings).apply { mkdirs() }
                         val dst = File(appDir, installerFile.name)
@@ -383,7 +391,7 @@ class VagWineSessionService : Service() {
                             if (!kept) runCatching { hid.stop() }
                         }
                     } else if (isFtdi && !ftdiActive) {
-                        if (CableCatalog.isDirectFtdiD2xx(dev.vendorId, dev.productId)) {
+                        if (CableCatalog.shouldUseFtdiD2xx(dev.vendorId, dev.productId, settings.ftdiBridgeMode)) {
                             val token = ByteArray(16).also { SecureRandom().nextBytes(it) }
                             val broker = FtdiD2xxBroker(token)
                             val port = broker.start(
@@ -476,6 +484,7 @@ class VagWineSessionService : Service() {
                 hidSocketPath = if (hidActive) hidSockPath else null,
                 ftdiBrokerPort = ftdiBrokerPort,
                 ftdiSessionTokenHex = ftdiSessionTokenHex,
+                com1SlavePath = if (ftdiActive) ftdiTransport?.slavePath else null,
                 installerExeHostPath = installerHostPath,
                 onProcessStarted = { activeProcess = it },
                 onLog = { line ->
@@ -487,8 +496,16 @@ class VagWineSessionService : Service() {
                 val afterApps = io.github.trespssr.vagwine.core.WineRuntimeUtils.discoverInstalledApps(winePrefixHost)
                 val newExe = afterApps.firstOrNull { it.absolutePath !in beforeInstalledApps }
                 if (newExe != null) {
-                    recordDetectedTargetExe(newExe)
-                    LogRepository.append("installer", "Detected newly installed app: ${newExe.absolutePath}")
+                    val hasExistingPrimary = BionicRuntimeBootstrapper.resolvePrimaryExe(this, settings) != null
+                    if (preservePrimary && hasExistingPrimary) {
+                        LogRepository.append(
+                            "installer",
+                            "Extra installer completed; kept active app (found ${newExe.name})",
+                        )
+                    } else {
+                        recordDetectedTargetExe(newExe)
+                        LogRepository.append("installer", "Detected newly installed app: ${newExe.absolutePath}")
+                    }
                 }
             }
             activeProcess = null
@@ -959,6 +976,7 @@ class VagWineSessionService : Service() {
         const val ACTION_RUN_PROBE = "io.github.trespssr.vagwine.action.RUN_PROBE"
         const val EXTRA_INSTALLER_PATH = "installer_path"
         const val EXTRA_SKIP_USB_PROMPT = "skip_usb_prompt"
+        const val EXTRA_PRESERVE_PRIMARY = "preserve_primary"
 
         private const val CHANNEL_ID = "vcds_session"
         private const val NOTIFICATION_ID = 4201
@@ -974,11 +992,13 @@ class VagWineSessionService : Service() {
             action: String,
             installerPath: String? = null,
             skipUsbPrompt: Boolean = false,
+            preservePrimary: Boolean = false,
         ) {
             val intent = Intent(context, VagWineSessionService::class.java).apply {
                 this.action = action
                 if (installerPath != null) putExtra(EXTRA_INSTALLER_PATH, installerPath)
                 if (skipUsbPrompt) putExtra(EXTRA_SKIP_USB_PROMPT, true)
+                if (preservePrimary) putExtra(EXTRA_PRESERVE_PRIMARY, true)
             }
             runCatching {
                 context.startForegroundService(intent)

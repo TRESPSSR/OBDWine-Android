@@ -16,6 +16,9 @@ class FtdiProbeTableTest {
             (0x0403 to 0xFA20) to LaunchMode.SERIAL_HELPER,
             (0x0403 to 0xFA30) to LaunchMode.SERIAL_HELPER,
             (0x0403 to 0x6001) to LaunchMode.DIRECT_EXE,
+            (0x0403 to 0x4F50) to LaunchMode.DIRECT_EXE,
+            (0x0403 to 0xCC4D) to LaunchMode.DIRECT_EXE,
+            (0x0403 to 0xCC48) to LaunchMode.DIRECT_EXE,
         )
         for ((vidPid, expectedMode) in expectedIds) {
             val (vid, pid) = vidPid

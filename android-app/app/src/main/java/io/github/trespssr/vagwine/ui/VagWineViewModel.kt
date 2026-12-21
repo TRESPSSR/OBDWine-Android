@@ -22,11 +22,13 @@ import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.UpdateCheckState
 import io.github.trespssr.vagwine.core.WallpaperManager
+import io.github.trespssr.vagwine.core.WineMonoManager
 import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.DiagnosticPreset
+import io.github.trespssr.vagwine.model.FtdiBridgeMode
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
@@ -222,6 +224,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun setAllowNet(enabled: Boolean) = updateSettings { it.copy(allowNet = enabled) }
     fun setLocaleMode(mode: AppLocaleMode) = updateSettings { it.copy(localeMode = mode) }
     fun setDiagnosticPreset(preset: DiagnosticPreset) = updateSettings { it.copy(diagnosticPreset = preset) }
+    fun setFtdiBridgeMode(mode: FtdiBridgeMode) = updateSettings { it.copy(ftdiBridgeMode = mode) }
     fun setUseBuiltInFilePicker(enabled: Boolean) = updateSettings { it.copy(useBuiltInFilePicker = enabled) }
     fun setCheckUpdatesOnStartup(enabled: Boolean) = updateSettings { it.copy(checkUpdatesOnStartup = enabled) }
 
@@ -391,7 +394,11 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun launchInstallerExe(fileUri: Uri) {
+    fun launchInstallerExe(fileUri: Uri) = stageAndLaunchInstaller(fileUri, preservePrimary = false)
+
+    fun launchExtraInstaller(fileUri: Uri) = stageAndLaunchInstaller(fileUri, preservePrimary = true)
+
+    private fun stageAndLaunchInstaller(fileUri: Uri, preservePrimary: Boolean) {
         if (!tryAcquireBusy()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -406,6 +413,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                             context = appContext,
                             action = VagWineSessionService.ACTION_LAUNCH_INSTALLER,
                             installerPath = staged.absolutePath,
+                            preservePrimary = preservePrimary,
                         )
                     } else {
                         VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
@@ -416,6 +424,60 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 }
             } finally {
                 releaseBusy()
+            }
+        }
+    }
+
+    fun installWineMono() {
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Preparing Wine Mono...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                val ok = WineMonoManager.installMono(
+                    context = appContext,
+                    settings = s,
+                    onProgress = { VagWineSessionService.updateBootstrapProgress(it) },
+                    onLog = { LogRepository.append("mono", it) },
+                )
+                if (ok) {
+                    VagWineSessionService.clearErrorIfIdle()
+                    _uiNotices.tryEmit("Wine Mono ${WineMonoManager.MONO_VERSION} installed")
+                } else {
+                    VagWineSessionService.updateStatusError("Wine Mono install failed — check Logs")
+                }
+            } catch (err: Throwable) {
+                LogRepository.append("mono", "Install error: ${err.message}")
+                VagWineSessionService.updateStatusError("Wine Mono install failed — check Logs")
+            } finally {
+                releaseBusy()
+                VagWineSessionService.updateBootstrapProgress(null)
+                VagWineSessionService.refreshStatusNow(appContext, s)
+            }
+        }
+    }
+
+    fun removeWineMono() {
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Removing Wine Mono...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                val ok = WineMonoManager.removeMono(
+                    context = appContext,
+                    settings = s,
+                    onLog = { LogRepository.append("mono", it) },
+                )
+                if (ok) {
+                    VagWineSessionService.clearErrorIfIdle()
+                    _uiNotices.tryEmit("Wine Mono removed")
+                } else {
+                    VagWineSessionService.updateStatusError("Wine Mono removal failed — check Logs")
+                }
+            } finally {
+                releaseBusy()
+                VagWineSessionService.updateBootstrapProgress(null)
+                VagWineSessionService.refreshStatusNow(appContext, s)
             }
         }
     }

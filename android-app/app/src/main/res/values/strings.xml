@@ -254,4 +254,18 @@
     <string name="step2_add_helper_optional">Add launcher (.exe) – optional</string>
     <string name="settings_active_exe_title">Launch executable</string>
     <string name="files_set_launch_app">Use as app</string>
+    <string name="settings_run_extra_installer">Run driver / add-on (.exe / .msi)</string>
+    <string name="picker_title_extra_installer">Choose Driver / Add-on (.exe / .msi)</string>
+    <string name="settings_mono_title">.NET Runtime (Wine Mono)</string>
+    <string name="settings_mono_installed">Installed (Wine Mono %1$s)</string>
+    <string name="settings_mono_desc">Optional (~43 MB download) for Windows apps requiring .NET Framework.</string>
+    <string name="settings_mono_install">Install .NET Runtime</string>
+    <string name="settings_mono_remove">Remove .NET Runtime</string>
+    <string name="settings_ftdi_mode_title">FTDI USB Mode</string>
+    <string name="ftdi_mode_auto_label">Auto</string>
+    <string name="ftdi_mode_auto_desc">Uses D2XX for known direct interfaces and COM1 for standard USB-serial adapters.</string>
+    <string name="ftdi_mode_com_label">COM1 Serial</string>
+    <string name="ftdi_mode_com_desc">Always exposes FTDI adapters as COM1 (1 ms latency).</string>
+    <string name="ftdi_mode_d2xx_label">D2XX Bridge</string>
+    <string name="ftdi_mode_d2xx_desc">Always exposes FTDI adapters via ftd2xx.dll / RT-USB.dll loopback.</string>
 </resources>

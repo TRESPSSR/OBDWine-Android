@@ -6,6 +6,7 @@ import io.github.trespssr.vagwine.core.SixStageProbeRunner
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CableType
+import io.github.trespssr.vagwine.model.FtdiBridgeMode
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.TransportSource
 import io.github.trespssr.vagwine.usb.UsbTransport
@@ -270,6 +271,23 @@ class CableDetectorTest {
         assertFalse(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x1234, 0x5678, hidMode = false))
         assertTrue(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x1234, 0x5678, hidMode = true))
         assertTrue(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x0403, 0xFA24, hidMode = false))
+    }
+
+    @Test
+    fun routesFtdiPidsAcrossAutoComAndD2xxModes() {
+        for (pid in listOf(0x4F50, 0xCC4D, 0xCC48)) {
+            assertNotNull(CableCatalog.lookup(0x0403, pid))
+            assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.AUTO))
+            assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.COM_PORT))
+            assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.D2XX))
+        }
+        // Standard FT232R defaults to COM1 in AUTO, but honors overrides.
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, 0x6001, FtdiBridgeMode.AUTO))
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, 0x6001, FtdiBridgeMode.COM_PORT))
+        assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, 0x6001, FtdiBridgeMode.D2XX))
+        // Non-FTDI serial chipsets always stay on COM1 PTY even in D2XX mode.
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x1A86, 0x7523, FtdiBridgeMode.D2XX))
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x10C4, 0xEA60, FtdiBridgeMode.D2XX))
     }
 
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {

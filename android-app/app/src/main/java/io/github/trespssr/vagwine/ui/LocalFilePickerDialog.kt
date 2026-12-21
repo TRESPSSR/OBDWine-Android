@@ -60,7 +60,8 @@ import java.io.File
 enum class LocalPickerKind(
     val extensions: Set<String>?,
 ) {
-    INSTALLER_EXE(extensions = setOf("exe")),
+    INSTALLER_EXE(extensions = setOf("exe", "msi")),
+    EXTRA_INSTALLER(extensions = setOf("exe", "msi")),
     LOADER_EXE(extensions = setOf("exe", "zip", "7z")),
     RUNTIME_ARCHIVE(extensions = setOf("xz", "tar", "gz", "zst")),
     WALLPAPER_IMAGE(extensions = setOf("jpg", "jpeg", "png", "webp")),
@@ -68,6 +69,7 @@ enum class LocalPickerKind(
 
 private fun LocalPickerKind.titleRes(): Int = when (this) {
     LocalPickerKind.INSTALLER_EXE -> R.string.picker_title_installer
+    LocalPickerKind.EXTRA_INSTALLER -> R.string.picker_title_extra_installer
     LocalPickerKind.LOADER_EXE -> R.string.picker_title_helper
     LocalPickerKind.RUNTIME_ARCHIVE -> R.string.picker_title_archive
     LocalPickerKind.WALLPAPER_IMAGE -> R.string.picker_title_wallpaper

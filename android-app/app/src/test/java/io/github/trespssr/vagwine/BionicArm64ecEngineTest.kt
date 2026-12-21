@@ -63,4 +63,21 @@ class BionicArm64ecEngineTest {
         assertSame(BionicArm64ecEngine, RuntimeEngineRegistry.forSettings(defaults))
         assertSame(BionicArm64ecEngine, RuntimeEngineRegistry.defaultEngine())
     }
+
+    @Test
+    fun `buildTargetWineArgs handles exe and msi with optional virtual desktop`() {
+        assertEquals(listOf("MainMenu.exe"), BionicArm64ecEngine.buildTargetWineArgs("MainMenu.exe", ""))
+        assertEquals(
+            listOf("explorer", "/desktop=OBDWine,1280x720", "MainMenu.exe"),
+            BionicArm64ecEngine.buildTargetWineArgs("MainMenu.exe", "1280x720"),
+        )
+        assertEquals(
+            listOf("msiexec", "/i", "mvci.msi"),
+            BionicArm64ecEngine.buildTargetWineArgs("mvci.msi", ""),
+        )
+        assertEquals(
+            listOf("explorer", "/desktop=OBDWine,1024x768", "msiexec", "/i", "driver.MSI"),
+            BionicArm64ecEngine.buildTargetWineArgs("driver.MSI", "1024x768"),
+        )
+    }
 }

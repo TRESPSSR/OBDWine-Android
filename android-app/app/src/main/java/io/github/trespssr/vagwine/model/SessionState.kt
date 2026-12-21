@@ -40,6 +40,7 @@ data class AppInstallSummary(
     val primaryExeName: String = "",
     val primaryExePath: String = "",
     val installedExePaths: List<String> = emptyList(),
+    val hasWineMono: Boolean = false,
 ) {
     val hasAnyExecutable: Boolean
         get() = hasPrimaryExe || hasBackupExe || hasSerialHelper || hasHidHelper

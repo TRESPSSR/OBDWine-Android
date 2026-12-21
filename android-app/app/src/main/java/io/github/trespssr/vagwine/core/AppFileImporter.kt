@@ -87,7 +87,9 @@ class AppFileImporter {
         onLog: (String) -> Unit,
     ): File? = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(context, fileUri) ?: "VCDS-Installer.exe"
-        val safeName = sanitizeFileName(displayName, "VCDS-Installer.exe")
+        val isMsi = displayName.lowercase(Locale.US).endsWith(".msi")
+        val fallbackName = if (isMsi) "Installer.msi" else "VCDS-Installer.exe"
+        val safeName = sanitizeFileName(displayName, fallbackName)
         val stageDir = File(context.cacheDir, "vcds-installer").apply {
             deleteRecursively()
             mkdirs()

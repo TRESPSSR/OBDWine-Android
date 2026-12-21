@@ -96,7 +96,8 @@ class FtdiPtyUsbTransport {
             serialPort.rts = true
             isFtdiChipset = driver is FtdiSerialDriver
             if (isFtdiChipset) {
-                runCatching { conn.controlTransfer(0x40, 0x09, 2, 1, null, 0, 500) }
+                val ftdiChannel = (serialPort.portNumber + 1).coerceAtLeast(1)
+                runCatching { conn.controlTransfer(0x40, 0x09, 1, ftdiChannel, null, 0, 500) }
             }
 
             val dosdevices = File(winePrefixHostPath, "dosdevices").apply { mkdirs() }
@@ -408,6 +409,9 @@ class FtdiPtyUsbTransport {
             0x0403 to 0x6011,
             0x0403 to 0x6014,
             0x0403 to 0x6015,
+            0x0403 to 0x4F50,
+            0x0403 to 0xCC4D,
+            0x0403 to 0xCC48,
         )
 
         fun matchesCustomFtdiPid(vendorId: Int, productId: Int): Boolean =

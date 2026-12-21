@@ -254,4 +254,18 @@
     <string name="step2_add_helper_optional">Добавить загрузчик (.exe) — необязательно</string>
     <string name="settings_active_exe_title">Запускаемый файл (.exe)</string>
     <string name="files_set_launch_app">Выбрать</string>
+    <string name="settings_run_extra_installer">Запустить драйвер / доп. установщик (.exe / .msi)</string>
+    <string name="picker_title_extra_installer">Выберите драйвер / установщик (.exe / .msi)</string>
+    <string name="settings_mono_title">Среда .NET (Wine Mono)</string>
+    <string name="settings_mono_installed">Установлено (Wine Mono %1$s)</string>
+    <string name="settings_mono_desc">Необязательно (~43 МБ) для программ Windows, которым требуется .NET Framework.</string>
+    <string name="settings_mono_install">Установить .NET</string>
+    <string name="settings_mono_remove">Удалить .NET</string>
+    <string name="settings_ftdi_mode_title">Режим USB FTDI</string>
+    <string name="ftdi_mode_auto_label">Авто</string>
+    <string name="ftdi_mode_auto_desc">Использует D2XX для известных прямых адаптеров и COM1 для обычных USB-UART.</string>
+    <string name="ftdi_mode_com_label">COM1 (Serial)</string>
+    <string name="ftdi_mode_com_desc">Всегда подключать адаптеры FTDI как COM1 (задержка 1 мс).</string>
+    <string name="ftdi_mode_d2xx_label">Мост D2XX</string>
+    <string name="ftdi_mode_d2xx_desc">Всегда подключать адаптеры FTDI через ftd2xx.dll / RT-USB.dll.</string>
 </resources>

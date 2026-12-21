@@ -127,6 +127,17 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         }
     }
 
+    val extraInstallerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingSafKind = null
+            viewModel.launchExtraInstaller(uri)
+        } else {
+            handleSafOpenCancel(LocalPickerKind.EXTRA_INSTALLER)
+        }
+    }
+
     val loaderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -205,6 +216,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
         try {
             when (kind) {
                 LocalPickerKind.INSTALLER_EXE -> installerPicker.launch(arrayOf("*/*"))
+                LocalPickerKind.EXTRA_INSTALLER -> extraInstallerPicker.launch(arrayOf("*/*"))
                 LocalPickerKind.LOADER_EXE -> loaderPicker.launch(arrayOf("*/*"))
                 LocalPickerKind.RUNTIME_ARCHIVE -> tarballPicker.launch(arrayOf("*/*"))
                 LocalPickerKind.WALLPAPER_IMAGE -> wallpaperPicker.launch(arrayOf("image/*"))
@@ -306,12 +318,16 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 },
                 onPickCustomWallpaper = { launchPicker(LocalPickerKind.WALLPAPER_IMAGE) },
                 onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
+                onPickExtraInstaller = { launchPicker(LocalPickerKind.EXTRA_INSTALLER) },
                 onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
                 onSelectTargetExe = viewModel::setCustomTargetExe,
                 onConvertTo32Bit = onSwitch32Bit,
                 onCleanupCaches = viewModel::cleanupStorageCaches,
                 onResetAppFiles = viewModel::cleanInstalledAppFiles,
+                onInstallWineMono = viewModel::installWineMono,
+                onRemoveWineMono = viewModel::removeWineMono,
                 onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
+                onSelectFtdiBridgeMode = viewModel::setFtdiBridgeMode,
                 onToggleBuiltInFilePicker = viewModel::setUseBuiltInFilePicker,
                 onToggleAllowNet = viewModel::setAllowNet,
                 onToggleCheckUpdates = viewModel::setCheckUpdatesOnStartup,
@@ -487,6 +503,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 val uri = Uri.fromFile(file)
                 when (kind) {
                     LocalPickerKind.INSTALLER_EXE -> viewModel.launchInstallerExe(uri)
+                    LocalPickerKind.EXTRA_INSTALLER -> viewModel.launchExtraInstaller(uri)
                     LocalPickerKind.LOADER_EXE -> viewModel.importLoaderFile(uri)
                     LocalPickerKind.RUNTIME_ARCHIVE -> viewModel.importRootfsTarball(uri)
                     LocalPickerKind.WALLPAPER_IMAGE -> viewModel.importCustomWallpaper(uri)

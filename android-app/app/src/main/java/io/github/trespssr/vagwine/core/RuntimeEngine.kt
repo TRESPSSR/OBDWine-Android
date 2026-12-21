@@ -63,6 +63,7 @@ interface RuntimeEngine {
         hidSocketPath: String?,
         ftdiBrokerPort: Int?,
         ftdiSessionTokenHex: String? = null,
+        com1SlavePath: String? = null,
         installerExeHostPath: String?,
         onProcessStarted: (Process) -> Unit,
         onLog: (String) -> Unit,

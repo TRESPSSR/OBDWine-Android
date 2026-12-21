@@ -201,6 +201,7 @@ object BionicRuntimeBootstrapper {
             primaryExeName = (primaryExeFile ?: backupExeFile)?.name ?: "",
             primaryExePath = (primaryExeFile ?: backupExeFile)?.absolutePath ?: "",
             installedExePaths = discoveredApps,
+            hasWineMono = WineMonoManager.isInstalled(context),
         )
     }
 
@@ -311,6 +312,7 @@ object BionicRuntimeBootstrapper {
 
             BionicArm64ecEngine.stopAllProcesses(context, settings)
             atomicSwapRuntimeDir(stagingDir, wDir, onLog)
+            WineMonoManager.linkIntoWineDir(context, wDir, onLog)
 
             onProgress("Preparing Wine prefix...")
             initializeWinePrefix(context, settings, onLog)
@@ -354,6 +356,7 @@ object BionicRuntimeBootstrapper {
             }
             BionicArm64ecEngine.stopAllProcesses(context, settings)
             atomicSwapRuntimeDir(stagingDir, wDir, onLog)
+            WineMonoManager.linkIntoWineDir(context, wDir, onLog)
             initializeWinePrefix(context, settings, onLog)
             onLog("[bionic] Imported Bionic Wine 11.18 runtime from archive")
             true

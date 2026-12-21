@@ -87,7 +87,22 @@ object WineRuntimeUtils {
                 lower.startsWith("vagcom") ||
                 lower.startsWith("vag-com") ||
                 lower.startsWith("forscan") ||
-                lower.startsWith("carport") -> 90
+                lower.startsWith("carport") ||
+                lower == "mainmenu.exe" ||
+                lower == "inpaload.exe" ||
+                lower == "inpa.exe" ||
+                lower == "ncsexper.exe" ||
+                lower == "tool32.exe" ||
+                lower == "op-com.exe" ||
+                lower == "opcom.exe" ||
+                lower == "multiecuscan.exe" ||
+                lower == "freessm.exe" ||
+                lower == "bmwscan140.exe" ||
+                lower == "bmwscanner.exe" ||
+                lower == "ndsii.exe" ||
+                lower == "ndsiii.exe" ||
+                lower == "hds.exe" ||
+                lower == "ecuflash.exe" -> 90
             else -> {
                 if (prefixDriveC != null) {
                     val parentName = file.parentFile?.name?.lowercase(Locale.US).orEmpty()
@@ -119,7 +134,7 @@ object WineRuntimeUtils {
         val found = mutableListOf<File>()
 
         fun walk(dir: File, depth: Int, inProgramFiles: Boolean) {
-            if (depth > 3) return
+            if (depth > 4) return
             val children = dir.listFiles() ?: return
             for (child in children) {
                 if (runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)) continue
