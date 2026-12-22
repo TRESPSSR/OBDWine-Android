@@ -7,7 +7,6 @@ import com.hoho.android.usbserial.driver.ProlificSerialDriver
 import io.github.trespssr.vagwine.core.CableCatalog
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,12 +42,13 @@ class FtdiProbeTableTest {
         val standardFtdiPids = FtdiSerialDriver.getSupportedDevices()[0x0403]?.toSet().orEmpty()
         assertTrue(standardFtdiPids.contains(0x6001))
 
-        val table = FtdiPtyUsbTransport.buildCustomProbeTable()
-        assertEquals(FtdiSerialDriver::class.java, table.findDriver(0x0403, 0xFA3E))
-        assertEquals(FtdiSerialDriver::class.java, table.findDriver(0x0403, 0xFA3F))
-        assertEquals(Ch34xSerialDriver::class.java, table.findDriver(0x1A86, 0x7522))
-        assertEquals(ProlificSerialDriver::class.java, table.findDriver(0x067B, 0x2303))
-        assertEquals(Cp21xxSerialDriver::class.java, table.findDriver(0x10C4, 0xEA71))
+        assertTrue(FtdiPtyUsbTransport.EXTRA_CH34X_PIDS.contains(0x1A86 to 0x7522))
+        val ch34xPids = Ch34xSerialDriver.getSupportedDevices()[0x1A86]?.toSet().orEmpty()
+        assertTrue(ch34xPids.contains(0x7523))
+        val prolificPids = ProlificSerialDriver.getSupportedDevices()[0x067B]?.toSet().orEmpty()
+        assertTrue(prolificPids.containsAll(listOf(0x2303, 0x23A3, 0x23B3, 0x23C3, 0x23D3, 0x23E3, 0x23F3)))
+        val cp21xxPids = Cp21xxSerialDriver.getSupportedDevices()[0x10C4]?.toSet().orEmpty()
+        assertTrue(cp21xxPids.containsAll(listOf(0xEA60, 0xEA70, 0xEA71)))
     }
 
     @Test

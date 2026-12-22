@@ -8,11 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Wildcard FTDI `0403:*` USB detection & Car2diag PIDs:** Replaced per-PID FTDI entries in `device_filter.xml` with `<usb-device vendor-id="1027" />` (without widening to generic HID/CDC classes) and added generic FTDI bulk-interface fallback in `AndroidUsbManagerTransport` and `VagWineSessionService` so custom FTDI EEPROM adapters prompt for USB permission and connect automatically. Added explicit catalog entries for Car2diag HEX-USB (`0403:FA3E`, `0403:FA3F`) and Ross-Tech (`0403:FA21`, `0403:FA22`, `0403:FA26`), and widened automatic D2XX routing to `0x0403:0xFA20..0xFA3F` (excluding HID `FA2E`/`FA2F`).
+- **Auto-shimming of vendor-renamed FTDI D2XX DLLs:** Added PE32/PE32+ export-table inspection (`PeHeaderParser.inspectFtdiD2xxDll`) so pure FTDI D2XX libraries renamed by vendors (such as Car2diag `vdusb.dll` / `vdusb64.dll` and `ftd2xx64.dll`) are detected and backed up/shimmed automatically in the app folder (and when already present in `syswow64`/`system32`), while hybrid or non-FTDI DLLs with non-`FT_*` exports are skipped.
 - **Extended non-FTDI USB-serial adapters:** Added WCH `CH340K` / `CH343` (`1A86:7522`, `55D3`), Silicon Labs `CP2108` (`10C4:EA71`), Prolific `PL2303` family (`067B:2303`, `23A3`–`23F3`), and `STM32 Virtual COM Port` (`0483:5740`) to `device_filter.xml` and `CableCatalog` (all kept off the D2XX broker and filtered against non-diagnostic USB classes).
 
 ### Fixed
 - **Stage 6 USB probe mode consistency:** Updated `SixStageProbeRunner` to respect **Settings -> Advanced -> FTDI USB Mode** (`CableCatalog.shouldUseFtdiD2xx`) instead of hardcoding `isDirectFtdiD2xx`.
-- **Tests & version:** Expanded `CableDetectorTest` and `FtdiProbeTableTest`; bumped `versionCode = 20` (`0.3.0-beta.2`).
+- **64-bit `ftd2xx.dll` bitness detection & `ProbeTable` registration:** Added `PeHeaderParser.isPe64Bit` (handling `IMAGE_FILE_DLL` images, which `parseEntryPage` rejects), fixed `FtdiPtyUsbTransport.buildCustomProbeTable()` to call `addProduct` directly instead of invalid `findDriver(Int, Int)`, and made `FtdiProbeTableTest` JVM-safe without Android `Pair` stubs.
+- **Tests & version:** Expanded `CableDetectorTest`, `FtdiProbeTableTest`, and `PeHeaderParserTest`; bumped `versionCode = 20` (`0.3.0-beta.2`).
 
 ## [0.3.0-beta.1] - 2026-12-21
 

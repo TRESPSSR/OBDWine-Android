@@ -420,6 +420,10 @@ class FtdiPtyUsbTransport {
             0x0403 to 0xCC48,
         )
 
+        val EXTRA_CH34X_PIDS: List<Pair<Int, Int>> = listOf(
+            0x1A86 to 0x7522, // CH340K
+        )
+
         fun matchesCustomFtdiPid(vendorId: Int, productId: Int): Boolean =
             FTDI_PIDS.any { it.first == vendorId && it.second == productId }
 
@@ -427,8 +431,8 @@ class FtdiPtyUsbTransport {
             for ((vid, pid) in FTDI_PIDS) {
                 addProduct(vid, pid, FtdiSerialDriver::class.java)
             }
-            if (findDriver(0x1A86, 0x7522) == null) {
-                addProduct(0x1A86, 0x7522, Ch34xSerialDriver::class.java)
+            for ((vid, pid) in EXTRA_CH34X_PIDS) {
+                addProduct(vid, pid, Ch34xSerialDriver::class.java)
             }
         }
     }

@@ -2,8 +2,10 @@ package io.github.trespssr.vagwine
 
 import io.github.trespssr.vagwine.core.PeHeaderParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PeHeaderParserTest {
@@ -50,6 +52,127 @@ class PeHeaderParserTest {
         assertNull(PeHeaderParser.parseEntryPage(ByteArray(32)))
         val bad = ByteArray(256)
         assertNull(PeHeaderParser.parseEntryPage(bad))
+    }
+
+    @Test
+    fun detectsPeBitnessForBothExesAndDlls() {
+        assertEquals(false, PeHeaderParser.isPe64Bit(buildSyntheticPe(0x10B, 0x10000000L, 0x1000L, characteristics = 0x2002)))
+        assertEquals(true, PeHeaderParser.isPe64Bit(buildSyntheticPe(0x20B, 0x180000000L, 0x1000L, characteristics = 0x2002)))
+        assertEquals(false, PeHeaderParser.isPe64Bit(buildSyntheticPe(0x10B, 0x400000L, 0x1000L, characteristics = 0x0002)))
+        assertEquals(true, PeHeaderParser.isPe64Bit(buildSyntheticPe(0x20B, 0x140000000L, 0x1000L, characteristics = 0x0002)))
+        assertNull(PeHeaderParser.isPe64Bit(buildSyntheticPe(0x10B, 0x400000L, 0x1000L, machine = 0x01C4, characteristics = 0x2002)))
+        assertNull(PeHeaderParser.isPe64Bit(ByteArray(32)))
+    }
+
+    @Test
+    fun detectsPureFtdiD2xxDllExportsFor32And64Bit() {
+        val pureExports = listOf("FT_Open", "FT_Close", "FT_Read", "FT_Write", "FT_ListDevices", "FT_GetLibraryVersion")
+        val dll32 = buildSyntheticPeDllWithExports(0x10B, pureExports)
+        val res32 = PeHeaderParser.inspectFtdiD2xxDll(dll32)
+        assertNotNull(res32)
+        assertFalse(res32!!.is64Bit)
+        assertTrue(res32.isPureFtdiD2xx)
+        assertTrue(res32.hasCoreFtdiExports)
+        assertEquals(6, res32.exportCount)
+        assertTrue(res32.nonFtdiSample.isEmpty())
+
+        val dll64 = buildSyntheticPeDllWithExports(0x20B, pureExports)
+        val res64 = PeHeaderParser.inspectFtdiD2xxDll(dll64)
+        assertNotNull(res64)
+        assertTrue(res64!!.is64Bit)
+        assertTrue(res64.isPureFtdiD2xx)
+    }
+
+    @Test
+    fun rejectsHybridNonFtdiAndExeOrTruncatedImages() {
+        val hybridExports = listOf("FT_Open", "FT_Close", "FT_Read", "FT_Write", "FT_ListDevices", "Car2Diag_Init")
+        val hybrid = PeHeaderParser.inspectFtdiD2xxDll(buildSyntheticPeDllWithExports(0x10B, hybridExports))
+        assertNotNull(hybrid)
+        assertFalse(hybrid!!.isPureFtdiD2xx)
+        assertTrue(hybrid.hasCoreFtdiExports)
+        assertEquals(listOf("Car2Diag_Init"), hybrid.nonFtdiSample)
+
+        val unrelatedExports = listOf("Alpha", "Beta", "Gamma", "Delta", "Epsilon")
+        val unrelated = PeHeaderParser.inspectFtdiD2xxDll(buildSyntheticPeDllWithExports(0x10B, unrelatedExports))
+        assertNotNull(unrelated)
+        assertFalse(unrelated!!.isPureFtdiD2xx)
+        assertFalse(unrelated.hasCoreFtdiExports)
+
+        val exeExports = listOf("FT_Open", "FT_Close", "FT_Read", "FT_Write", "FT_ListDevices")
+        assertNull(PeHeaderParser.inspectFtdiD2xxDll(buildSyntheticPeDllWithExports(0x10B, exeExports, characteristics = 0x0002)))
+        assertNull(PeHeaderParser.inspectFtdiD2xxDll(ByteArray(64)))
+        assertNull(PeHeaderParser.inspectFtdiD2xxDll(ByteArray(512)))
+    }
+
+    private fun buildSyntheticPeDllWithExports(
+        magic: Int,
+        exports: List<String>,
+        characteristics: Int = 0x2002,
+    ): ByteArray {
+        val buf = ByteArray(2048)
+        val is64 = magic == 0x20B
+        val machine = if (is64) 0x8664 else 0x014C
+        val sizeOfOpt = if (is64) 240 else 224
+        val peOff = 0x80
+        val optOff = peOff + 24
+        val secOff = optOff + sizeOfOpt
+        val edataRva = 0x2000L
+        val edataRaw = 0x400
+        val edataSize = 0x400L
+
+        buf[0] = 0x4D
+        buf[1] = 0x5A
+        writeU32(buf, 60, peOff.toLong())
+        buf[peOff] = 'P'.code.toByte()
+        buf[peOff + 1] = 'E'.code.toByte()
+        writeU16(buf, peOff + 4, machine)
+        writeU16(buf, peOff + 6, 1) // NumberOfSections
+        writeU16(buf, peOff + 20, sizeOfOpt)
+        writeU16(buf, peOff + 22, characteristics)
+
+        writeU16(buf, optOff, magic)
+        writeU32(buf, optOff + 16, 0x1000L)
+        if (is64) {
+            writeU64(buf, optOff + 24, 0x180000000L)
+            writeU32(buf, optOff + 108, 16L)
+            writeU32(buf, optOff + 112, edataRva)
+            writeU32(buf, optOff + 116, edataSize)
+        } else {
+            writeU32(buf, optOff + 28, 0x10000000L)
+            writeU32(buf, optOff + 92, 16L)
+            writeU32(buf, optOff + 96, edataRva)
+            writeU32(buf, optOff + 100, edataSize)
+        }
+
+        // Section header: .edata
+        ".edata".toByteArray(Charsets.US_ASCII).copyInto(buf, secOff)
+        writeU32(buf, secOff + 8, edataSize)
+        writeU32(buf, secOff + 12, edataRva)
+        writeU32(buf, secOff + 16, edataSize)
+        writeU32(buf, secOff + 20, edataRaw.toLong())
+
+        // IMAGE_EXPORT_DIRECTORY at edataRaw
+        val namesTableRaw = edataRaw + 0x40
+        val namesTableRva = edataRva + 0x40L
+        writeU32(buf, edataRaw + 20, exports.size.toLong())
+        writeU32(buf, edataRaw + 24, exports.size.toLong())
+        writeU32(buf, edataRaw + 32, namesTableRva)
+
+        var strRaw = namesTableRaw + exports.size * 4
+        for ((idx, name) in exports.withIndex()) {
+            val strRva = edataRva + (strRaw - edataRaw).toLong()
+            writeU32(buf, namesTableRaw + idx * 4, strRva)
+            val ascii = name.toByteArray(Charsets.US_ASCII)
+            ascii.copyInto(buf, strRaw)
+            buf[strRaw + ascii.size] = 0
+            strRaw += ascii.size + 1
+        }
+        return buf
+    }
+
+    private fun writeU16(buf: ByteArray, off: Int, value: Int) {
+        buf[off] = (value and 0xFF).toByte()
+        buf[off + 1] = ((value ushr 8) and 0xFF).toByte()
     }
 
     private fun buildSyntheticPe(

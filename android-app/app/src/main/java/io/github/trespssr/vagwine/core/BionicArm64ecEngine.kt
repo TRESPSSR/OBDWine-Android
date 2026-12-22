@@ -455,7 +455,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 )
                 val existingFtd2xx = WineRuntimeUtils.findCaseInsensitive(dllDir, "ftd2xx.dll")
                 if (existingFtd2xx != null) {
-                    val is64 = PeHeaderParser.parseEntryPage(existingFtd2xx)?.is64Bit == true
+                    val is64 = PeHeaderParser.isPe64Bit(existingFtd2xx) == true
                     WineRuntimeUtils.stageFtdiDllOverride(
                         dllDir,
                         if (is64) rt64Shim else rt32Shim,
@@ -465,7 +465,37 @@ object BionicArm64ecEngine : RuntimeEngine {
                         ownerToken = ftdiOwnerToken,
                     )
                 }
+                val standardFtdiNames = setOf("rt-usb.dll", "rtus64.dll", "ftd2xx.dll")
+                val customDllCandidates = dllDir.listFiles()
+                    ?.filter {
+                        it.isFile &&
+                            it.name.endsWith(".dll", ignoreCase = true) &&
+                            it.name.lowercase(Locale.US) !in standardFtdiNames
+                    }
+                    ?.sortedBy { it.name.lowercase(Locale.US) }
+                    .orEmpty()
+                for (dll in customDllCandidates) {
+                    val inspection = PeHeaderParser.inspectFtdiD2xxDll(dll) ?: continue
+                    if (inspection.isPureFtdiD2xx) {
+                        onLog(
+                            "[usb] Detected custom FTDI D2XX DLL: ${dll.name} (${if (inspection.is64Bit) "64-bit" else "32-bit"}, ${inspection.exportCount} FT_* exports)",
+                        )
+                        WineRuntimeUtils.stageFtdiDllOverride(
+                            dllDir,
+                            if (inspection.is64Bit) rt64Shim else rt32Shim,
+                            dll.name,
+                            swappedDllBackups,
+                            onLog,
+                            ownerToken = ftdiOwnerToken,
+                        )
+                    } else if (inspection.hasCoreFtdiExports) {
+                        onLog(
+                            "[usb] Skipping hybrid FTDI DLL ${dll.name} (non-FT_* exports: ${inspection.nonFtdiSample.joinToString(",")})",
+                        )
+                    }
+                }
             }
+            val extraSystemFtdiNames = listOf("vdusb.dll", "vdusb64.dll", "ftd2xx64.dll")
             if (hasFtdiBroker && syswow64Dir.isDirectory) {
                 stagedDllDirs += syswow64Dir
                 WineRuntimeUtils.stageFtdiDllOverride(
@@ -475,6 +505,15 @@ object BionicArm64ecEngine : RuntimeEngine {
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
+                )
+                stageExistingCustomFtdiDlls(
+                    syswow64Dir,
+                    extraSystemFtdiNames,
+                    rt32Shim,
+                    rt64Shim,
+                    swappedDllBackups,
+                    ftdiOwnerToken,
+                    onLog,
                 )
             }
             if (hasFtdiBroker && system32Dir.isDirectory) {
@@ -486,6 +525,15 @@ object BionicArm64ecEngine : RuntimeEngine {
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
+                )
+                stageExistingCustomFtdiDlls(
+                    system32Dir,
+                    extraSystemFtdiNames,
+                    rt32Shim,
+                    rt64Shim,
+                    swappedDllBackups,
+                    ftdiOwnerToken,
+                    onLog,
                 )
             }
 
@@ -633,5 +681,37 @@ object BionicArm64ecEngine : RuntimeEngine {
             }
         }
         return killed
+    }
+
+    private fun stageExistingCustomFtdiDlls(
+        dir: File,
+        names: List<String>,
+        rt32Shim: File,
+        rt64Shim: File,
+        swappedDllBackups: MutableList<Pair<File, File>>,
+        ftdiOwnerToken: String?,
+        onLog: (String) -> Unit,
+    ) {
+        for (name in names) {
+            val found = WineRuntimeUtils.findCaseInsensitive(dir, name) ?: continue
+            val inspection = PeHeaderParser.inspectFtdiD2xxDll(found) ?: continue
+            if (inspection.isPureFtdiD2xx) {
+                onLog(
+                    "[usb] Detected custom FTDI D2XX DLL: ${found.name} (${if (inspection.is64Bit) "64-bit" else "32-bit"}, ${inspection.exportCount} FT_* exports)",
+                )
+                WineRuntimeUtils.stageFtdiDllOverride(
+                    dir,
+                    if (inspection.is64Bit) rt64Shim else rt32Shim,
+                    found.name,
+                    swappedDllBackups,
+                    onLog,
+                    ownerToken = ftdiOwnerToken,
+                )
+            } else if (inspection.hasCoreFtdiExports) {
+                onLog(
+                    "[usb] Skipping hybrid FTDI DLL ${found.name} (non-FT_* exports: ${inspection.nonFtdiSample.joinToString(",")})",
+                )
+            }
+        }
     }
 }
