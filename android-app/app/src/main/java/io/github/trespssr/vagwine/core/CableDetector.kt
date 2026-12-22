@@ -65,10 +65,35 @@ object CableCatalog {
             mode = LaunchMode.SERIAL_HELPER,
             defaultName = "FTDI Serial Interface (FA25)",
         ),
+        (0x0403 to 0xFA21) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "FTDI Diagnostic Interface (FA21)",
+        ),
+        (0x0403 to 0xFA22) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "FTDI Diagnostic Interface (FA22)",
+        ),
+        (0x0403 to 0xFA26) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "FTDI Diagnostic Interface (FA26)",
+        ),
         (0x0403 to 0xFA30) to CableSpec(
             type = CableType.FTDI_SERIAL,
             mode = LaunchMode.SERIAL_HELPER,
             defaultName = "FTDI Serial Interface (FA30)",
+        ),
+        (0x0403 to 0xFA3E) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "FTDI Diagnostic Interface (FA3E)",
+        ),
+        (0x0403 to 0xFA3F) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "FTDI Diagnostic Interface (FA3F)",
         ),
         (0x0403 to 0x6001) to CableSpec(
             type = CableType.FTDI_SERIAL,
@@ -115,10 +140,20 @@ object CableCatalog {
             mode = LaunchMode.DIRECT_EXE,
             defaultName = "WCH CH340 KKL Serial",
         ),
+        (0x1A86 to 0x7522) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "WCH CH340K Serial",
+        ),
         (0x1A86 to 0x5523) to CableSpec(
             type = CableType.FTDI_SERIAL,
             mode = LaunchMode.DIRECT_EXE,
             defaultName = "WCH CH341 Serial",
+        ),
+        (0x1A86 to 0x55D3) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "WCH CH343 Serial",
         ),
         (0x1A86 to 0x55D4) to CableSpec(
             type = CableType.FTDI_SERIAL,
@@ -135,15 +170,63 @@ object CableCatalog {
             mode = LaunchMode.DIRECT_EXE,
             defaultName = "Silicon Labs CP2105 Serial",
         ),
+        (0x10C4 to 0xEA71) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Silicon Labs CP2108 Serial",
+        ),
+        (0x067B to 0x2303) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Prolific PL2303 Serial",
+        ),
+        (0x067B to 0x23A3) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Prolific PL2303GC Serial",
+        ),
+        (0x067B to 0x23B3) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Prolific PL2303GB Serial",
+        ),
+        (0x067B to 0x23C3) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Prolific PL2303GT Serial",
+        ),
+        (0x067B to 0x23D3) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Prolific PL2303GL Serial",
+        ),
+        (0x067B to 0x23E3) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Prolific PL2303GE Serial",
+        ),
+        (0x067B to 0x23F3) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "Prolific PL2303GS Serial",
+        ),
+        (0x0483 to 0x5740) to CableSpec(
+            type = CableType.FTDI_SERIAL,
+            mode = LaunchMode.DIRECT_EXE,
+            defaultName = "STM32 Virtual COM Port",
+        ),
     )
 
     fun lookup(vendorId: Int, productId: Int): CableSpec? = knownSpecs[vendorId to productId]
 
-    fun isDirectFtdiD2xx(vendorId: Int, productId: Int): Boolean =
-        vendorId == 0x0403 && productId in setOf(0xFA20, 0xFA23, 0xFA24, 0xFA25, 0xFA30, 0x4F50, 0xCC4D, 0xCC48)
+    fun isDirectFtdiD2xx(vendorId: Int, productId: Int): Boolean {
+        if (vendorId != 0x0403) return false
+        if (productId == 0xFA2E || productId == 0xFA2F) return false
+        return productId in 0xFA20..0xFA3F || productId in setOf(0x4F50, 0xCC4D, 0xCC48)
+    }
 
     fun shouldUseFtdiD2xx(vendorId: Int, productId: Int, mode: FtdiBridgeMode): Boolean {
-        if (vendorId != 0x0403) return false
+        if (vendorId != 0x0403 || productId == 0xFA2E || productId == 0xFA2F) return false
         return when (mode) {
             FtdiBridgeMode.D2XX -> true
             FtdiBridgeMode.COM_PORT -> false
@@ -171,7 +254,7 @@ class CableDetector(
             detectedCables: List<CableInfo>,
         ): LaunchMode {
             if (selectedMode != LaunchMode.AUTO) return selectedMode
-            val knownCables = detectedCables.filter { CableCatalog.lookup(it.vendorId, it.productId) != null }
+            val knownCables = detectedCables.filter { CableCatalog.lookup(it.vendorId, it.productId) != null || it.vendorId == 0x0403 }
             val pool = knownCables.ifEmpty { detectedCables }
             val preferred = pool.firstOrNull { it.cableType == CableType.STM32_HID }
                 ?: pool.firstOrNull { it.cableType == CableType.FTDI_SERIAL }

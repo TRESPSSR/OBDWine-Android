@@ -1,35 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- FTDI USB-Serial adapters (vendor-id="1027" == 0x0403) -->
-    <usb-device vendor-id="1027" product-id="64036" /> <!-- 0x0403:0xFA24 -->
-    <usb-device vendor-id="1027" product-id="64032" /> <!-- 0x0403:0xFA20 -->
-    <usb-device vendor-id="1027" product-id="64035" /> <!-- 0x0403:0xFA23 -->
-    <usb-device vendor-id="1027" product-id="64037" /> <!-- 0x0403:0xFA25 -->
-    <usb-device vendor-id="1027" product-id="64048" /> <!-- 0x0403:0xFA30 -->
-    <usb-device vendor-id="1027" product-id="64046" /> <!-- 0x0403:0xFA2E -->
-    <usb-device vendor-id="1027" product-id="64047" /> <!-- 0x0403:0xFA2F -->
-    <usb-device vendor-id="1027" product-id="24577" /> <!-- 0x0403:0x6001 -->
+    <!-- FTDI USB-to-serial / D2XX adapters (vendor-id="1027" == 0x0403).
+         Covers Ross-Tech FA20..FA30, Car2diag FA3E/FA3F, HID FA2E/FA2F, standard
+         6001/6010/6011/6014/6015, OP-COM 4F50, OpenPort CC4D/CC48, and custom FTDI PIDs. -->
+    <usb-device vendor-id="1027" />
 
-    <!-- STM32 USB-HID adapters (vendor-id="1155" == 0x0483) -->
+    <!-- STM32 USB-HID & Virtual COM adapters (vendor-id="1155" == 0x0483) -->
     <usb-device vendor-id="1155" product-id="41163" /> <!-- 0x0483:0xA0CB -->
     <usb-device vendor-id="1155" product-id="40975" /> <!-- 0x0483:0xA00F -->
     <usb-device vendor-id="1155" product-id="22352" /> <!-- 0x0483:0x5750 -->
+    <usb-device vendor-id="1155" product-id="22336" /> <!-- 0x0483:0x5740 STM32 Virtual COM Port (CDC-ACM) -->
 
-    <!-- Standard FTDI VCP adapters (0x0403) -->
-    <usb-device vendor-id="1027" product-id="24592" /> <!-- 0x0403:0x6010 FT2232 -->
-    <usb-device vendor-id="1027" product-id="24593" /> <!-- 0x0403:0x6011 FT4232H -->
-    <usb-device vendor-id="1027" product-id="24596" /> <!-- 0x0403:0x6014 FT232H -->
-    <usb-device vendor-id="1027" product-id="24597" /> <!-- 0x0403:0x6015 FT231X -->
-    <usb-device vendor-id="1027" product-id="20304" /> <!-- 0x0403:0x4F50 OP-COM USB V2 -->
-    <usb-device vendor-id="1027" product-id="52301" /> <!-- 0x0403:0xCC4D OpenPort 2.0 J2534 -->
-    <usb-device vendor-id="1027" product-id="52296" /> <!-- 0x0403:0xCC48 OpenPort 1.3 -->
-
-    <!-- WCH CH340/CH341/CH9102 KKL serial adapters (0x1A86) -->
+    <!-- WCH CH340/CH341/CH343/CH9102 serial adapters (0x1A86) -->
     <usb-device vendor-id="6790" product-id="29987" /> <!-- 0x1A86:0x7523 CH340 -->
+    <usb-device vendor-id="6790" product-id="29986" /> <!-- 0x1A86:0x7522 CH340K -->
     <usb-device vendor-id="6790" product-id="21795" /> <!-- 0x1A86:0x5523 CH341 -->
+    <usb-device vendor-id="6790" product-id="21971" /> <!-- 0x1A86:0x55D3 CH343 -->
     <usb-device vendor-id="6790" product-id="21972" /> <!-- 0x1A86:0x55D4 CH9102 -->
 
     <!-- Silicon Labs CP210x serial adapters (0x10C4) -->
     <usb-device vendor-id="4292" product-id="60000" /> <!-- 0x10C4:0xEA60 CP2102/CP2104 -->
     <usb-device vendor-id="4292" product-id="60016" /> <!-- 0x10C4:0xEA70 CP2105 -->
+    <usb-device vendor-id="4292" product-id="60017" /> <!-- 0x10C4:0xEA71 CP2108 -->
+
+    <!-- Prolific PL2303 serial adapters (0x067B) -->
+    <usb-device vendor-id="1659" product-id="8963" /> <!-- 0x067B:0x2303 PL2303 -->
+    <usb-device vendor-id="1659" product-id="9123" /> <!-- 0x067B:0x23A3 PL2303GC -->
+    <usb-device vendor-id="1659" product-id="9139" /> <!-- 0x067B:0x23B3 PL2303GB -->
+    <usb-device vendor-id="1659" product-id="9155" /> <!-- 0x067B:0x23C3 PL2303GT -->
+    <usb-device vendor-id="1659" product-id="9171" /> <!-- 0x067B:0x23D3 PL2303GL -->
+    <usb-device vendor-id="1659" product-id="9187" /> <!-- 0x067B:0x23E3 PL2303GE -->
+    <usb-device vendor-id="1659" product-id="9203" /> <!-- 0x067B:0x23F3 PL2303GS -->
 </resources>

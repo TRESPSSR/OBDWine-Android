@@ -182,7 +182,7 @@ object SixStageProbeRunner {
             val ftdiCable = cables.firstOrNull { it.cableType == CableType.FTDI_SERIAL }
             val ftdiDev = ftdiCable?.let { androidUsb.findDeviceForCable(it) }
             if (ftdiDev != null && androidUsb.hasPermission(ftdiDev)) {
-                if (CableCatalog.isDirectFtdiD2xx(ftdiDev.vendorId, ftdiDev.productId)) {
+                if (CableCatalog.shouldUseFtdiD2xx(ftdiDev.vendorId, ftdiDev.productId, settings.ftdiBridgeMode)) {
                     val port = ftdiD2xx.start(context, ftdiDev, settings.diagnosticPreset, onLog = onLog)
                     val info = ftdiD2xx.descriptorInfo()
                     val ee0 = ftdiD2xx.readEepromWord(0)

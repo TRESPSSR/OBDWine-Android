@@ -6,6 +6,7 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.SystemClock
 import android.system.Os
+import com.hoho.android.usbserial.driver.Ch34xSerialDriver
 import com.hoho.android.usbserial.driver.FtdiSerialDriver
 import com.hoho.android.usbserial.driver.ProbeTable
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -401,9 +402,14 @@ class FtdiPtyUsbTransport {
         val FTDI_PIDS: List<Pair<Int, Int>> = listOf(
             0x0403 to 0xFA24,
             0x0403 to 0xFA20,
+            0x0403 to 0xFA21,
+            0x0403 to 0xFA22,
             0x0403 to 0xFA23,
             0x0403 to 0xFA25,
+            0x0403 to 0xFA26,
             0x0403 to 0xFA30,
+            0x0403 to 0xFA3E,
+            0x0403 to 0xFA3F,
             0x0403 to 0x6001,
             0x0403 to 0x6010,
             0x0403 to 0x6011,
@@ -420,6 +426,9 @@ class FtdiPtyUsbTransport {
         fun buildCustomProbeTable(): ProbeTable = UsbSerialProber.getDefaultProbeTable().apply {
             for ((vid, pid) in FTDI_PIDS) {
                 addProduct(vid, pid, FtdiSerialDriver::class.java)
+            }
+            if (findDriver(0x1A86, 0x7522) == null) {
+                addProduct(0x1A86, 0x7522, Ch34xSerialDriver::class.java)
             }
         }
     }

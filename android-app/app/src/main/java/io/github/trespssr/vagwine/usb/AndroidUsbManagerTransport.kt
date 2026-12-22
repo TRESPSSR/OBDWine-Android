@@ -25,11 +25,17 @@ class AndroidUsbManagerTransport(
         return findMatchingUsbDevices().mapNotNull { device ->
             val spec = CableCatalog.lookup(device.vendorId, device.productId)
             val hidMode = isHidDevice(device, spec)
-            if (!shouldIncludeUsbDevice(device.vendorId, device.productId, hidMode)) return@mapNotNull null
-            val cableType = if (hidMode) CableType.STM32_HID else spec!!.type
+            val genericFtdi = isGenericFtdiDevice(device, spec)
+            if (!shouldIncludeUsbDevice(device.vendorId, device.productId, hidMode, genericFtdi)) return@mapNotNull null
+            val cableType = when {
+                hidMode -> CableType.STM32_HID
+                genericFtdi -> CableType.FTDI_SERIAL
+                else -> spec!!.type
+            }
             val recommendedMode = when {
                 spec != null && hidMode && spec.type != CableType.STM32_HID -> LaunchMode.HID_HELPER
                 spec != null -> spec.mode
+                genericFtdi -> LaunchMode.DIRECT_EXE
                 else -> LaunchMode.HID_HELPER
             }
 
@@ -38,7 +44,11 @@ class AndroidUsbManagerTransport(
                 productId = device.productId,
                 productName = runCatching { device.productName }.getOrNull()?.takeIf { it.isNotBlank() }
                     ?: spec?.defaultName
-                    ?: "USB HID Interface",
+                    ?: if (genericFtdi) {
+                        "FTDI USB Interface (%04X)".format(device.productId)
+                    } else {
+                        "USB HID Interface"
+                    },
                 cableType = cableType,
                 transportSource = TransportSource.USB_MANAGER,
                 recommendedMode = recommendedMode,
@@ -55,15 +65,22 @@ class AndroidUsbManagerTransport(
     fun findMatchingUsbDevices(): List<UsbDevice> {
         val manager = usbManager ?: return emptyList()
         val allDevices = manager.deviceList.values
-        val knownDevices = allDevices.filter { dev ->
-            val spec = CableCatalog.lookup(dev.vendorId, dev.productId) ?: return@filter false
-            // Don't emit catalog STM32_HID devices that are currently in non-HID mode.
-            spec.type != CableType.STM32_HID || isHidDevice(dev, spec)
+        val primaryDevices = allDevices.filter { dev ->
+            val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
+            if (spec != null) {
+                // Don't emit catalog STM32_HID devices that are currently in non-HID mode.
+                spec.type != CableType.STM32_HID || isHidDevice(dev, spec)
+            } else {
+                isGenericFtdiDevice(dev, null)
+            }
         }
-        if (knownDevices.isNotEmpty()) {
-            // When any known diagnostic cable is present, never probe unknown generic HID peripherals
+        if (primaryDevices.isNotEmpty()) {
+            // When any known diagnostic cable or FTDI interface is present, never probe unknown generic HID peripherals
             // (protects Android car head-unit USB touchscreens and steering-wheel CANBUS controllers).
-            return knownDevices.sortedBy { it.deviceId }
+            return primaryDevices.sortedWith(
+                compareByDescending<UsbDevice> { CableCatalog.lookup(it.vendorId, it.productId) != null }
+                    .thenBy { it.deviceId },
+            )
         }
         return allDevices
             .filter { device ->
@@ -88,11 +105,32 @@ class AndroidUsbManagerTransport(
     }
 
     companion object {
-        internal fun shouldIncludeUsbDevice(vendorId: Int, productId: Int, hidMode: Boolean): Boolean {
+        internal fun shouldIncludeUsbDevice(
+            vendorId: Int,
+            productId: Int,
+            hidMode: Boolean,
+            genericFtdi: Boolean = false,
+        ): Boolean {
             val spec = CableCatalog.lookup(vendorId, productId)
             if (spec?.type == CableType.STM32_HID && !hidMode) return false
-            if (spec == null && !hidMode) return false
+            if (spec == null && !hidMode && !genericFtdi) return false
             return true
+        }
+
+        private fun hasExcludedNonDiagnosticClass(device: UsbDevice): Boolean {
+            for (i in 0 until device.interfaceCount) {
+                val cls = device.getInterface(i).interfaceClass
+                // Ignore composite hubs, audio DACs/headsets, printers, mass storage, and video devices.
+                if (cls == UsbConstants.USB_CLASS_AUDIO ||
+                    cls == UsbConstants.USB_CLASS_PRINTER ||
+                    cls == UsbConstants.USB_CLASS_MASS_STORAGE ||
+                    cls == UsbConstants.USB_CLASS_HUB ||
+                    cls == UsbConstants.USB_CLASS_VIDEO
+                ) {
+                    return true
+                }
+            }
+            return false
         }
 
         fun hasHidInterface(device: UsbDevice): Boolean {
@@ -103,19 +141,8 @@ class AndroidUsbManagerTransport(
         }
 
         fun hasCustomHidInterface(device: UsbDevice): Boolean {
+            if (hasExcludedNonDiagnosticClass(device)) return false
             var foundCustomHid = false
-            for (i in 0 until device.interfaceCount) {
-                val cls = device.getInterface(i).interfaceClass
-                // Ignore composite hubs, audio DACs/headsets, printers, mass storage, and video devices.
-                if (cls == UsbConstants.USB_CLASS_AUDIO ||
-                    cls == UsbConstants.USB_CLASS_PRINTER ||
-                    cls == UsbConstants.USB_CLASS_MASS_STORAGE ||
-                    cls == UsbConstants.USB_CLASS_HUB ||
-                    cls == UsbConstants.USB_CLASS_VIDEO
-                ) {
-                    return false
-                }
-            }
             for (i in 0 until device.interfaceCount) {
                 val intf = device.getInterface(i)
                 if (intf.interfaceClass == UsbConstants.USB_CLASS_HID) {
@@ -153,6 +180,17 @@ class AndroidUsbManagerTransport(
                 }
             }
             return false
+        }
+
+        fun isGenericFtdiDevice(
+            device: UsbDevice,
+            spec: io.github.trespssr.vagwine.core.CableSpec? = CableCatalog.lookup(device.vendorId, device.productId),
+        ): Boolean {
+            if (spec != null) return false
+            if (device.vendorId != 0x0403) return false
+            if (hasExcludedNonDiagnosticClass(device)) return false
+            if (hasCustomHidInterface(device) && !hasVendorBulkInterface(device)) return false
+            return device.interfaceCount == 0 || hasVendorBulkInterface(device)
         }
 
         fun isHidDevice(device: UsbDevice, spec: io.github.trespssr.vagwine.core.CableSpec? = CableCatalog.lookup(device.vendorId, device.productId)): Boolean {

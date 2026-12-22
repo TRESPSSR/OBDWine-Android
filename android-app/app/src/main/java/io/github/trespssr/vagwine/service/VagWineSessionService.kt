@@ -337,11 +337,15 @@ class VagWineSessionService : Service() {
             synchronized(activeUsbDevices) { activeUsbDevices.clear() }
             if (!isInstallerRun) {
                 val usbDevices = androidUsbTransport.findMatchingUsbDevices()
-                val hasKnownCable = usbDevices.any { CableCatalog.lookup(it.vendorId, it.productId) != null }
+                val hasPrimaryCable = usbDevices.any {
+                    CableCatalog.lookup(it.vendorId, it.productId) != null ||
+                        AndroidUsbManagerTransport.isGenericFtdiDevice(it)
+                }
                 for (dev in usbDevices) {
                     val spec = CableCatalog.lookup(dev.vendorId, dev.productId)
-                    // Never probe/claim unknown generic HID peripherals when a known diagnostic cable is present.
-                    if (hasKnownCable && spec == null) continue
+                    val isGenericFtdi = AndroidUsbManagerTransport.isGenericFtdiDevice(dev, spec)
+                    // Never probe/claim unknown generic HID peripherals when a known diagnostic cable or FTDI interface is present.
+                    if (hasPrimaryCable && spec == null && !isGenericFtdi) continue
                     if (!androidUsbTransport.hasPermission(dev)) {
                         if (skipUsbPrompt) {
                             LogRepository.append(
@@ -365,7 +369,7 @@ class VagWineSessionService : Service() {
                         if (!granted) continue
                     }
                     val isHid = AndroidUsbManagerTransport.isHidDevice(dev, spec)
-                    val isFtdi = !isHid && spec?.type == CableType.FTDI_SERIAL
+                    val isFtdi = !isHid && (spec?.type == CableType.FTDI_SERIAL || isGenericFtdi)
                     if (isHid && !hidActive) {
                         val hid = HidBrokerUsbTransport()
                         val started = hid.start(
