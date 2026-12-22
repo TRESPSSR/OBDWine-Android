@@ -4,6 +4,16 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.2] - 2026-12-22
+
+### Added
+- **Wildcard FTDI `0403:*` USB detection & Car2diag PIDs:** Replaced per-PID FTDI entries in `device_filter.xml` with `<usb-device vendor-id="1027" />` (without widening to generic HID/CDC classes) and added generic FTDI bulk-interface fallback in `AndroidUsbManagerTransport` and `VagWineSessionService` so custom FTDI EEPROM adapters prompt for USB permission and connect automatically. Added explicit catalog entries for Car2diag HEX-USB (`0403:FA3E`, `0403:FA3F`) and Ross-Tech (`0403:FA21`, `0403:FA22`, `0403:FA26`), and widened automatic D2XX routing to `0x0403:0xFA20..0xFA3F` (excluding HID `FA2E`/`FA2F`).
+- **Extended non-FTDI USB-serial adapters:** Added WCH `CH340K` / `CH343` (`1A86:7522`, `55D3`), Silicon Labs `CP2108` (`10C4:EA71`), Prolific `PL2303` family (`067B:2303`, `23A3`–`23F3`), and `STM32 Virtual COM Port` (`0483:5740`) to `device_filter.xml` and `CableCatalog` (all kept off the D2XX broker and filtered against non-diagnostic USB classes).
+
+### Fixed
+- **Stage 6 USB probe mode consistency:** Updated `SixStageProbeRunner` to respect **Settings -> Advanced -> FTDI USB Mode** (`CableCatalog.shouldUseFtdiD2xx`) instead of hardcoding `isDirectFtdiD2xx`.
+- **Tests & version:** Expanded `CableDetectorTest` and `FtdiProbeTableTest`; bumped `versionCode = 20` (`0.3.0-beta.2`).
+
 ## [0.3.0-beta.1] - 2026-12-21
 
 ### Added
