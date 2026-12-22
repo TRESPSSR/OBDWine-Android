@@ -4,6 +4,12 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.3] - 2026-12-22
+
+### Fixed
+- **FTDI `03.02.16` / Car2diag `vdusb.dll` auto-shimming:** Updated `PeHeaderParser.inspectFtdiD2xxDll` to recognize x86 `__stdcall`-decorated FTDI static-init exports (`_FT_Initialise@0`, `_FT_Finalise@0`, and `_FT_*` prefix) so official FTDI `03.02.16` renamed DLLs like Car2diag `vdusb.dll` are shimmed automatically instead of being skipped as hybrid, while continuing to skip genuinely non-FTDI exports.
+- **Tests & version:** Added regression tests in `PeHeaderParserTest`; bumped `versionCode = 21` (`0.3.0-beta.3`).
+
 ## [0.3.0-beta.2] - 2026-12-22
 
 ### Added

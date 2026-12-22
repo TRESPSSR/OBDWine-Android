@@ -84,6 +84,26 @@ class PeHeaderParserTest {
     }
 
     @Test
+    fun acceptsStdcallDecoratedFtdiInitExportsLikeVdusb030216() {
+        val exports = listOf(
+            "FT_Open",
+            "FT_Close",
+            "FT_Read",
+            "FT_Write",
+            "FT_ListDevices",
+            "_FT_Initialise@0",
+            "_FT_Finalise@0",
+        )
+        val res = PeHeaderParser.inspectFtdiD2xxDll(buildSyntheticPeDllWithExports(0x10B, exports))
+        assertNotNull(res)
+        assertFalse(res!!.is64Bit)
+        assertTrue(res.isPureFtdiD2xx)
+        assertTrue(res.hasCoreFtdiExports)
+        assertEquals(7, res.exportCount)
+        assertTrue(res.nonFtdiSample.isEmpty())
+    }
+
+    @Test
     fun rejectsHybridNonFtdiAndExeOrTruncatedImages() {
         val hybridExports = listOf("FT_Open", "FT_Close", "FT_Read", "FT_Write", "FT_ListDevices", "Car2Diag_Init")
         val hybrid = PeHeaderParser.inspectFtdiD2xxDll(buildSyntheticPeDllWithExports(0x10B, hybridExports))
@@ -91,6 +111,13 @@ class PeHeaderParserTest {
         assertFalse(hybrid!!.isPureFtdiD2xx)
         assertTrue(hybrid.hasCoreFtdiExports)
         assertEquals(listOf("Car2Diag_Init"), hybrid.nonFtdiSample)
+
+        val stdcallHybridExports = listOf("FT_Open", "FT_Close", "FT_Read", "FT_Write", "FT_ListDevices", "_OtherFunc@0")
+        val stdcallHybrid = PeHeaderParser.inspectFtdiD2xxDll(buildSyntheticPeDllWithExports(0x10B, stdcallHybridExports))
+        assertNotNull(stdcallHybrid)
+        assertFalse(stdcallHybrid!!.isPureFtdiD2xx)
+        assertTrue(stdcallHybrid.hasCoreFtdiExports)
+        assertEquals(listOf("_OtherFunc@0"), stdcallHybrid.nonFtdiSample)
 
         val unrelatedExports = listOf("Alpha", "Beta", "Gamma", "Delta", "Epsilon")
         val unrelated = PeHeaderParser.inspectFtdiD2xxDll(buildSyntheticPeDllWithExports(0x10B, unrelatedExports))

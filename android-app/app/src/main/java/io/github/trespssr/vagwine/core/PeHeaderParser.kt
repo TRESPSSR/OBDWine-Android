@@ -44,6 +44,9 @@ object PeHeaderParser {
         "FT_ListDevices",
     )
 
+    private fun isFtdiExportName(name: String): Boolean =
+        name.startsWith("FT_") || name.startsWith("_FT_")
+
     fun isPe64Bit(file: File): Boolean? {
         val head = ByteArray(4096)
         val n = runCatching { file.inputStream().use { it.read(head) } }.getOrDefault(0)
@@ -186,7 +189,7 @@ object PeHeaderParser {
 
         val nameSet = exportNames.toHashSet()
         val hasCore = CORE_FTDI_EXPORTS.all { it in nameSet }
-        val nonFtdi = exportNames.filter { !it.startsWith("FT_") }
+        val nonFtdi = exportNames.filter { !isFtdiExportName(it) }
         val isPure = hasCore && nonFtdi.isEmpty()
         return FtdiD2xxDllInspection(
             is64Bit = is64Bit,
