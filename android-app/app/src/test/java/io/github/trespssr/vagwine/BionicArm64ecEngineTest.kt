@@ -32,6 +32,7 @@ class BionicArm64ecEngineTest {
             hidSocketPath = "${tmpDir.absolutePath}/vcds-hid.sock",
             ftdiBrokerPort = 19001,
             ftdiSessionTokenHex = "0123456789abcdef0123456789abcdef",
+            serialCtrlSocketPath = "${tmpDir.absolutePath}/vagwine-serial-ctrl.sock",
             posixLocale = "ru_RU.UTF-8",
         )
 
@@ -47,11 +48,20 @@ class BionicArm64ecEngineTest {
         assertEquals("1", env["VCDS_BLOCK_ROSSTECH"])
         assertEquals("0", env["VAGWINE_ALLOW_NET"])
         assertEquals("${tmpDir.absolutePath}/vcds-hid.sock", env["VCDS_HID_SOCK"])
+        assertEquals("${tmpDir.absolutePath}/vagwine-serial-ctrl.sock", env["VAGWINE_SERIAL_CTRL_SOCK"])
         assertEquals("19001", env["VAGWINE_FTDI_PORT"])
         assertEquals("0123456789abcdef0123456789abcdef", env["VAGWINE_FTDI_TOKEN"])
         assertEquals("unix:/data/user/0/io.github.trespssr.vagwine/cache/x11/.X11-unix/X0", env["DISPLAY"])
         assertEquals("ru_RU.UTF-8", env["VCDS_LOCALE"])
         assertEquals("ru_RU.UTF-8", env["LC_ALL"])
+
+        val envWithoutSerial = BionicArm64ecEngine.buildEnvironmentMap(
+            wineDir = wineDir,
+            prefixDir = prefixDir,
+            tmpDir = tmpDir,
+            settings = settings,
+        )
+        assertFalse(envWithoutSerial.containsKey("VAGWINE_SERIAL_CTRL_SOCK"))
     }
 
     @Test

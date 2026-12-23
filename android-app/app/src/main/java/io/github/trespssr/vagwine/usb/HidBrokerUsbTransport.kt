@@ -146,14 +146,21 @@ class HidBrokerUsbTransport {
 
     fun onDeviceDetached(onLog: (String) -> Unit) = synchronized(lifecycleLock) {
         if (!running.get() || connection == null) return
+        // Join readerThread/keepaliveThread before closing any dataClientFds so no thread holds them.
         releaseUsbConnectionOnly()
-        val fdsToClose = synchronized(clientFdLock) {
-            val copy = allClientFds.toList()
+        val dataToClose: List<Int>
+        synchronized(clientFdLock) {
+            dataToClose = dataClientFds.toList()
             dataClientFds.clear()
-            allClientFds.clear()
-            copy
+            allClientFds.removeAll(dataToClose.toSet())
+            // Wake control client threads under clientFdLock without closing their FDs underneath them;
+            // handleClientAsync closes its own FD cleanly on exit.
+            allClientFds.forEach { NativePty.shutdownFd(it) }
         }
-        fdsToClose.forEach { NativePty.closeFd(it) }
+        dataToClose.forEach { fd ->
+            NativePty.shutdownFd(fd)
+            NativePty.closeFd(fd)
+        }
         onLog("USB HID device detached; locked out for this session (restart required)")
     }
 
@@ -329,8 +336,16 @@ class HidBrokerUsbTransport {
                         buf.clear()
                         if (!running.get() || readerGen.get() != gen) break
                         if (!completed.queue(buf)) {
-                            onLog("USB HID failed to re-queue Interrupt IN request")
-                            break
+                            reqMap.remove(completed)
+                            activeRequests.remove(completed)
+                            runCatching { completed.close() }
+                            onLog("USB HID failed to re-queue Interrupt IN request (remaining=${reqMap.size})")
+                            if (reqMap.isEmpty()) {
+                                if (running.get() && readerGen.get() == gen) {
+                                    onUnexpectedDisconnect?.invoke("USB HID Interrupt IN re-queue failed")
+                                }
+                                break
+                            }
                         }
                     }
                     return@Thread
@@ -385,9 +400,9 @@ class HidBrokerUsbTransport {
     private fun forwardInputReport(payload: ByteArray) {
         val frame = HidBrokerProtocol.encodeDataFrame(payload)
         for (clientFd in dataClientFds) {
-            val written = synchronized(clientFdLock) {
-                if (clientFd !in allClientFds) -1 else NativePty.writeAll(clientFd, frame, 0, frame.size)
-            }
+            // Safe without clientFdLock: dataClientFds are only closed by readerThread itself or
+            // after releaseUsbConnectionOnly() has joined readerThread.
+            val written = NativePty.writeAll(clientFd, frame, 0, frame.size)
             if (written < 0) {
                 closeClient(clientFd)
             }
@@ -482,8 +497,8 @@ class HidBrokerUsbTransport {
                         break
                     }
                     handleClientAsync(clientFd, usbDebug, onLog)
-                } else if (clientFd == -11) {
-                    continue // EAGAIN timeout
+                } else if (clientFd == -11 || clientFd == -4) {
+                    continue // EAGAIN timeout / EINTR
                 } else {
                     if (running.get()) {
                         onLog("HID accept loop stopped (errno=$clientFd)")
@@ -503,42 +518,37 @@ class HidBrokerUsbTransport {
     ) {
         lateinit var t: Thread
         t = Thread({
+            var keepOpenAsDataClient = false
             try {
                 val roleBuf = ByteArray(1)
                 val r = NativePty.readExact(clientFd, roleBuf, 0, 1, 2000)
                 if (r != 1) {
-                    closeClient(clientFd)
                     return@Thread
                 }
                 val ack = byteArrayOf(HidBrokerProtocol.ROLE_ACK)
                 if (NativePty.writeAll(clientFd, ack, 0, 1) != 1) {
-                    closeClient(clientFd)
                     return@Thread
                 }
 
                 if (roleBuf[0] == HidBrokerProtocol.ROLE_DATA) {
-                    val added = synchronized(clientFdLock) {
-                        if (!running.get() || clientFd !in allClientFds) {
+                    keepOpenAsDataClient = synchronized(clientFdLock) {
+                        if (!running.get() || (!loopbackMode && connection == null) || clientFd !in allClientFds) {
                             false
                         } else {
                             dataClientFds += clientFd
                             true
                         }
                     }
-                    if (!added) {
-                        closeClient(clientFd)
-                    }
                     return@Thread
                 }
 
                 if (roleBuf[0] != HidBrokerProtocol.ROLE_CONTROL) {
-                    closeClient(clientFd)
                     return@Thread
                 }
 
                 val hdr = ByteArray(5)
                 while (running.get()) {
-                    val hn = NativePty.readExact(clientFd, hdr, 0, 5, 5000)
+                    val hn = NativePty.readExact(clientFd, hdr, 0, 5, 250)
                     if (hn == -110) continue // ETIMEDOUT
                     if (hn <= 0) break
 
@@ -582,8 +592,10 @@ class HidBrokerUsbTransport {
                         break
                     }
                 }
-                closeClient(clientFd)
             } finally {
+                if (!keepOpenAsDataClient) {
+                    closeClient(clientFd)
+                }
                 clientThreads.remove(t)
             }
         }, "vagwine-hid-ctrl-$clientFd")
@@ -714,11 +726,25 @@ class HidBrokerUsbTransport {
         loopbackMode = false
         val aThread = acceptThread
         acceptThread = null
-        if (serverFd >= 0) {
-            NativePty.closeFd(serverFd)
-            serverFd = -1
+        val prevServerFd = serverFd
+        serverFd = -1
+        if (prevServerFd >= 0) {
+            NativePty.shutdownFd(prevServerFd)
         }
         joinThreadQuietly(aThread, 2_200L)
+        if (prevServerFd >= 0) {
+            NativePty.closeFd(prevServerFd)
+        }
+        // Wake all clients via non-blocking shutdown(SHUT_RDWR) under clientFdLock so closeClient()
+        // cannot close+reuse an FD concurrently with shutdownFd().
+        synchronized(clientFdLock) {
+            allClientFds.forEach { NativePty.shutdownFd(it) }
+        }
+        val threadsToJoin = clientThreads.toList()
+        threadsToJoin.forEach { joinThreadQuietly(it, 2_200L) }
+        clientThreads.clear()
+        // Join readerThread + keepaliveThread before closing remaining dataClientFds.
+        releaseUsbConnectionOnly()
         val fdsToClose = synchronized(clientFdLock) {
             val copy = allClientFds.toList()
             dataClientFds.clear()
@@ -726,10 +752,6 @@ class HidBrokerUsbTransport {
             copy
         }
         fdsToClose.forEach { NativePty.closeFd(it) }
-        val threadsToJoin = clientThreads.toList()
-        threadsToJoin.forEach { joinThreadQuietly(it, 2_200L) }
-        clientThreads.clear()
-        releaseUsbConnectionOnly()
         socketPath?.let { runCatching { File(it).delete() } }
         socketPath = null
     }

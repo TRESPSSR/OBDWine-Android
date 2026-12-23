@@ -88,11 +88,23 @@ object HidBrokerProtocol {
         return (header2[0].toInt() and 0xFF) or ((header2[1].toInt() and 0xFF) shl 8)
     }
 
+    private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+    private val DUMP_TIME_FORMAT = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+
     fun formatHexDump(direction: String, data: ByteArray, maxBytes: Int = 64): String {
-        val shown = data.size.coerceAtMost(maxBytes)
-        val hex = (0 until shown).joinToString(" ") { idx -> "%02x".format(data[idx].toInt() and 0xFF) }
-        val suffix = if (data.size > shown) " ..." else ""
-        val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
-        return "[$ts][$direction len=${data.size}] $hex$suffix"
+        val shown = data.size.coerceAtMost(maxBytes.coerceAtLeast(0))
+        val ts = DUMP_TIME_FORMAT.get()!!.format(Date())
+        val sb = StringBuilder(24 + direction.length + shown * 3)
+        sb.append('[').append(ts).append("][").append(direction).append(" len=").append(data.size).append("] ")
+        for (i in 0 until shown) {
+            if (i > 0) sb.append(' ')
+            val b = data[i].toInt() and 0xFF
+            sb.append(HEX_DIGITS[b ushr 4])
+            sb.append(HEX_DIGITS[b and 0x0F])
+        }
+        if (data.size > shown) {
+            sb.append(" ...")
+        }
+        return sb.toString()
     }
 }

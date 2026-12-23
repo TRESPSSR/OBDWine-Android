@@ -26,6 +26,11 @@ object FtdiD2xxProtocol {
 
     const val FT_PURGE_RX = 1
     const val FT_PURGE_TX = 2
+    // FTDI SIO_RESET wValue is chip-centric (USB-side): 1 clears USB-RX (host TX / UART OUT),
+    // 2 clears USB-TX (host RX / UART IN) — matches libftdi SIO_TCOFLUSH/SIO_TCIFLUSH
+    // and usb-serial-for-android FtdiSerialDriver.purgeHwBuffers().
+    const val SIO_PURGE_HOST_TX = 1
+    const val SIO_PURGE_HOST_RX = 2
     const val FT_EVENT_RXCHAR = 1
     const val FT_EVENT_MODEM_STATUS = 2
 
@@ -66,6 +71,49 @@ object FtdiD2xxProtocol {
         0x0900 -> FT_DEVICE_232H
         0x1000 -> FT_DEVICE_X_SERIES
         else -> FT_DEVICE_232R
+    }
+
+    fun isMultiChannelChip(chipType: Int): Boolean =
+        chipType == FT_DEVICE_2232C || chipType == FT_DEVICE_2232H || chipType == FT_DEVICE_4232H
+
+    fun purgeResetValuesForMask(mask: Int): List<Int> {
+        val values = ArrayList<Int>(2)
+        if ((mask and FT_PURGE_RX) != 0) values.add(SIO_PURGE_HOST_RX)
+        if ((mask and FT_PURGE_TX) != 0) values.add(SIO_PURGE_HOST_TX)
+        return values
+    }
+
+    fun encodeBaudIndex(wIdxRaw: Int, chipType: Int, channelIndex: Int): Int =
+        if (isMultiChannelChip(chipType) || channelIndex > 1) {
+            ((wIdxRaw and 0x01) shl 8) or (channelIndex and 0xFF)
+        } else {
+            wIdxRaw and 0xFFFF
+        }
+
+    fun encodeDivisorIndex(chipType: Int, channelIndex: Int): Int =
+        if (isMultiChannelChip(chipType) || channelIndex > 1) (channelIndex and 0xFF) else 0
+
+    fun encodeFlowIndex(flow: Int, chipType: Int, channelIndex: Int): Int =
+        (flow and 0xFF00) or (if (isMultiChannelChip(chipType) || channelIndex > 1) (channelIndex and 0xFF) else 0)
+
+    fun clampLatencyMs(latencyMs: Int, chipType: Int): Int =
+        if (chipType == FT_DEVICE_BM && latencyMs < 2) 2 else latencyMs.coerceIn(1, 255)
+
+    fun shouldDropAfterPurge(
+        startPurgeGen: Int,
+        currentPurgeGen: Int,
+        purgeInFlight: Boolean,
+        completedNs: Long,
+        purgeCompletedNs: Long,
+        txSeqBefore: Long,
+        txSeqCurrent: Long,
+        drainWindowNs: Long = 2_000_000L,
+    ): Boolean {
+        if (currentPurgeGen == startPurgeGen) return false
+        if (purgeInFlight) return true
+        val elapsedSincePurgeNs = completedNs - purgeCompletedNs
+        if (elapsedSincePurgeNs < 0L) return true
+        return txSeqCurrent == txSeqBefore && elapsedSincePurgeNs < drainWindowNs
     }
 
     /**

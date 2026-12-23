@@ -68,4 +68,23 @@ class HidBrokerProtocolTest {
         }
         assertEquals(134, logicalTotal)
     }
+
+    @Test
+    fun formatsHexDumpWithLookupTableAndTruncation() {
+        val empty = HidBrokerProtocol.formatHexDump("EMPTY", ByteArray(0))
+        assertTrue(empty.matches(Regex("^\\[\\d{2}:\\d{2}:\\d{2}\\.\\d{3}]\\[EMPTY len=0] $")))
+
+        val edges = HidBrokerProtocol.formatHexDump(
+            "D2XX IN",
+            byteArrayOf(0x00, 0x0A, 0x9F.toByte(), 0xFF.toByte()),
+        )
+        assertTrue(edges.endsWith("[D2XX IN len=4] 00 0a 9f ff"))
+
+        val truncated = HidBrokerProtocol.formatHexDump(
+            "TRUNC",
+            byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x05),
+            maxBytes = 4,
+        )
+        assertTrue(truncated.endsWith("[TRUNC len=6] 00 01 02 03 ..."))
+    }
 }

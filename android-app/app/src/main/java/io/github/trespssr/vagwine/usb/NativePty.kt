@@ -52,7 +52,11 @@ object NativePty {
     }
 
     fun flushPty(handle: PtyHandle) {
-        nativeFlushPty(handle.masterFd, handle.slaveFd)
+        flushPty(handle, flushTx = true, flushRx = true)
+    }
+
+    fun flushPty(handle: PtyHandle, flushTx: Boolean, flushRx: Boolean) {
+        nativeFlushPty(handle.masterFd, handle.slaveFd, flushTx, flushRx)
     }
 
     fun bindUnixServer(socketPath: String): Int = nativeBindUnixServer(socketPath)
@@ -65,6 +69,8 @@ object NativePty {
 
     fun writeAll(fd: Int, data: ByteArray, offset: Int, length: Int): Int =
         nativeWriteAll(fd, data, offset, length)
+
+    fun shutdownFd(fd: Int) = nativeShutdownFd(fd)
 
     fun closeFd(fd: Int) = nativeCloseFd(fd)
 
@@ -84,7 +90,12 @@ object NativePty {
     private external fun nativeClosePty(masterFd: Int, slaveFd: Int)
 
     @JvmStatic
-    private external fun nativeFlushPty(masterFd: Int, slaveFd: Int)
+    private external fun nativeFlushPty(
+        masterFd: Int,
+        slaveFd: Int,
+        flushTx: Boolean,
+        flushRx: Boolean,
+    )
 
     @JvmStatic
     private external fun nativeBindUnixServer(socketPath: String): Int
@@ -103,6 +114,9 @@ object NativePty {
 
     @JvmStatic
     private external fun nativeWriteAll(fd: Int, data: ByteArray, offset: Int, length: Int): Int
+
+    @JvmStatic
+    private external fun nativeShutdownFd(fd: Int)
 
     @JvmStatic
     private external fun nativeCloseFd(fd: Int)

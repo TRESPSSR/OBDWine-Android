@@ -114,7 +114,13 @@ class VagWineSessionService : Service() {
         createNotificationChannel()
         serviceScope.launch {
             for (ev in detachChannel) {
-                handleUsbDetachEvent(ev)
+                try {
+                    handleUsbDetachEvent(ev)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    LogRepository.append("usb", "USB detach handler error (${ev.reason}): ${t.message}")
+                }
             }
         }
     }
@@ -317,6 +323,7 @@ class VagWineSessionService : Service() {
             val winePrefixHost = engine.winePrefixDir(this, settings).apply { mkdirs() }
             val tmpDir = engine.tmpDir(this, settings).apply { mkdirs() }
             val hidSockPath = File(tmpDir, "vcds-hid.sock").absolutePath
+            val serialCtrlSockPath = File(tmpDir, "vagwine-serial-ctrl.sock").absolutePath
 
             val cables = CableDetector(androidUsbTransport).detectAll()
             val effectiveMode = if (installerHostPath != null) {
@@ -428,6 +435,7 @@ class VagWineSessionService : Service() {
                                 device = dev,
                                 winePrefixHostPath = winePrefixHost.absolutePath,
                                 diagnosticPreset = settings.diagnosticPreset,
+                                ctrlSockPath = serialCtrlSockPath,
                                 onUnexpectedDisconnect = { reason ->
                                     detachChannel.trySend(UsbDetachEvent(gen, dev.deviceId, reason))
                                 },
@@ -489,6 +497,7 @@ class VagWineSessionService : Service() {
                 ftdiBrokerPort = ftdiBrokerPort,
                 ftdiSessionTokenHex = ftdiSessionTokenHex,
                 com1SlavePath = if (ftdiActive) ftdiTransport?.slavePath else null,
+                serialCtrlSocketPath = if (ftdiActive) ftdiTransport?.activeCtrlSocketPath else null,
                 installerExeHostPath = installerHostPath,
                 onProcessStarted = { activeProcess = it },
                 onLog = { line ->

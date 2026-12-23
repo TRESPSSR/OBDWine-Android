@@ -91,6 +91,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         hidSocketPath: String? = null,
         ftdiBrokerPort: Int? = null,
         ftdiSessionTokenHex: String? = null,
+        serialCtrlSocketPath: String? = null,
         extraOverrides: String? = null,
         posixLocale: String = "C.UTF-8",
         fontConfigFile: File = File(tmpDir, "vcds-fonts.conf"),
@@ -126,6 +127,9 @@ object BionicArm64ecEngine : RuntimeEngine {
         if (!hidSocketPath.isNullOrBlank()) {
             env["VCDS_HID_SOCK"] = hidSocketPath
             env["VAGWINE_HID_SOCK"] = hidSocketPath
+        }
+        if (!serialCtrlSocketPath.isNullOrBlank()) {
+            env["VAGWINE_SERIAL_CTRL_SOCK"] = serialCtrlSocketPath
         }
         if (ftdiBrokerPort != null && ftdiBrokerPort > 0) {
             env["VAGWINE_FTDI_PORT"] = ftdiBrokerPort.toString()
@@ -170,6 +174,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         hidSocketPath: String?,
         ftdiBrokerPort: Int?,
         ftdiSessionTokenHex: String?,
+        serialCtrlSocketPath: String?,
         extraOverrides: String?,
         posixLocale: String,
         timeoutMs: Long,
@@ -185,6 +190,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         hidSocketPath = hidSocketPath,
         ftdiBrokerPort = ftdiBrokerPort,
         ftdiSessionTokenHex = ftdiSessionTokenHex,
+        serialCtrlSocketPath = serialCtrlSocketPath,
         extraOverrides = extraOverrides,
         posixLocale = posixLocale,
         wineDebugOverride = null,
@@ -203,6 +209,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         hidSocketPath: String? = null,
         ftdiBrokerPort: Int? = null,
         ftdiSessionTokenHex: String? = null,
+        serialCtrlSocketPath: String? = null,
         extraOverrides: String? = null,
         posixLocale: String = "C.UTF-8",
         wineDebugOverride: String? = null,
@@ -243,6 +250,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 hidSocketPath = hidSocketPath,
                 ftdiBrokerPort = ftdiBrokerPort,
                 ftdiSessionTokenHex = ftdiSessionTokenHex,
+                serialCtrlSocketPath = serialCtrlSocketPath,
                 extraOverrides = extraOverrides,
                 posixLocale = posixLocale,
                 fontConfigFile = fontConf,
@@ -275,6 +283,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         ftdiBrokerPort: Int?,
         ftdiSessionTokenHex: String?,
         com1SlavePath: String?,
+        serialCtrlSocketPath: String?,
         installerExeHostPath: String?,
         onProcessStarted: (Process) -> Unit,
         onLog: (String) -> Unit,
@@ -555,6 +564,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 hidSocketPath = hidSocketPath,
                 ftdiBrokerPort = ftdiBrokerPort,
                 ftdiSessionTokenHex = ftdiSessionTokenHex,
+                serialCtrlSocketPath = serialCtrlSocketPath,
                 extraOverrides = if (hasFtdiBroker) "winemenubuilder.exe=d;ftd2xx=n" else null,
                 posixLocale = resolvedLocale.posixLocale,
                 onProcessStarted = onProcessStarted,

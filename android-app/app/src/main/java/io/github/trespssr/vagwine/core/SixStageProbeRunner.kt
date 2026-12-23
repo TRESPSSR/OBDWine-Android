@@ -197,7 +197,15 @@ object SixStageProbeRunner {
                         "$s6Detail | FTDI D2XX=FAIL"
                     }
                 } else {
-                    val ok = ftdi.start(context, ftdiDev, prefixDir.absolutePath, settings.diagnosticPreset, onLog = onLog)
+                    val serialProbeSock = File(tmpDir, "vagwine-bionic-serial-probe.sock").absolutePath
+                    val ok = ftdi.start(
+                        context = context,
+                        device = ftdiDev,
+                        winePrefixHostPath = prefixDir.absolutePath,
+                        diagnosticPreset = settings.diagnosticPreset,
+                        ctrlSockPath = serialProbeSock,
+                        onLog = onLog,
+                    )
                     ftdi.stop()
                     ftdiPhysicalOk = ok
                     s6Detail = "$s6Detail | FTDI PTY com1=${if (ok) "OK" else "FAIL"}"

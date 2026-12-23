@@ -178,4 +178,170 @@ class FtdiD2xxBrokerTest {
         bb.get(body)
         assertArrayEquals(payload, body)
     }
+
+    @Test
+    fun mapsPurgeMasksToChipCentricFtdiResetValues() {
+        assertEquals(
+            listOf(FtdiD2xxProtocol.SIO_PURGE_HOST_RX),
+            FtdiD2xxProtocol.purgeResetValuesForMask(FtdiD2xxProtocol.FT_PURGE_RX),
+        )
+        assertEquals(2, FtdiD2xxProtocol.SIO_PURGE_HOST_RX)
+        assertEquals(
+            listOf(FtdiD2xxProtocol.SIO_PURGE_HOST_TX),
+            FtdiD2xxProtocol.purgeResetValuesForMask(FtdiD2xxProtocol.FT_PURGE_TX),
+        )
+        assertEquals(1, FtdiD2xxProtocol.SIO_PURGE_HOST_TX)
+        assertEquals(
+            listOf(FtdiD2xxProtocol.SIO_PURGE_HOST_RX, FtdiD2xxProtocol.SIO_PURGE_HOST_TX),
+            FtdiD2xxProtocol.purgeResetValuesForMask(FtdiD2xxProtocol.FT_PURGE_RX or FtdiD2xxProtocol.FT_PURGE_TX),
+        )
+        assertEquals(emptyList<Int>(), FtdiD2xxProtocol.purgeResetValuesForMask(0))
+    }
+
+    @Test
+    fun encodesMultiChannelIndicesAndClampsBmLatency() {
+        // Single-channel FT232R keeps bit 0 divisor MSB in wIndex and 1ms latency
+        assertEquals(1, FtdiD2xxProtocol.encodeBaudIndex(1, FtdiD2xxProtocol.FT_DEVICE_232R, 1))
+        assertEquals(0, FtdiD2xxProtocol.encodeDivisorIndex(FtdiD2xxProtocol.FT_DEVICE_232R, 1))
+        assertEquals(0x0100, FtdiD2xxProtocol.encodeFlowIndex(0x0100, FtdiD2xxProtocol.FT_DEVICE_232R, 1))
+        assertEquals(1, FtdiD2xxProtocol.clampLatencyMs(1, FtdiD2xxProtocol.FT_DEVICE_232R))
+
+        // Multi-channel FT2232H / FT4232H Channel A requires channel in low byte and MSB in bit 8
+        assertEquals(0x0101, FtdiD2xxProtocol.encodeBaudIndex(1, FtdiD2xxProtocol.FT_DEVICE_2232H, 1))
+        assertEquals(0x0001, FtdiD2xxProtocol.encodeBaudIndex(0, FtdiD2xxProtocol.FT_DEVICE_2232C, 1))
+        assertEquals(1, FtdiD2xxProtocol.encodeDivisorIndex(FtdiD2xxProtocol.FT_DEVICE_2232H, 1))
+        assertEquals(0x0101, FtdiD2xxProtocol.encodeFlowIndex(0x0100, FtdiD2xxProtocol.FT_DEVICE_2232H, 1))
+        assertEquals(0x0102, FtdiD2xxProtocol.encodeBaudIndex(1, FtdiD2xxProtocol.FT_DEVICE_4232H, 2))
+        assertEquals(0x0402, FtdiD2xxProtocol.encodeFlowIndex(0x0400, FtdiD2xxProtocol.FT_DEVICE_4232H, 2))
+
+        // FT232BM hardware minimum latency timer is 2ms
+        assertEquals(2, FtdiD2xxProtocol.clampLatencyMs(1, FtdiD2xxProtocol.FT_DEVICE_BM))
+        assertEquals(2, FtdiD2xxProtocol.clampLatencyMs(2, FtdiD2xxProtocol.FT_DEVICE_BM))
+        assertEquals(16, FtdiD2xxProtocol.clampLatencyMs(16, FtdiD2xxProtocol.FT_DEVICE_BM))
+    }
+
+    @Test
+    fun shouldDropAfterPurgeHandlesPreemptionAndPreservesPostPurgeReplies() {
+        val baseNs = 1_000_000_000L
+        // No purge occurred
+        assertFalse(
+            FtdiD2xxProtocol.shouldDropAfterPurge(
+                startPurgeGen = 4,
+                currentPurgeGen = 4,
+                purgeInFlight = false,
+                completedNs = baseNs,
+                purgeCompletedNs = baseNs - 5_000_000L,
+                txSeqBefore = 1L,
+                txSeqCurrent = 1L,
+            ),
+        )
+        // Purge still in flight
+        assertTrue(
+            FtdiD2xxProtocol.shouldDropAfterPurge(
+                startPurgeGen = 4,
+                currentPurgeGen = 5,
+                purgeInFlight = true,
+                completedNs = baseNs + 5_000_000L,
+                purgeCompletedNs = baseNs,
+                txSeqBefore = 1L,
+                txSeqCurrent = 2L,
+            ),
+        )
+        // Stale read completed before purgeCompletedNs, even if preempted across a subsequent TX write
+        assertTrue(
+            FtdiD2xxProtocol.shouldDropAfterPurge(
+                startPurgeGen = 4,
+                currentPurgeGen = 6,
+                purgeInFlight = false,
+                completedNs = baseNs - 100_000L,
+                purgeCompletedNs = baseNs,
+                txSeqBefore = 1L,
+                txSeqCurrent = 2L,
+            ),
+        )
+        // Trailing stale USB packet within 2ms drain window without any intervening TX
+        assertTrue(
+            FtdiD2xxProtocol.shouldDropAfterPurge(
+                startPurgeGen = 4,
+                currentPurgeGen = 6,
+                purgeInFlight = false,
+                completedNs = baseNs + 500_000L,
+                purgeCompletedNs = baseNs,
+                txSeqBefore = 1L,
+                txSeqCurrent = 1L,
+            ),
+        )
+        // Fresh ECU/dongle reply after intervening TX write must be preserved immediately
+        assertFalse(
+            FtdiD2xxProtocol.shouldDropAfterPurge(
+                startPurgeGen = 4,
+                currentPurgeGen = 6,
+                purgeInFlight = false,
+                completedNs = baseNs + 500_000L,
+                purgeCompletedNs = baseNs,
+                txSeqBefore = 1L,
+                txSeqCurrent = 2L,
+            ),
+        )
+        // Unsolicited post-purge byte after 2ms drain window is preserved
+        assertFalse(
+            FtdiD2xxProtocol.shouldDropAfterPurge(
+                startPurgeGen = 4,
+                currentPurgeGen = 6,
+                purgeInFlight = false,
+                completedNs = baseNs + 2_500_000L,
+                purgeCompletedNs = baseNs,
+                txSeqBefore = 1L,
+                txSeqCurrent = 1L,
+            ),
+        )
+    }
+
+    @Test
+    fun ringBufferPurgeGenerationGuardsAgainstPostDecisionPurge() {
+        val ring = FtdiRingBuffer(capacity = 64)
+        val genBefore = ring.purgeGeneration()
+        ring.purge()
+        assertEquals(genBefore + 1, ring.purgeGeneration())
+
+        // Stale append using pre-purge generation is rejected without setting RXCHAR
+        val staleRc = ring.appendIfPurgeGenMatches(byteArrayOf(0x11, 0x22), genBefore, recordRxCharEvent = true)
+        assertEquals(-1, staleRc)
+        assertEquals(0, ring.count())
+        assertEquals(0, ring.consumeEvents())
+
+        // Fresh append using current generation succeeds and atomically sets RXCHAR
+        val freshRc = ring.appendIfPurgeGenMatches(byteArrayOf(0x33, 0x44), genBefore + 1, recordRxCharEvent = true)
+        assertEquals(0, freshRc)
+        assertEquals(2, ring.count())
+        val (rxCount, ev) = ring.consumeStatus()
+        assertEquals(2, rxCount)
+        assertEquals(FtdiD2xxProtocol.FT_EVENT_RXCHAR, ev)
+    }
+
+    @Test
+    fun ringBufferDecouplesWaitForEventFromConsumeStatus() {
+        val ring = FtdiRingBuffer(capacity = 64)
+        ring.recordEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS)
+
+        // waitForEvent wakes once on MODEM_STATUS without clearing eventDWord for FT_GetStatus
+        assertEquals(
+            FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS,
+            ring.waitForEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS, timeoutMs = 50),
+        )
+        assertEquals(
+            0,
+            ring.waitForEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS, timeoutMs = 20),
+        )
+        assertEquals(0 to FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS, ring.consumeStatus())
+        assertEquals(0 to 0, ring.consumeStatus())
+
+        // Consuming status directly also clears pending wait notification so waitForEvent won't fire spuriously
+        ring.recordEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS)
+        assertEquals(0 to FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS, ring.consumeStatus())
+        assertEquals(
+            0,
+            ring.waitForEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS, timeoutMs = 20),
+        )
+    }
 }

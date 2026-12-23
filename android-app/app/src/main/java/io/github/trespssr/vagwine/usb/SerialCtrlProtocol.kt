@@ -1,0 +1,306 @@
+package io.github.trespssr.vagwine.usb
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+object SerialCtrlProtocol {
+    const val MAGIC = 0x5343544C // "SCTL" little-endian
+    const val VERSION = 1
+    const val FRAME_BYTES = 20
+
+    const val OP_GET_CONFIG = 1
+    const val OP_SET_BAUD = 2
+    const val OP_SET_LINE = 3
+    const val OP_SET_BREAK = 4
+    const val OP_SET_MODEM = 5
+    const val OP_GET_MODEM = 6
+    const val OP_PURGE = 7
+
+    const val STATUS_OK = 0
+    const val ERR_EIO = -5
+    const val ERR_ENODEV = -19
+    const val ERR_EINVAL = -22
+    const val ERR_ENOTSUP = -95
+
+    // Windows ntddser.h constants
+    const val STOPBITS_1 = 0
+    const val STOPBITS_1_5 = 1
+    const val STOPBITS_2 = 2
+
+    const val PARITY_NONE = 0
+    const val PARITY_ODD = 1
+    const val PARITY_EVEN = 2
+    const val PARITY_MARK = 3
+    const val PARITY_SPACE = 4
+
+    const val MODEM_DTR = 0x01
+    const val MODEM_RTS = 0x02
+    const val MODEM_CTS = 0x04
+    const val MODEM_DSR = 0x08
+    const val MODEM_RI = 0x10
+    const val MODEM_CD = 0x20
+
+    const val PURGE_TXABORT = 0x01
+    const val PURGE_RXABORT = 0x02
+    const val PURGE_TXCLEAR = 0x04
+    const val PURGE_RXCLEAR = 0x08
+
+    fun packLineControl(dataBits: Int, stopBitsWin: Int, parityWin: Int): Int =
+        (dataBits and 0xFF) or
+            ((stopBitsWin and 0xFF) shl 8) or
+            ((parityWin and 0xFF) shl 16)
+
+    fun decodeRequest(frame20: ByteArray): SerialCtrlRequest? {
+        if (frame20.size != FRAME_BYTES) return null
+        val buf = ByteBuffer.wrap(frame20).order(ByteOrder.LITTLE_ENDIAN)
+        val magic = buf.int
+        if (magic != MAGIC) return null
+        val verOp = buf.int
+        val version = (verOp ushr 16) and 0xFFFF
+        val op = verOp and 0xFFFF
+        if (version != VERSION) return null
+        return SerialCtrlRequest(
+            op = op,
+            arg0 = buf.int,
+            arg1 = buf.int,
+            arg2 = buf.int,
+        )
+    }
+
+    fun encodeRequest(req: SerialCtrlRequest): ByteArray =
+        ByteBuffer.allocate(FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(MAGIC)
+            .putInt((VERSION shl 16) or (req.op and 0xFFFF))
+            .putInt(req.arg0)
+            .putInt(req.arg1)
+            .putInt(req.arg2)
+            .array()
+
+    fun encodeResponse(resp: SerialCtrlResponse): ByteArray =
+        ByteBuffer.allocate(FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(MAGIC)
+            .putInt(resp.status)
+            .putInt(resp.val0)
+            .putInt(resp.val1)
+            .putInt(resp.val2)
+            .array()
+
+    fun decodeResponse(frame20: ByteArray): SerialCtrlResponse? {
+        if (frame20.size != FRAME_BYTES) return null
+        val buf = ByteBuffer.wrap(frame20).order(ByteOrder.LITTLE_ENDIAN)
+        if (buf.int != MAGIC) return null
+        return SerialCtrlResponse(
+            status = buf.int,
+            val0 = buf.int,
+            val1 = buf.int,
+            val2 = buf.int,
+        )
+    }
+}
+
+data class SerialCtrlRequest(
+    val op: Int,
+    val arg0: Int = 0,
+    val arg1: Int = 0,
+    val arg2: Int = 0,
+)
+
+data class SerialCtrlResponse(
+    val status: Int,
+    val val0: Int = 0,
+    val val1: Int = 0,
+    val val2: Int = 0,
+)
+
+interface SerialHardwareOps {
+    fun isAttached(): Boolean
+    fun setParameters(baudRate: Int, dataBits: Int, stopBitsWin: Int, parityWin: Int)
+    fun setBreak(enabled: Boolean)
+    fun setDtr(enabled: Boolean)
+    fun setRts(enabled: Boolean)
+    fun getControlLineBits(): Int
+    fun purgeHwBuffers(purgeWrite: Boolean, purgeRead: Boolean)
+}
+
+class SerialCtrlDispatcher(
+    private val ops: SerialHardwareOps,
+    private val usbDebug: Boolean,
+    private val onLog: (String) -> Unit,
+) {
+    private val stateLock = Any()
+    private var baudRate: Int = 9600
+    private var dataBits: Int = 8
+    private var stopBitsWin: Int = SerialCtrlProtocol.STOPBITS_1
+    private var parityWin: Int = SerialCtrlProtocol.PARITY_NONE
+    private var dtr: Boolean = true
+    private var rts: Boolean = true
+    private var firstBaudLogged: Boolean = false
+    private var breakLoggedOnce: Boolean = false
+    private var breakUnsupportedLogged: Boolean = false
+    private var purgeUnsupportedLogged: Boolean = false
+
+    fun handle(req: SerialCtrlRequest): SerialCtrlResponse = synchronized(stateLock) {
+        if (!ops.isAttached()) {
+            return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENODEV)
+        }
+        when (req.op) {
+            SerialCtrlProtocol.OP_GET_CONFIG -> SerialCtrlResponse(
+                status = SerialCtrlProtocol.STATUS_OK,
+                val0 = baudRate,
+                val1 = SerialCtrlProtocol.packLineControl(dataBits, stopBitsWin, parityWin),
+            )
+
+            SerialCtrlProtocol.OP_SET_BAUD -> {
+                val newBaud = req.arg0
+                if (newBaud <= 0) {
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                }
+                try {
+                    ops.setParameters(newBaud, dataBits, stopBitsWin, parityWin)
+                } catch (e: UnsupportedOperationException) {
+                    onLog("Serial ctrl: unsupported baud=$newBaud (${e.message})")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                } catch (e: IllegalArgumentException) {
+                    onLog("Serial ctrl: invalid baud=$newBaud (${e.message})")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                } catch (e: Exception) {
+                    onLog("Serial ctrl: setBaud($newBaud) failed: ${e.message}")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                }
+                if (usbDebug || !firstBaudLogged || newBaud != baudRate) {
+                    firstBaudLogged = true
+                    onLog("Serial ctrl: baud=$newBaud ${formatLine(dataBits, stopBitsWin, parityWin)}")
+                }
+                baudRate = newBaud
+                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+            }
+
+            SerialCtrlProtocol.OP_SET_LINE -> {
+                val newBits = req.arg0
+                val newStop = req.arg1
+                val newParity = req.arg2
+                if (newBits !in 5..8 || newStop !in 0..2 || newParity !in 0..4) {
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                }
+                try {
+                    ops.setParameters(baudRate, newBits, newStop, newParity)
+                } catch (e: UnsupportedOperationException) {
+                    onLog("Serial ctrl: unsupported line ${formatLine(newBits, newStop, newParity)} (${e.message})")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                } catch (e: IllegalArgumentException) {
+                    onLog("Serial ctrl: invalid line ${formatLine(newBits, newStop, newParity)} (${e.message})")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                } catch (e: Exception) {
+                    onLog("Serial ctrl: setLine failed: ${e.message}")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                }
+                if (usbDebug || newBits != dataBits || newStop != stopBitsWin || newParity != parityWin) {
+                    onLog("Serial ctrl: line=${formatLine(newBits, newStop, newParity)} baud=$baudRate")
+                }
+                dataBits = newBits
+                stopBitsWin = newStop
+                parityWin = newParity
+                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+            }
+
+            SerialCtrlProtocol.OP_SET_BREAK -> {
+                val enabled = req.arg0 != 0
+                try {
+                    ops.setBreak(enabled)
+                } catch (e: UnsupportedOperationException) {
+                    if (!breakUnsupportedLogged) {
+                        breakUnsupportedLogged = true
+                        onLog("Serial ctrl: BREAK unsupported (${e.message})")
+                    }
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                } catch (e: Exception) {
+                    onLog("Serial ctrl: BREAK($enabled) failed: ${e.message}")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                }
+                if (usbDebug) {
+                    onLog("Serial ctrl: BREAK=${if (enabled) "ON" else "OFF"}")
+                } else if (enabled && !breakLoggedOnce) {
+                    breakLoggedOnce = true
+                    onLog("Serial ctrl: BREAK active (K-Line init)")
+                }
+                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+            }
+
+            SerialCtrlProtocol.OP_SET_MODEM -> {
+                val mask = req.arg0
+                val value = req.arg1
+                try {
+                    if ((mask and SerialCtrlProtocol.MODEM_DTR) != 0) {
+                        val nextDtr = (value and SerialCtrlProtocol.MODEM_DTR) != 0
+                        ops.setDtr(nextDtr)
+                        dtr = nextDtr
+                    }
+                    if ((mask and SerialCtrlProtocol.MODEM_RTS) != 0) {
+                        val nextRts = (value and SerialCtrlProtocol.MODEM_RTS) != 0
+                        ops.setRts(nextRts)
+                        rts = nextRts
+                    }
+                } catch (e: UnsupportedOperationException) {
+                    if (usbDebug) onLog("Serial ctrl: modem control unsupported (${e.message})")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                } catch (e: Exception) {
+                    onLog("Serial ctrl: setModem failed: ${e.message}")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                }
+                if (usbDebug) onLog("Serial ctrl: modem DTR=$dtr RTS=$rts")
+                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+            }
+
+            SerialCtrlProtocol.OP_GET_MODEM -> {
+                val bits = try {
+                    ops.getControlLineBits()
+                } catch (_: UnsupportedOperationException) {
+                    (if (dtr) SerialCtrlProtocol.MODEM_DTR else 0) or
+                        (if (rts) SerialCtrlProtocol.MODEM_RTS else 0)
+                } catch (e: Exception) {
+                    if (usbDebug) onLog("Serial ctrl: getModem failed: ${e.message}")
+                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                }
+                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK, val0 = bits)
+            }
+
+            SerialCtrlProtocol.OP_PURGE -> {
+                val purgeWrite = (req.arg0 and (SerialCtrlProtocol.PURGE_TXABORT or SerialCtrlProtocol.PURGE_TXCLEAR)) != 0
+                val purgeRead = (req.arg0 and (SerialCtrlProtocol.PURGE_RXABORT or SerialCtrlProtocol.PURGE_RXCLEAR)) != 0
+                if (purgeWrite || purgeRead) {
+                    try {
+                        ops.purgeHwBuffers(purgeWrite, purgeRead)
+                    } catch (e: UnsupportedOperationException) {
+                        if (usbDebug && !purgeUnsupportedLogged) {
+                            purgeUnsupportedLogged = true
+                            onLog("Serial ctrl: HW purge unsupported (${e.message})")
+                        }
+                        return SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+                    } catch (e: Exception) {
+                        onLog("Serial ctrl: purge failed: ${e.message}")
+                        return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                    }
+                }
+                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+            }
+
+            else -> SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+        }
+    }
+
+    private fun formatLine(bits: Int, stopWin: Int, parityWin: Int): String {
+        val parityChar = when (parityWin) {
+            SerialCtrlProtocol.PARITY_ODD -> 'O'
+            SerialCtrlProtocol.PARITY_EVEN -> 'E'
+            SerialCtrlProtocol.PARITY_MARK -> 'M'
+            SerialCtrlProtocol.PARITY_SPACE -> 'S'
+            else -> 'N'
+        }
+        val stopStr = when (stopWin) {
+            SerialCtrlProtocol.STOPBITS_1_5 -> "1.5"
+            SerialCtrlProtocol.STOPBITS_2 -> "2"
+            else -> "1"
+        }
+        return "${bits}${parityChar}${stopStr}"
+    }
+}

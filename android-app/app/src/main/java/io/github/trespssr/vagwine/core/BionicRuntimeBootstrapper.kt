@@ -14,10 +14,12 @@ import kotlinx.coroutines.withContext
 
 object BionicRuntimeBootstrapper {
     const val RUNTIME_RELEASE_BASE =
-        "https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18"
+        "https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18-r2"
     const val RUNTIME_TAR_NAME = "vagwine-11.18-bionic-arm64ec.tar.xz"
     const val RUNTIME_TAR_URL = "$RUNTIME_RELEASE_BASE/$RUNTIME_TAR_NAME"
     const val RUNTIME_SHA_URL = "$RUNTIME_TAR_URL.sha256"
+    const val RUNTIME_REV_FILE = ".vagwine-runtime-rev"
+    const val REQUIRED_RUNTIME_REVISION = "11.18-r2"
 
     fun wineDir(context: Context, settings: AppSettings): File =
         File(settings.effectiveBionicWineDir(context))
@@ -109,6 +111,12 @@ object BionicRuntimeBootstrapper {
         return if (parent.name.lowercase(Locale.US) in PROTECTED_TOP_DIR_NAMES) defaultDir else parent
     }
 
+    internal fun hasMatchingRuntimeRevision(wDir: File): Boolean {
+        val revFile = File(wDir, RUNTIME_REV_FILE)
+        return revFile.isFile &&
+            runCatching { revFile.readText(Charsets.UTF_8).trim() == REQUIRED_RUNTIME_REVISION }.getOrDefault(false)
+    }
+
     internal fun areRuntimeBinariesReadyInDir(wDir: File): Boolean {
         val wineBin = resolveWineBinary(wDir)
         val serverBin = resolveWineserverBinary(wDir)
@@ -123,7 +131,8 @@ object BionicRuntimeBootstrapper {
             sevenZipBin.isFile &&
             sevenZipBin.canExecute() &&
             fex32Dll.isFile &&
-            fex64Dll.isFile
+            fex64Dll.isFile &&
+            hasMatchingRuntimeRevision(wDir)
     }
 
     fun areRuntimeBinariesReady(context: Context, settings: AppSettings): Boolean =
@@ -307,7 +316,7 @@ object BionicRuntimeBootstrapper {
             extractShims(context, stagingDir)
 
             if (!areRuntimeBinariesReadyInDir(stagingDir)) {
-                error("Extracted Bionic bundle is missing bin/wine, bin/7zz, or FEXCore DLLs")
+                error("Extracted Bionic bundle is missing bin/wine, bin/7zz, FEXCore DLLs, or revision $REQUIRED_RUNTIME_REVISION")
             }
 
             BionicArm64ecEngine.stopAllProcesses(context, settings)
@@ -351,7 +360,7 @@ object BionicRuntimeBootstrapper {
             )
             extractShims(context, stagingDir)
             if (!areRuntimeBinariesReadyInDir(stagingDir)) {
-                onLog("[bionic] ERROR: Archive does not contain bin/wine, bin/7zz, and FEXCore DLLs")
+                onLog("[bionic] ERROR: Archive does not contain bin/wine, bin/7zz, FEXCore DLLs, and required revision $REQUIRED_RUNTIME_REVISION")
                 return@withContext false
             }
             BionicArm64ecEngine.stopAllProcesses(context, settings)

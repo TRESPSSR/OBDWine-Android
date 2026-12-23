@@ -320,11 +320,16 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeClosePty(
 
 JNIEXPORT void JNICALL
 Java_io_github_trespssr_vagwine_usb_NativePty_nativeFlushPty(
-    JNIEnv *env, jclass clazz, jint master_fd, jint slave_fd) {
+    JNIEnv *env, jclass clazz, jint master_fd, jint slave_fd,
+    jboolean flush_tx, jboolean flush_rx) {
     (void)env;
     (void)clazz;
-    if (master_fd >= 0) tcflush(master_fd, TCIOFLUSH);
-    if (slave_fd >= 0) tcflush(slave_fd, TCIOFLUSH);
+    /* Linux PTY directions:
+     *   Wine -> USB (TX) queues into master_fd's input buffer -> tcflush(master_fd, TCIFLUSH)
+     *   USB -> Wine (RX) queues into slave_fd's input buffer  -> tcflush(slave_fd, TCIFLUSH)
+     */
+    if (flush_tx && master_fd >= 0) tcflush(master_fd, TCIFLUSH);
+    if (flush_rx && slave_fd >= 0) tcflush(slave_fd, TCIFLUSH);
 }
 
 JNIEXPORT jint JNICALL
@@ -394,7 +399,18 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeAcceptUnixClient(
 
     int client = accept4(server_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
     if (client < 0) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+            return -EAGAIN;
+        }
         return -errno;
+    }
+    struct ucred cred;
+    socklen_t cred_len = sizeof(cred);
+    if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 ||
+        cred_len != sizeof(cred) ||
+        cred.uid != getuid()) {
+        close(client);
+        return -EAGAIN;
     }
     return client;
 }
@@ -414,14 +430,25 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
 
     uint64_t wait_ms = timeout_ms > 0 ? (uint64_t)timeout_ms : 1000u;
     uint64_t deadline = monotonic_ms() + wait_ms;
+    int extended_for_partial = 0;
     int total = 0;
     while (total < length) {
         uint64_t now = monotonic_ms();
         if (now >= deadline) {
-            total = -ETIMEDOUT;
-            break;
+            if (total == 0) {
+                total = -ETIMEDOUT;
+                break;
+            }
+            if (!extended_for_partial) {
+                extended_for_partial = 1;
+                deadline = now + 2000u;
+            } else {
+                total = -ECONNRESET;
+                break;
+            }
         }
-        int rem = (int)(deadline - now);
+        uint64_t diff = deadline - now;
+        int rem = (diff > 60000u) ? 60000 : (int)diff;
         struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
         int pr = poll(&pfd, 1, rem);
         if (pr < 0) {
@@ -430,7 +457,16 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
             break;
         }
         if (pr == 0) {
-            total = -ETIMEDOUT;
+            if (total == 0) {
+                total = -ETIMEDOUT;
+                break;
+            }
+            if (!extended_for_partial) {
+                extended_for_partial = 1;
+                deadline = monotonic_ms() + 2000u;
+                continue;
+            }
+            total = -ECONNRESET;
             break;
         }
         if ((pfd.revents & (POLLERR | POLLNVAL)) != 0) {
@@ -456,6 +492,13 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
             break;
         }
         total += (int)n;
+        if (total < length && !extended_for_partial) {
+            uint64_t min_deadline = monotonic_ms() + 2000u;
+            if (deadline < min_deadline) {
+                deadline = min_deadline;
+            }
+            extended_for_partial = 1;
+        }
     }
 
     (*env)->ReleaseByteArrayElements(env, buffer, dst, total > 0 ? 0 : JNI_ABORT);
@@ -516,6 +559,14 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWriteAll(
 
     (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
     return total;
+}
+
+JNIEXPORT void JNICALL
+Java_io_github_trespssr_vagwine_usb_NativePty_nativeShutdownFd(
+    JNIEnv *env, jclass clazz, jint fd) {
+    (void)env;
+    (void)clazz;
+    if (fd >= 0) shutdown(fd, SHUT_RDWR);
 }
 
 JNIEXPORT void JNICALL
