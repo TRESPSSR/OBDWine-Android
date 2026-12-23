@@ -636,8 +636,8 @@ object BionicArm64ecEngine : RuntimeEngine {
         context: Context,
         settings: AppSettings,
         timeoutMs: Long = 0L,
-        onProcessStarted: ((Process) -> Unit)? = null,
         onLog: (String) -> Unit,
+        onProcessStarted: ((Process) -> Unit)? = null,
     ): Int {
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val serverBin = BionicRuntimeBootstrapper.resolveWineserverBinary(wineDir)
