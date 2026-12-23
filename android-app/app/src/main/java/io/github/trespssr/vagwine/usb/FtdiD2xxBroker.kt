@@ -7,6 +7,7 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.os.Process
 import android.os.SystemClock
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import java.io.BufferedInputStream
@@ -21,6 +22,8 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,7 +54,13 @@ class FtdiD2xxBroker(
     private var purgeCompletedNs: Long = System.nanoTime() - 10_000_000_000L
     @Volatile
     private var lastUsbActivityMs: Long = SystemClock.elapsedRealtime()
+    @Volatile
+    private var lastRxObservedNs: Long = 0L
+    @Volatile
+    private var loggedIdleTimeoutSinceRx: Boolean = true
     private val activeClients = CopyOnWriteArrayList<Socket>()
+    private val activeClientThreads: MutableSet<Thread> =
+        Collections.newSetFromMap(ConcurrentHashMap<Thread, Boolean>())
     @Volatile
     private var serverSocket: ServerSocket? = null
     @Volatile
@@ -295,6 +304,16 @@ class FtdiD2xxBroker(
         runCatching { serverSocket?.close() }
         serverSocket = null
         joinThreadQuietly(prevAccept)
+        val clientThreadsSnapshot = activeClientThreads.toList()
+        val joinDeadlineNs = System.nanoTime() + 1_000_000_000L
+        for (t in clientThreadsSnapshot) {
+            if (t === Thread.currentThread() || !t.isAlive) continue
+            val remMs = ((joinDeadlineNs - System.nanoTime()) + 999_999L) / 1_000_000L
+            if (remMs <= 0L) break
+            runCatching { t.interrupt() }
+            runCatching { t.join(minOf(250L, remMs)) }
+        }
+        activeClientThreads.clear()
         joinThreadQuietly(prevReader)
         joinThreadQuietly(prevKeepalive)
         synchronized(usbIoLock) {
@@ -319,21 +338,35 @@ class FtdiD2xxBroker(
             } catch (_: Throwable) {
                 break
             }
+            if (!running.get()) {
+                runCatching { client.close() }
+                break
+            }
             activeClients += client
-            Thread({ handleClient(client, onLog) }, "vagwine-ftdi-rpc").apply {
+            val clientThread = Thread({ handleClient(client, onLog) }, "vagwine-ftdi-rpc").apply {
                 isDaemon = true
-                start()
+            }
+            activeClientThreads.add(clientThread)
+            try {
+                clientThread.start()
+            } catch (t: Throwable) {
+                activeClientThreads.remove(clientThread)
+                activeClients.remove(client)
+                runCatching { client.close() }
+                throw t
             }
         }
     }
 
     private fun bulkInLoop(gen: Int, conn: UsbDeviceConnection, inEp: UsbEndpoint, onLog: (String) -> Unit) {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
         val maxPkt = inEp.maxPacketSize.coerceAtLeast(64)
         val raw = ByteArray(maxPkt * 8)
+        val strippedBuf = ByteArray(raw.size)
         var fastErrCount = 0
         var consecutiveHaltRecoveries = 0
         while (running.get() && readerGen.get() == gen) {
-            if (!ring.waitForSpace(raw.size, 50L) { running.get() && readerGen.get() == gen }) {
+            if (!ring.waitForSpace(raw.size, 50L, running, readerGen, gen)) {
                 continue
             }
             val pg = purgeGen.get()
@@ -362,31 +395,41 @@ class FtdiD2xxBroker(
                 ) {
                     continue
                 }
-                if (n >= 2) {
-                    val (modemPair, payload) = FtdiD2xxProtocol.stripBulkInPackets(raw, n, maxPkt)
+                if (n == 2) {
+                    val modemPair = (raw[0].toInt() and 0xFF) or ((raw[1].toInt() and 0xFF) shl 8)
                     val prevModem = lastModemStatus
                     lastModemStatus = modemPair
-                    var newEvents = 0
                     if ((modemPair and 0xFF) != (prevModem and 0xFF)) {
-                        newEvents = newEvents or FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS
+                        ring.recordEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS)
                     }
-                    if (payload.isNotEmpty()) {
+                } else if (n > 2) {
+                    val packed = FtdiD2xxProtocol.stripBulkInPacketsInto(raw, n, maxPkt, strippedBuf)
+                    val modemPair = (packed ushr 32).toInt()
+                    val outLen = packed.toInt()
+                    val prevModem = lastModemStatus
+                    lastModemStatus = modemPair
+                    val modemChanged = (modemPair and 0xFF) != (prevModem and 0xFF)
+                    if (outLen > 0) {
                         val dropped = ring.appendIfPurgeGenMatches(
-                            payload,
+                            strippedBuf,
+                            0,
+                            outLen,
                             appendPurgeGen,
                             recordRxCharEvent = true,
                         )
                         if (dropped >= 0) {
+                            lastRxObservedNs = completedNs
+                            loggedIdleTimeoutSinceRx = false
                             if (dropped > 0) {
                                 onLog("[usb] WARNING: FTDI RX buffer overrun dropped $dropped byte(s)")
                             }
                             if (usbDebug) {
-                                onLog(HidBrokerProtocol.formatHexDump("D2XX IN", payload))
+                                onLog(HidBrokerProtocol.formatHexDump("D2XX IN", strippedBuf.copyOf(outLen)))
                             }
                         }
                     }
-                    if (newEvents != 0) {
-                        ring.recordEvent(newEvents)
+                    if (modemChanged) {
+                        ring.recordEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS)
                     }
                 }
             } else if (n == 0) {
@@ -501,11 +544,13 @@ class FtdiD2xxBroker(
     }
 
     private fun handleClient(sock: Socket, onLog: (String) -> Unit) {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
         try {
             sock.use { s ->
                 val inp = DataInputStream(BufferedInputStream(s.getInputStream(), 8192))
                 val out = s.getOutputStream()
                 val hdr = ByteArray(16)
+                val logSlot = arrayOfNulls<String>(2)
                 var authenticated = sessionToken.isEmpty()
                 while (running.get()) {
                     try {
@@ -532,8 +577,20 @@ class FtdiD2xxBroker(
                         writeResponse(out, FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK))
                         continue
                     }
-                    val resp = dispatch(cmd, flags, handle, payload, onLog)
+                    logSlot[0] = null
+                    logSlot[1] = null
+                    val resp = dispatch(cmd, flags, handle, payload, logSlot)
                     writeResponse(out, resp)
+                    val log0 = logSlot[0]
+                    if (log0 != null) {
+                        logSlot[0] = null
+                        onLog(log0)
+                    }
+                    val log1 = logSlot[1]
+                    if (log1 != null) {
+                        logSlot[1] = null
+                        onLog(log1)
+                    }
                 }
             }
         } catch (_: IOException) {
@@ -542,6 +599,7 @@ class FtdiD2xxBroker(
             onLog("FTDI D2XX RPC client error: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             activeClients.remove(sock)
+            activeClientThreads.remove(Thread.currentThread())
         }
     }
 
@@ -550,7 +608,7 @@ class FtdiD2xxBroker(
         out.flush()
     }
 
-    private fun dispatch(cmd: Int, flags: Int, handle: Int, payload: ByteArray, onLog: (String) -> Unit): ByteArray {
+    private fun dispatch(cmd: Int, flags: Int, handle: Int, payload: ByteArray, logSlot: Array<String?>): ByteArray {
         val dev = device
         val conn = connection
         val pb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
@@ -602,7 +660,7 @@ class FtdiD2xxBroker(
                 performRxPurgeLocked(curConn, 0)
                 h
             } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-            if (usbDebug) onLog("D2XX OPEN -> handle=$newHandle")
+            if (usbDebug) logSlot[0] = "D2XX OPEN -> handle=$newHandle"
             val out = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(newHandle).array()
             return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, out)
         }
@@ -613,11 +671,15 @@ class FtdiD2xxBroker(
 
         return when (cmd) {
             FtdiD2xxProtocol.CMD_CLOSE -> {
-                openHandle.set(0)
+                if (!openHandle.compareAndSet(handle, 0)) {
+                    return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_HANDLE)
+                }
                 purgeGen.incrementAndGet()
+                lastRxObservedNs = 0L
+                loggedIdleTimeoutSinceRx = true
                 ring.purge()
                 ring.wakeAll()
-                if (usbDebug) onLog("D2XX CLOSE")
+                if (usbDebug) logSlot[0] = "D2XX CLOSE"
                 FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK)
             }
             FtdiD2xxProtocol.CMD_RESET -> {
@@ -625,7 +687,7 @@ class FtdiD2xxBroker(
                     val curConn = connection ?: return@synchronized null
                     performRxPurgeLocked(curConn, 0)
                 } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                if (usbDebug) onLog("D2XX RESET flags=$flags rc=$rc")
+                if (usbDebug) logSlot[0] = "D2XX RESET flags=$flags rc=$rc"
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_PURGE -> {
@@ -643,7 +705,7 @@ class FtdiD2xxBroker(
                     }
                     allOk
                 } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                if (usbDebug) onLog("D2XX PURGE mask=$mask")
+                if (usbDebug) logSlot[0] = "D2XX PURGE mask=$mask"
                 FtdiD2xxProtocol.buildResponse(if (ok) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_SET_BAUD -> {
@@ -654,7 +716,7 @@ class FtdiD2xxBroker(
                     val curConn = connection ?: return@synchronized null
                     vendorOut(curConn, SIO_SET_BAUDRATE, wVal, wIdx)
                 } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                if (usbDebug) onLog("D2XX SET_BAUD $baud (wVal=0x%04x wIdx=0x%04x) rc=$rc".format(wVal, wIdx))
+                if (usbDebug) logSlot[0] = "D2XX SET_BAUD $baud (wVal=0x%04x wIdx=0x%04x) rc=$rc".format(wVal, wIdx)
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_SET_DIVISOR -> {
@@ -664,21 +726,23 @@ class FtdiD2xxBroker(
                     val curConn = connection ?: return@synchronized null
                     vendorOut(curConn, SIO_SET_BAUDRATE, div, wIdx)
                 } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                if (usbDebug) onLog("D2XX SET_DIVISOR $div rc=$rc")
+                if (usbDebug) logSlot[0] = "D2XX SET_DIVISOR $div rc=$rc"
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
-            FtdiD2xxProtocol.CMD_SET_DATA -> synchronized(usbIoLock) {
-                if (payload.size < 3) return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_PARAMETER)
-                val curConn = connection ?: return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
+            FtdiD2xxProtocol.CMD_SET_DATA -> {
+                if (payload.size < 3) return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_PARAMETER)
                 val bits = payload[0].toInt() and 0xFF
                 val stopBits = payload[1].toInt() and 0xFF
                 val parity = payload[2].toInt() and 0xFF
                 val wVal = (bits and 0xFF) or
                     ((parity and 0x07) shl 8) or
                     (if (stopBits == 2) (2 shl 11) else 0)
-                lastDataWordValue = wVal
-                val rc = vendorOut(curConn, SIO_SET_DATA, wVal, ftdiChannelIndex)
-                if (usbDebug) onLog("D2XX SET_DATA bits=$bits stop=$stopBits parity=$parity rc=$rc")
+                val rc = synchronized(usbIoLock) {
+                    val curConn = connection ?: return@synchronized null
+                    lastDataWordValue = wVal
+                    vendorOut(curConn, SIO_SET_DATA, wVal, ftdiChannelIndex)
+                } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
+                if (usbDebug) logSlot[0] = "D2XX SET_DATA bits=$bits stop=$stopBits parity=$parity rc=$rc"
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_SET_FLOW -> {
@@ -692,25 +756,27 @@ class FtdiD2xxBroker(
                     val curConn = connection ?: return@synchronized null
                     vendorOut(curConn, SIO_SET_FLOW_CTRL, wVal, flowIndex)
                 } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                if (usbDebug) onLog("D2XX SET_FLOW 0x%04x rc=$rc".format(flow))
+                if (usbDebug) logSlot[0] = "D2XX SET_FLOW 0x%04x rc=$rc".format(flow)
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
-            FtdiD2xxProtocol.CMD_SET_MODEM_CTRL -> synchronized(usbIoLock) {
-                if (payload.size < 2) return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_PARAMETER)
-                val curConn = connection ?: return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
+            FtdiD2xxProtocol.CMD_SET_MODEM_CTRL -> {
+                if (payload.size < 2) return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_PARAMETER)
                 val op = payload[0].toInt() and 0xFF
                 val state = payload[1].toInt() and 0xFF
-                val rc = when (op) {
-                    1 -> vendorOut(curConn, SIO_SET_MODEM_CTRL, if (state != 0) 0x0101 else 0x0100, ftdiChannelIndex)
-                    2 -> vendorOut(curConn, SIO_SET_MODEM_CTRL, if (state != 0) 0x0202 else 0x0200, ftdiChannelIndex)
-                    3 -> {
-                        val breakVal = if (state != 0) (lastDataWordValue or 0x4000) else (lastDataWordValue and 0x4000.inv())
-                        lastDataWordValue = breakVal
-                        vendorOut(curConn, SIO_SET_DATA, breakVal, ftdiChannelIndex)
+                val rc = synchronized(usbIoLock) {
+                    val curConn = connection ?: return@synchronized null
+                    when (op) {
+                        1 -> vendorOut(curConn, SIO_SET_MODEM_CTRL, if (state != 0) 0x0101 else 0x0100, ftdiChannelIndex)
+                        2 -> vendorOut(curConn, SIO_SET_MODEM_CTRL, if (state != 0) 0x0202 else 0x0200, ftdiChannelIndex)
+                        3 -> {
+                            val breakVal = if (state != 0) (lastDataWordValue or 0x4000) else (lastDataWordValue and 0x4000.inv())
+                            lastDataWordValue = breakVal
+                            vendorOut(curConn, SIO_SET_DATA, breakVal, ftdiChannelIndex)
+                        }
+                        else -> -1
                     }
-                    else -> -1
-                }
-                if (usbDebug) onLog("D2XX MODEM op=$op state=$state rc=$rc")
+                } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
+                if (usbDebug) logSlot[0] = "D2XX MODEM op=$op state=$state rc=$rc"
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_SET_LATENCY -> {
@@ -724,7 +790,7 @@ class FtdiD2xxBroker(
                     if (r >= 0) currentLatencyMs = timer
                     r
                 } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                if (usbDebug) onLog("D2XX SET_LATENCY $timer ms (req=$requested) rc=$rc")
+                if (usbDebug) logSlot[0] = "D2XX SET_LATENCY $timer ms (req=$requested) rc=$rc"
                 FtdiD2xxProtocol.buildResponse(if (rc >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_GET_LATENCY -> synchronized(usbIoLock) {
@@ -747,7 +813,7 @@ class FtdiD2xxBroker(
                     val rc2 = vendorOut(curConn, SIO_SET_ERROR_CHAR, erCh or (if (erEn != 0) 0x0100 else 0), ftdiChannelIndex)
                     rc1 to rc2
                 } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                if (usbDebug) onLog("D2XX SET_CHARS ev=0x%02x(%d) err=0x%02x(%d) rc=%d/%d".format(evCh, evEn, erCh, erEn, res.first, res.second))
+                if (usbDebug) logSlot[0] = "D2XX SET_CHARS ev=0x%02x(%d) err=0x%02x(%d) rc=%d/%d".format(evCh, evEn, erCh, erEn, res.first, res.second)
                 FtdiD2xxProtocol.buildResponse(if (res.first >= 0 && res.second >= 0) FtdiD2xxProtocol.FT_OK else FtdiD2xxProtocol.FT_IO_ERROR)
             }
             FtdiD2xxProtocol.CMD_SET_BITMODE -> synchronized(usbIoLock) {
@@ -804,7 +870,7 @@ class FtdiD2xxBroker(
                 val rt = pb.int
                 val wt = pb.int
                 writeTimeoutMs = if (wt <= 0) 2000 else wt.coerceIn(200, 30_000)
-                if (usbDebug) onLog("D2XX SET_TIMEOUTS read=${rt}ms write=${wt}ms (effWrite=${writeTimeoutMs}ms)")
+                if (usbDebug) logSlot[0] = "D2XX SET_TIMEOUTS read=${rt}ms write=${wt}ms (effWrite=${writeTimeoutMs}ms)"
                 FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK)
             }
             FtdiD2xxProtocol.CMD_READ -> {
@@ -827,9 +893,22 @@ class FtdiD2xxBroker(
                 }
                 if (usbDebug) {
                     if (data.isNotEmpty()) {
-                        onLog(HidBrokerProtocol.formatHexDump("D2XX READ", data))
-                    } else if (timeoutMs >= 50) {
-                        onLog("D2XX READ timeout (min=$minBytes max=$maxFetchBytes to=${timeoutMs}ms)")
+                        logSlot[0] = HidBrokerProtocol.formatHexDump("D2XX READ", data)
+                        if (data.size < minBytes && timeoutMs > 0) {
+                            logSlot[1] = "D2XX READ partial timeout (got=${data.size} min=$minBytes max=$maxFetchBytes to=${timeoutMs}ms)"
+                        }
+                    } else if (timeoutMs > 0) {
+                        val nowNs = System.nanoTime()
+                        val lastRx = lastRxObservedNs
+                        val recentRx = lastRx != 0L && (nowNs - lastRx) in 0L..500_000_000L
+                        if (timeoutMs >= 50) {
+                            if (recentRx) loggedIdleTimeoutSinceRx = true
+                            logSlot[0] = "D2XX READ timeout (min=$minBytes max=$maxFetchBytes to=${timeoutMs}ms)"
+                        } else if (recentRx && !loggedIdleTimeoutSinceRx) {
+                            loggedIdleTimeoutSinceRx = true
+                            val afterRxMs = (nowNs - lastRx) / 1_000_000L
+                            logSlot[0] = "D2XX READ timeout (min=$minBytes max=$maxFetchBytes to=${timeoutMs}ms afterRx=${afterRxMs}ms)"
+                        }
                     }
                 }
                 FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, data)
@@ -858,17 +937,17 @@ class FtdiD2xxBroker(
                 val (status, sent) = writeOutcome
                 if (status < 0) return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_IO_ERROR)
                 if (usbDebug && payload.isNotEmpty()) {
-                    onLog(HidBrokerProtocol.formatHexDump("D2XX WRITE($sent)", payload))
+                    logSlot[0] = HidBrokerProtocol.formatHexDump("D2XX WRITE($sent)", payload)
                 }
                 val out = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(sent).array()
                 FtdiD2xxProtocol.buildResponse(status, out)
             }
-            FtdiD2xxProtocol.CMD_READ_EE -> synchronized(usbIoLock) {
-                if (payload.size < 4) return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_PARAMETER)
+            FtdiD2xxProtocol.CMD_READ_EE -> {
+                if (payload.size < 4) return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_PARAMETER)
                 val wordOff = pb.int
                 val word = readEepromWord(wordOff)
-                    ?: return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_IO_ERROR)
-                if (usbDebug) onLog("D2XX READ_EE[0x%02x]=0x%04x".format(wordOff, word))
+                    ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_IO_ERROR)
+                if (usbDebug) logSlot[0] = "D2XX READ_EE[0x%02x]=0x%04x".format(wordOff, word)
                 val out = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN).putShort(word.toShort()).array()
                 FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, out)
             }
@@ -889,8 +968,13 @@ class FtdiD2xxBroker(
     private fun performRxPurgeLocked(conn: UsbDeviceConnection, resetValue: Int): Int {
         purgeInFlight = true
         purgeGen.incrementAndGet()
+        lastRxObservedNs = 0L
+        loggedIdleTimeoutSinceRx = true
         return try {
             val rc = vendorOut(conn, SIO_RESET, resetValue, ftdiChannelIndex)
+            if (resetValue == 0 && rc >= 0) {
+                lastDataWordValue = lastDataWordValue and 0x4000.inv()
+            }
             ring.purge()
             purgeCompletedNs = System.nanoTime()
             purgeInFlight = false
@@ -965,9 +1049,31 @@ internal class FtdiRingBuffer(private val capacity: Int = 65536) {
         isRunning: () -> Boolean = { true },
     ): Boolean {
         val want = needed.coerceIn(1, capacity)
-        val deadlineNs = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
         synchronized(ringLock) {
+            if ((capacity - ringCount) >= want) return true
+            val deadlineNs = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
             while ((capacity - ringCount) < want && isRunning()) {
+                val remNs = deadlineNs - System.nanoTime()
+                if (remNs <= 0L) return false
+                val waitMs = minOf((remNs + 999_999L) / 1_000_000L, 20L)
+                ringLock.wait(waitMs)
+            }
+            return (capacity - ringCount) >= want
+        }
+    }
+
+    fun waitForSpace(
+        needed: Int,
+        timeoutMs: Long,
+        running: AtomicBoolean,
+        readerGen: AtomicInteger,
+        expectedGen: Int,
+    ): Boolean {
+        val want = needed.coerceIn(1, capacity)
+        synchronized(ringLock) {
+            if ((capacity - ringCount) >= want) return true
+            val deadlineNs = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
+            while ((capacity - ringCount) < want && running.get() && readerGen.get() == expectedGen) {
                 val remNs = deadlineNs - System.nanoTime()
                 if (remNs <= 0L) return false
                 val waitMs = minOf((remNs + 999_999L) / 1_000_000L, 20L)
@@ -980,7 +1086,7 @@ internal class FtdiRingBuffer(private val capacity: Int = 65536) {
     fun append(data: ByteArray): Int {
         if (data.isEmpty()) return 0
         synchronized(ringLock) {
-            return appendLocked(data)
+            return appendLocked(data, 0, data.size)
         }
     }
 
@@ -988,21 +1094,30 @@ internal class FtdiRingBuffer(private val capacity: Int = 65536) {
         data: ByteArray,
         expectedPurgeGen: Int,
         recordRxCharEvent: Boolean = false,
+    ): Int = appendIfPurgeGenMatches(data, 0, data.size, expectedPurgeGen, recordRxCharEvent)
+
+    fun appendIfPurgeGenMatches(
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        expectedPurgeGen: Int,
+        recordRxCharEvent: Boolean = false,
     ): Int {
-        if (data.isEmpty()) return 0
+        if (length <= 0) return 0
+        require(offset >= 0 && length <= data.size - offset)
         synchronized(ringLock) {
             if (ringPurgeGen != expectedPurgeGen) return -1
-            return appendLocked(data, if (recordRxCharEvent) FtdiD2xxProtocol.FT_EVENT_RXCHAR else 0)
+            return appendLocked(data, offset, length, if (recordRxCharEvent) FtdiD2xxProtocol.FT_EVENT_RXCHAR else 0)
         }
     }
 
-    private fun appendLocked(data: ByteArray, eventMask: Int = 0): Int {
-        var srcOff = 0
-        var len = data.size
+    private fun appendLocked(data: ByteArray, offset: Int, length: Int, eventMask: Int = 0): Int {
+        var srcOff = offset
+        var len = length
         var dropped = 0
         if (len >= capacity) {
             dropped = ringCount + (len - capacity)
-            srcOff = len - capacity
+            srcOff = offset + (len - capacity)
             len = capacity
             head = 0
             tail = 0
@@ -1042,12 +1157,15 @@ internal class FtdiRingBuffer(private val capacity: Int = 65536) {
         val targetMax = maxFetchBytes.coerceIn(targetMin, capacity)
         val deadlineNs = System.nanoTime() + timeoutMs.coerceIn(0, 60_000) * 1_000_000L
         synchronized(ringLock) {
+            val startPurgeGen = ringPurgeGen
             while (ringCount < targetMin && isRunning()) {
+                if (ringPurgeGen != startPurgeGen) return ByteArray(0)
                 val remNs = deadlineNs - System.nanoTime()
                 if (remNs <= 0L) break
                 val waitMs = minOf((remNs + 999_999L) / 1_000_000L, 50L)
                 ringLock.wait(waitMs)
             }
+            if (ringPurgeGen != startPurgeGen) return ByteArray(0)
             val n = minOf(targetMax, ringCount)
             if (n <= 0) return ByteArray(0)
             val out = ByteArray(n)

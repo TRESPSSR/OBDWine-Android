@@ -91,4 +91,21 @@ class LorieSurfaceBridgeTest {
         assertEquals(Action.SKIP, tracker.evaluate(null, surface, 32, 32).action)
         assertEquals(Action.ATTACH, tracker.evaluate(cmd, surface, 32, 32).action)
     }
+
+    @Test
+    fun `non-positive dimensions skip attach while null surface still detaches`() {
+        val tracker = SurfaceSlotTracker()
+        val cmd = Any()
+        val surface = Any()
+
+        assertEquals(Action.SKIP, tracker.evaluate(cmd, surface, 0, 0).action)
+        assertEquals(Action.SKIP, tracker.evaluate(cmd, surface, 0, 480).action)
+        assertEquals(Action.SKIP, tracker.evaluate(cmd, surface, 640, 0).action)
+        assertEquals(Action.SKIP, tracker.evaluate(cmd, surface, -1, 480).action)
+
+        assertEquals(Action.ATTACH, tracker.evaluate(cmd, surface, 640, 480).action)
+        tracker.markAttached(cmd, surface, 640, 480)
+        assertEquals(Action.SKIP, tracker.evaluate(cmd, surface, 0, 0).action)
+        assertEquals(Action.DETACH, tracker.evaluate(cmd, null, 0, 0).action)
+    }
 }

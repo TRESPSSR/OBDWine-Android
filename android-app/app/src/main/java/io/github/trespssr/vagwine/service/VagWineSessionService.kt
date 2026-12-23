@@ -232,6 +232,11 @@ class VagWineSessionService : Service() {
     ) {
         val x11Host = X11HostResolver.resolve()
         var x11Session: X11Session? = null
+        var ownedHid: HidBrokerUsbTransport? = null
+        var ownedD2xx: FtdiD2xxBroker? = null
+        var ownedFtdi: FtdiPtyUsbTransport? = null
+        var ownedReceiver: BroadcastReceiver? = null
+        val ownedDeviceIds = HashSet<Int>()
         var ftdiSessionTokenHex: String? = null
         var ftdiActive = false
         var hidActive = false
@@ -387,13 +392,15 @@ class VagWineSessionService : Service() {
                             onUnexpectedDisconnect = { reason ->
                                 detachChannel.trySend(UsbDetachEvent(gen, dev.deviceId, reason))
                             },
-                            onLog = { LogRepository.append("usb", it) },
+                            onLog = ::logUsbMessage,
                         )
                         if (started) {
                             var kept = false
                             teardownMutex.withLock {
                                 if (!serviceDestroyed && !userRequestedStop.get() && sessionGen.get() == gen) {
                                     hidTransport = hid
+                                    ownedHid = hid
+                                    ownedDeviceIds.add(dev.deviceId)
                                     hidActive = true
                                     synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
                                     kept = true
@@ -412,13 +419,15 @@ class VagWineSessionService : Service() {
                                 onUnexpectedDisconnect = { reason ->
                                     detachChannel.trySend(UsbDetachEvent(gen, dev.deviceId, reason))
                                 },
-                                onLog = { LogRepository.append("usb", it) },
+                                onLog = ::logUsbMessage,
                             )
                             if (port != null) {
                                 var kept = false
                                 teardownMutex.withLock {
                                     if (!serviceDestroyed && !userRequestedStop.get() && sessionGen.get() == gen) {
                                         ftdiD2xxBroker = broker
+                                        ownedD2xx = broker
+                                        ownedDeviceIds.add(dev.deviceId)
                                         ftdiBrokerPort = port
                                         ftdiSessionTokenHex = token.joinToString("") { "%02x".format(it) }
                                         ftdiActive = true
@@ -439,13 +448,15 @@ class VagWineSessionService : Service() {
                                 onUnexpectedDisconnect = { reason ->
                                     detachChannel.trySend(UsbDetachEvent(gen, dev.deviceId, reason))
                                 },
-                                onLog = { LogRepository.append("usb", it) },
+                                onLog = ::logUsbMessage,
                             )
                             if (started) {
                                 var kept = false
                                 teardownMutex.withLock {
                                     if (!serviceDestroyed && !userRequestedStop.get() && sessionGen.get() == gen) {
                                         ftdiTransport = ftdi
+                                        ownedFtdi = ftdi
+                                        ownedDeviceIds.add(dev.deviceId)
                                         ftdiActive = true
                                         synchronized(activeUsbDevices) { activeUsbDevices.add(dev) }
                                         kept = true
@@ -456,7 +467,7 @@ class VagWineSessionService : Service() {
                         }
                     }
                 }
-                registerUsbHotplugReceiver(gen)
+                ownedReceiver = registerUsbHotplugReceiver(gen)
             }
 
             updateNotification("Starting ${x11Host.backendName}...")
@@ -572,19 +583,48 @@ class VagWineSessionService : Service() {
             withContext(NonCancellable) {
                 try {
                     teardownMutex.withLock {
-                        if (sessionGen.get() == gen) {
-                            cleanupStagedInstallerIfCached(installerHostPath)
+                        val isCurrent = sessionGen.get() == gen
+                        cleanupStagedInstallerIfCached(installerHostPath, clearEntireCacheDir = isCurrent)
+                        if (isCurrent) {
                             unregisterUsbHotplugReceiver()
                             stopUsbBridges()
                             publishUsbBanner(emptyList(), disconnected = false)
-                            val sessionToStop = x11Session ?: activeX11Session
-                            activeX11Session = null
-                            if (sessionToStop != null) {
-                                x11Host.stopDisplay(this@VagWineSessionService, sessionToStop)
+                        } else {
+                            unregisterUsbHotplugReceiverIfSame(ownedReceiver)
+                            ownedFtdi?.let { bridge ->
+                                runCatching { bridge.stop() }
+                                if (ftdiTransport === bridge) ftdiTransport = null
                             }
+                            ownedD2xx?.let { bridge ->
+                                runCatching { bridge.stop() }
+                                if (ftdiD2xxBroker === bridge) ftdiD2xxBroker = null
+                            }
+                            ownedHid?.let { bridge ->
+                                runCatching { bridge.stop() }
+                                if (hidTransport === bridge) hidTransport = null
+                            }
+                            if (ownedDeviceIds.isNotEmpty()) {
+                                synchronized(activeUsbDevices) {
+                                    activeUsbDevices.removeAll { it.deviceId in ownedDeviceIds }
+                                }
+                            }
+                            if (ftdiTransport == null && ftdiD2xxBroker == null && hidTransport == null) {
+                                publishUsbBanner(emptyList(), disconnected = false)
+                            }
+                        }
+                        val sessionToStop = if (isCurrent) (x11Session ?: activeX11Session) else x11Session
+                        if (sessionToStop != null) {
+                            if (activeX11Session === sessionToStop) {
+                                activeX11Session = null
+                            }
+                            x11Host.stopDisplay(this@VagWineSessionService, sessionToStop)
+                        }
+                        if (isCurrent || activeX11Session == null) {
                             sendBroadcast(
                                 Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName),
                             )
+                        }
+                        if (isCurrent) {
                             val latestSettings = SettingsStore(this@VagWineSessionService).load()
                             refreshStatusNow(this@VagWineSessionService, latestSettings)
                             activeJob = null
@@ -598,7 +638,10 @@ class VagWineSessionService : Service() {
         }
     }
 
-    private fun cleanupStagedInstallerIfCached(installerHostPath: String?) {
+    private fun cleanupStagedInstallerIfCached(
+        installerHostPath: String?,
+        clearEntireCacheDir: Boolean = true,
+    ) {
         val installerCacheDir = File(cacheDir, "vcds-installer")
         runCatching {
             val cacheCanon = installerCacheDir.canonicalPath
@@ -609,7 +652,7 @@ class VagWineSessionService : Service() {
                     target.delete()
                 }
             }
-            if (installerCacheDir.isDirectory) {
+            if (clearEntireCacheDir && installerCacheDir.isDirectory) {
                 installerCacheDir.listFiles()?.forEach { child ->
                     if (child.isDirectory) child.deleteRecursively() else child.delete()
                 }
@@ -782,7 +825,11 @@ class VagWineSessionService : Service() {
         }
         teardownMutex.withLock {
             if (serviceDestroyed || userRequestedStop.get() || sessionGen.get() != event.gen) return@withLock
-            val presentIds = androidUsbTransport.findMatchingUsbDevices().map { it.deviceId }.toSet()
+            val presentIds = if (event.deviceId == null) {
+                androidUsbTransport.findMatchingUsbDevices().map { it.deviceId }.toSet()
+            } else {
+                emptySet()
+            }
             var anyActiveDetached = false
 
             val d2xxId = ftdiD2xxBroker?.currentDeviceId()
@@ -862,9 +909,9 @@ class VagWineSessionService : Service() {
         }
     }
 
-    private fun registerUsbHotplugReceiver(gen: Long) {
+    private fun registerUsbHotplugReceiver(gen: Long): BroadcastReceiver? {
         synchronized(receiverLock) {
-            if (serviceDestroyed || sessionGen.get() != gen) return
+            if (serviceDestroyed || sessionGen.get() != gen) return null
             unregisterUsbHotplugReceiverLocked()
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -881,6 +928,7 @@ class VagWineSessionService : Service() {
             val filter = IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED)
             ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
             usbHotplugReceiver = receiver
+            return receiver
         }
     }
 
@@ -893,6 +941,23 @@ class VagWineSessionService : Service() {
     private fun unregisterUsbHotplugReceiver() {
         synchronized(receiverLock) {
             unregisterUsbHotplugReceiverLocked()
+        }
+    }
+
+    private fun unregisterUsbHotplugReceiverIfSame(expected: BroadcastReceiver?) {
+        if (expected == null) return
+        synchronized(receiverLock) {
+            if (usbHotplugReceiver === expected) {
+                unregisterUsbHotplugReceiverLocked()
+            }
+        }
+    }
+
+    private fun logUsbMessage(line: String) {
+        if (line.startsWith('[')) {
+            LogRepository.appendRaw(line)
+        } else {
+            LogRepository.append("usb", line)
         }
     }
 
@@ -962,23 +1027,42 @@ class VagWineSessionService : Service() {
             unregisterUsbHotplugReceiverLocked()
         }
         detachChannel.close()
-        activeProcess?.destroyForcibly()
-        activeProcess = null
-        activeX11Session?.let { sess ->
-            runCatching {
-                val appCtx = applicationContext
-                appCtx.startService(
-                    Intent(appCtx, io.github.trespssr.vagwine.x11.EmbeddedX11Service::class.java).apply {
-                        action = io.github.trespssr.vagwine.x11.EmbeddedX11Service.ACTION_STOP
-                    },
-                )
-            }
-            activeX11Session = null
-        }
-        sendBroadcast(Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(packageName))
-        stopUsbBridges()
-        releaseWakeLock()
         serviceScope.cancel()
+        val procToKill = activeProcess
+        activeProcess = null
+        val hadX11Session = activeX11Session != null
+        activeX11Session = null
+        val ftdiToStop = ftdiTransport
+        ftdiTransport = null
+        val d2xxToStop = ftdiD2xxBroker
+        ftdiD2xxBroker = null
+        val hidToStop = hidTransport
+        hidTransport = null
+        synchronized(activeUsbDevices) { activeUsbDevices.clear() }
+        val appCtx = applicationContext
+        val pkg = packageName
+        Thread({
+            runCatching { procToKill?.destroyForcibly() }
+            if (hadX11Session) {
+                runCatching {
+                    appCtx.startService(
+                        Intent(appCtx, io.github.trespssr.vagwine.x11.EmbeddedX11Service::class.java).apply {
+                            action = io.github.trespssr.vagwine.x11.EmbeddedX11Service.ACTION_STOP
+                        },
+                    )
+                }
+            }
+            runCatching {
+                appCtx.sendBroadcast(Intent(EmbeddedX11Runtime.ACTION_SESSION_STOPPED).setPackage(pkg))
+            }
+            runCatching { ftdiToStop?.stop() }
+            runCatching { d2xxToStop?.stop() }
+            runCatching { hidToStop?.stop() }
+        }, "vagwine-service-destroy").apply {
+            isDaemon = true
+            start()
+        }
+        releaseWakeLock()
         super.onDestroy()
     }
 

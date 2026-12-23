@@ -18,6 +18,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
 import java.util.Locale
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 object SixStageProbeRunner {
     suspend fun runNonRootProbe(
@@ -25,6 +27,7 @@ object SixStageProbeRunner {
         settings: AppSettings,
         x11Host: X11Host,
         androidUsb: AndroidUsbManagerTransport,
+        onProcessStarted: ((Process) -> Unit)? = null,
         onLog: (String) -> Unit,
     ): List<ProbeStageResult> {
         val stages = mutableListOf<ProbeStageResult>()
@@ -38,12 +41,14 @@ object SixStageProbeRunner {
         val tmpDir = BionicRuntimeBootstrapper.tmpDir(context)
 
         // Stage 1: Native Bionic Wine 11.18 + FEXCore ARM64EC DLLs
+        currentCoroutineContext().ensureActive()
         val wineVerOut = mutableListOf<String>()
         val s1Rc = BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
             settings = settings,
             wineArgs = listOf("--version"),
             timeoutMs = 15_000L,
+            onProcessStarted = onProcessStarted,
             onLog = { line ->
                 wineVerOut += line
                 onLog(line)
@@ -61,6 +66,7 @@ object SixStageProbeRunner {
         onLog("[probe] Stage 1 (${if (s1Ok) "PASS" else "FAIL"}): $s1Detail")
 
         // Stage 2: 64-bit & 32-bit WoW64 execution (FEXCore)
+        currentCoroutineContext().ensureActive()
         BionicArm64ecEngine.killWineserver(context, settings)
         val wow64Out = mutableListOf<String>()
         val rc64 = BionicArm64ecEngine.runWineCommandWithDebug(
@@ -69,8 +75,10 @@ object SixStageProbeRunner {
             wineArgs = listOf("C:\\windows\\system32\\cmd.exe", "/c", "echo", "WOW64_OK"),
             wineDebugOverride = "err+all,fixme-all",
             timeoutMs = 45_000L,
+            onProcessStarted = onProcessStarted,
             onLog = { wow64Out += it; onLog(it) },
         )
+        currentCoroutineContext().ensureActive()
         val wow32FexOut = mutableListOf<String>()
         val rc32 = BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
@@ -78,6 +86,7 @@ object SixStageProbeRunner {
             wineArgs = listOf("C:\\windows\\syswow64\\cmd.exe", "/c", "echo", "FEX32_OK"),
             wineDebugOverride = "err+all,fixme-all",
             timeoutMs = 45_000L,
+            onProcessStarted = onProcessStarted,
             onLog = { wow32FexOut += it; onLog(it) },
         )
         BionicArm64ecEngine.killWineserver(context, settings)
@@ -89,6 +98,7 @@ object SixStageProbeRunner {
         onLog("[probe] Stage 2 (${if (s2Ok) "PASS" else "FAIL"}): $s2Detail")
 
         // Stage 3: Offline Ross-Tech DNS block inside ws2_32
+        currentCoroutineContext().ensureActive()
         val dnsOut = mutableListOf<String>()
         val s3Rc = BionicArm64ecEngine.runWineCommandWithDebug(
             context = context,
@@ -96,6 +106,7 @@ object SixStageProbeRunner {
             wineArgs = listOf("C:\\windows\\system32\\ping.exe", "-n", "1", "update.ross-tech.com"),
             wineDebugOverride = "+winsock,err+all",
             timeoutMs = 15_000L,
+            onProcessStarted = onProcessStarted,
             onLog = { dnsOut += it; onLog(it) },
         )
         BionicArm64ecEngine.killWineserver(context, settings)
@@ -114,6 +125,7 @@ object SixStageProbeRunner {
         onLog("[probe] Stage 3 (${if (s3Ok) "PASS" else "FAIL"}): $s3Detail")
 
         // Stage 4: PE header / entry-point check
+        currentCoroutineContext().ensureActive()
         val realBinary = BionicRuntimeBootstrapper.resolvePrimaryExe(context, settings)
         val realPe = realBinary?.let { PeHeaderParser.parseEntryPage(it) }
         val syntheticPe = PeHeaderParser.parseEntryPage(syntheticPe32Sample())
@@ -138,6 +150,7 @@ object SixStageProbeRunner {
         onLog("[probe] Stage 4 (${if (s4Ok) "PASS" else "FAIL"}): $s4Detail")
 
         // Stage 5: Embedded X11 display host availability
+        currentCoroutineContext().ensureActive()
         val x11Available = x11Host.isAvailable(context)
         val xkbOk = EmbeddedX11Runtime.resolveOrExtractXkbDir(context) { onLog("[probe] $it") } != null
         val x11Sock = x11Host.expectedSocketPath(context, 0)
@@ -158,6 +171,7 @@ object SixStageProbeRunner {
         onLog("[probe] Stage 5 (${if (s5Ok) "PASS" else "FAIL"}): $s5Detail")
 
         // Stage 6: Live USB + Native Bionic winebus.so HID Gate
+        currentCoroutineContext().ensureActive()
         val cables = androidUsb.detectCables()
         val cableSummary = if (cables.isEmpty()) {
             "none"
@@ -223,6 +237,7 @@ object SixStageProbeRunner {
             }
             s6Detail += if (physicalHid) " | HID source=physical" else " | HID source=loopback (simulated)"
             if (started) {
+                currentCoroutineContext().ensureActive()
                 val hidOut = mutableListOf<String>()
                 val hRc = BionicArm64ecEngine.runWineCommandWithDebug(
                     context = context,
@@ -231,6 +246,7 @@ object SixStageProbeRunner {
                     hidSocketPath = hidTestSock,
                     wineDebugOverride = "+winebus,err+all",
                     timeoutMs = 30_000L,
+                    onProcessStarted = onProcessStarted,
                     onLog = { hidOut += it; onLog(it) },
                 )
                 BionicArm64ecEngine.killWineserver(context, settings)

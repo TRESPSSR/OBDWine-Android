@@ -67,4 +67,26 @@ class WineSerialPortRegistryTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `replaces case insensitive com1 escapes special path chars and skips missing reg`() {
+        val orig = "[Software\\\\Wine\\\\Ports]\n\"com1\"=\"/dev/pts/1\"\n\"COM2\"=\"/dev/pts/2\"\n"
+        val path = "/tmp/my \"pts\" \\ 9"
+        val patched = WineSerialPortRegistry.patchSystemRegCom1(orig, path)
+        assertTrue(patched.contains("\"COM1\"=\"/tmp/my \\\"pts\\\" \\\\ 9\""))
+        assertFalse(patched.contains("\"com1\"="))
+        assertTrue(patched.contains("\"COM2\"=\"/dev/pts/2\""))
+
+        val emptyDir = Files.createTempDirectory("vagwine-ports-missing").toFile()
+        try {
+            var beforeWrites = 0
+            var logs = 0
+            val changed = WineSerialPortRegistry.syncCom1Port(emptyDir, "/dev/pts/3", { beforeWrites++ }) { logs++ }
+            assertFalse(changed)
+            assertEquals(0, beforeWrites)
+            assertEquals(0, logs)
+        } finally {
+            emptyDir.deleteRecursively()
+        }
+    }
 }

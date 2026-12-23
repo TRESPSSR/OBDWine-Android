@@ -1,6 +1,6 @@
 # OBDWine
 
-> ⚠️ **PRE-RELEASE `v0.3.0-beta.4`** — Experimental multi-brand OBD test build. FTDI `0403:FA24` is vehicle-tested; multi-brand adapters, `.NET` (Wine Mono), and untested phone kernels remain experimental. No guarantees.
+> ⚠️ **PRE-RELEASE `v0.3.0-beta.5`** — Experimental multi-brand OBD test build. FTDI `0403:FA24` is vehicle-tested; multi-brand adapters, `.NET` (Wine Mono), and untested phone kernels remain experimental. No guarantees.
 
 **OBDWine** is an open-source Android ARM64 compatibility utility for running user-owned Windows x86/x64 automotive diagnostic software over USB-OTG. It runs natively on unrooted Android with an embedded X11 display server and requires no Linux container, no PRoot, and no external display app.
 

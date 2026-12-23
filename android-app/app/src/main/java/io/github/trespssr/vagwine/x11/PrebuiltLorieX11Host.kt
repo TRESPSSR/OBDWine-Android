@@ -126,7 +126,9 @@ object PrebuiltLorieX11Host : X11Host {
         }
 
         onLog("Starting embedded libXlorie (:x11) on :$displayNumber (${sockFile.absolutePath})...")
-        repeat(50) {
+        val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L)
+        var pollDelayMs = 25L
+        while (true) {
             if (sockFile.exists() && isUnixSocketAlive(sockFile)) {
                 startingDisplay = false
                 activeStartBundle = null
@@ -138,7 +140,10 @@ object PrebuiltLorieX11Host : X11Host {
                     startedByUs = true,
                 )
             }
-            delay(200)
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
+            if (remainingMs <= 0L) break
+            delay(minOf(pollDelayMs, remainingMs))
+            pollDelayMs = minOf(pollDelayMs + 10L, 50L)
         }
 
         startingDisplay = false

@@ -590,6 +590,7 @@ static FT_STATUS rpc_ctrl(
 
 static DWORD WINAPI event_watch_thread(LPVOID arg) {
     FtDeviceCtx *ctx = (FtDeviceCtx *)arg;
+    int rx_was_signaled = 0;
     while (!InterlockedCompareExchange(&ctx->closing, 0, 0)) {
         EnterCriticalSection(&ctx->rx_buf_cs);
         uint32_t local_rx = ctx->rx_count;
@@ -602,12 +603,20 @@ static DWORD WINAPI event_watch_thread(LPVOID arg) {
         LeaveCriticalSection(&ctx->ev_cs);
 
         if (!ev || mask == 0) {
+            rx_was_signaled = 0;
             Sleep(25);
             continue;
         }
         if ((mask & FT_EVENT_RXCHAR) && local_rx > 0) {
-            SetEvent(ev);
-            Sleep(10);
+            EnterCriticalSection(&ctx->ev_cs);
+            if (!InterlockedCompareExchange(&ctx->closing, 0, 0) &&
+                ctx->event_handle == ev &&
+                (ctx->event_mask & FT_EVENT_RXCHAR)) {
+                SetEvent(ev);
+            }
+            LeaveCriticalSection(&ctx->ev_cs);
+            Sleep(rx_was_signaled ? 5 : 1);
+            rx_was_signaled = 1;
             continue;
         }
         EnterCriticalSection(&ctx->sock_cs);
@@ -629,6 +638,7 @@ static DWORD WINAPI event_watch_thread(LPVOID arg) {
             }
         }
         if (s == INVALID_SOCKET) {
+            rx_was_signaled = 0;
             Sleep(50);
             continue;
         }
@@ -642,23 +652,37 @@ static DWORD WINAPI event_watch_thread(LPVOID arg) {
         );
         if (InterlockedCompareExchange(&ctx->closing, 0, 0)) break;
         if (st == FT_OK && rlen == 4 && (signaled_mask & mask)) {
-            SetEvent(ev);
-            Sleep(10);
-        } else if (st == FT_DEVICE_NOT_FOUND || st == FT_INVALID_HANDLE) {
-            local_rx_purge(ctx);
-            Sleep(50);
-        } else if (terr) {
-            SOCKET to_close = INVALID_SOCKET;
-            EnterCriticalSection(&ctx->sock_cs);
-            if (ctx->ev_sock == s) {
-                to_close = ctx->ev_sock;
-                ctx->ev_sock = INVALID_SOCKET;
+            EnterCriticalSection(&ctx->ev_cs);
+            if (!InterlockedCompareExchange(&ctx->closing, 0, 0) &&
+                ctx->event_handle == ev &&
+                (ctx->event_mask & signaled_mask)) {
+                SetEvent(ev);
             }
-            LeaveCriticalSection(&ctx->sock_cs);
-            if (to_close != INVALID_SOCKET) closesocket(to_close);
-            Sleep(25);
-        } else if (st != FT_OK) {
-            Sleep(50);
+            LeaveCriticalSection(&ctx->ev_cs);
+            if (signaled_mask & FT_EVENT_RXCHAR) {
+                Sleep(rx_was_signaled ? 5 : 1);
+                rx_was_signaled = 1;
+            } else {
+                rx_was_signaled = 0;
+            }
+        } else {
+            rx_was_signaled = 0;
+            if (st == FT_DEVICE_NOT_FOUND || st == FT_INVALID_HANDLE) {
+                local_rx_purge(ctx);
+                Sleep(50);
+            } else if (terr) {
+                SOCKET to_close = INVALID_SOCKET;
+                EnterCriticalSection(&ctx->sock_cs);
+                if (ctx->ev_sock == s) {
+                    to_close = ctx->ev_sock;
+                    ctx->ev_sock = INVALID_SOCKET;
+                }
+                LeaveCriticalSection(&ctx->sock_cs);
+                if (to_close != INVALID_SOCKET) closesocket(to_close);
+                Sleep(25);
+            } else if (st != FT_OK) {
+                Sleep(50);
+            }
         }
     }
     release_handle(ctx);
@@ -669,6 +693,14 @@ static FT_STATUS query_device_info(RpcDeviceInfoPayload *info) {
     memset(info, 0, sizeof(*info));
     uint32_t rlen = 0;
     FT_STATUS st = rpc_oneshot(CMD_LIST_INFO, 0, 0, NULL, 0, info, sizeof(*info), &rlen);
+    if (st != FT_OK || rlen < sizeof(*info)) return st != FT_OK ? st : FT_DEVICE_NOT_FOUND;
+    return FT_OK;
+}
+
+static FT_STATUS query_device_info_ctrl(FtDeviceCtx *ctx, RpcDeviceInfoPayload *info) {
+    memset(info, 0, sizeof(*info));
+    uint32_t rlen = 0;
+    FT_STATUS st = rpc_ctrl(ctx, CMD_LIST_INFO, 0, NULL, 0, info, sizeof(*info), &rlen);
     if (st != FT_OK || rlen < sizeof(*info)) return st != FT_OK ? st : FT_DEVICE_NOT_FOUND;
     return FT_OK;
 }
@@ -831,7 +863,7 @@ static FT_STATUS open_by_index(uint32_t idx, FT_HANDLE *pHandle) {
     ctx->ctrl_sock_to = 5000u;
     ctx->rx_sock_to = (rx != INVALID_SOCKET) ? 5000u : 0u;
     ctx->read_timeout_ms = 5000;
-    ctx->write_timeout_ms = 5000;
+    ctx->write_timeout_ms = 2000;
     ctx->event_handle = NULL;
     ctx->event_mask = 0;
     ctx->closing = 0;
@@ -896,10 +928,10 @@ FT_STATUS WINAPI FT_Close(FT_HANDLE ftHandle) {
     SOCKET ev_s = ctx->ev_sock;
     SOCKET rx_s = ctx->rx_sock;
     SOCKET ctrl_s = ctx->ctrl_sock;
-    LeaveCriticalSection(&ctx->sock_cs);
     if (ev_s != INVALID_SOCKET) shutdown(ev_s, SD_BOTH);
     if (rx_s != INVALID_SOCKET) shutdown(rx_s, SD_BOTH);
     if (ctrl_s != INVALID_SOCKET) shutdown(ctrl_s, SD_BOTH);
+    LeaveCriticalSection(&ctx->sock_cs);
 
     /* Best-effort CMD_CLOSE over a fresh timed socket so blocked ctrl_sock cannot deadlock close. */
     rpc_oneshot(CMD_CLOSE, 0, bhandle, NULL, 0, NULL, 0, NULL);
@@ -1020,7 +1052,7 @@ FT_STATUS WINAPI FT_GetDeviceInfo(FT_HANDLE ftHandle, FT_DEVICE *lpftDevice, LPD
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
     if (!ctx) return FT_INVALID_HANDLE;
     RpcDeviceInfoPayload info;
-    FT_STATUS st = query_device_info(&info);
+    FT_STATUS st = query_device_info_ctrl(ctx, &info);
     release_handle(ctx);
     if (st != FT_OK) return st;
     if (lpftDevice) *lpftDevice = info.type;
@@ -1133,10 +1165,18 @@ FT_STATUS WINAPI FT_Purge(FT_HANDLE ftHandle, ULONG Mask) {
 FT_STATUS WINAPI FT_SetTimeouts(FT_HANDLE ftHandle, ULONG ReadTimeout, ULONG WriteTimeout) {
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
     if (!ctx) return FT_INVALID_HANDLE;
+    InterlockedExchange(&ctx->read_timeout_ms, (LONG)ReadTimeout);
+    LONG prev_wto = InterlockedCompareExchange(&ctx->write_timeout_ms, 0, 0);
+    EnterCriticalSection(&ctx->sock_cs);
+    int ctrl_live = (ctx->ctrl_sock != INVALID_SOCKET);
+    LeaveCriticalSection(&ctx->sock_cs);
+    if (ctrl_live && (LONG)WriteTimeout == prev_wto) {
+        release_handle(ctx);
+        return FT_OK;
+    }
     uint32_t t[2] = {(uint32_t)ReadTimeout, (uint32_t)WriteTimeout};
     FT_STATUS st = rpc_ctrl(ctx, CMD_SET_TIMEOUTS, 0, t, sizeof(t), NULL, 0, NULL);
     if (st == FT_OK) {
-        InterlockedExchange(&ctx->read_timeout_ms, (LONG)ReadTimeout);
         InterlockedExchange(&ctx->write_timeout_ms, (LONG)WriteTimeout);
     }
     release_handle(ctx);
@@ -1209,11 +1249,14 @@ FT_STATUS WINAPI FT_GetModemStatus(FT_HANDLE ftHandle, ULONG *pModemStatus) {
 FT_STATUS WINAPI FT_GetStatus(FT_HANDLE ftHandle, DWORD *dwRxBytes, DWORD *dwTxBytes, DWORD *dwEventDWord) {
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
     if (!ctx) return FT_INVALID_HANDLE;
+    EnterCriticalSection(&ctx->rx_buf_cs);
+    uint32_t local_rx = ctx->rx_count;
+    LeaveCriticalSection(&ctx->rx_buf_cs);
     uint32_t vals[3] = {0, 0, 0};
     uint32_t rlen = 0;
     FT_STATUS st = rpc_ctrl(ctx, CMD_GET_STATUS, 0, NULL, 0, vals, sizeof(vals), &rlen);
-    uint32_t local_rx = 0;
-    if (st == FT_OK) {
+    if (st == FT_OK && rlen >= (uint32_t)sizeof(vals) && vals[0] == 0u) {
+        /* Safe to re-read local_rx when broker has 0 bytes (cannot double-count; catches concurrent refill/purge). */
         EnterCriticalSection(&ctx->rx_buf_cs);
         local_rx = ctx->rx_count;
         LeaveCriticalSection(&ctx->rx_buf_cs);
@@ -1240,17 +1283,20 @@ FT_STATUS WINAPI FT_GetQueueStatus(FT_HANDLE ftHandle, DWORD *dwRxBytes) {
     if (!dwRxBytes) return FT_INVALID_PARAMETER;
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
     if (!ctx) return FT_INVALID_HANDLE;
+    EnterCriticalSection(&ctx->rx_buf_cs);
+    uint32_t local_rx = ctx->rx_count;
+    LeaveCriticalSection(&ctx->rx_buf_cs);
     uint32_t broker_rx = 0;
     uint32_t rlen = 0;
     FT_STATUS st = rpc_ctrl(ctx, CMD_GET_QUEUE_STATUS, 0, NULL, 0, &broker_rx, sizeof(broker_rx), &rlen);
-    uint32_t local_rx = 0;
-    if (st == FT_OK) {
+    if (st == FT_OK && rlen == 4u && broker_rx == 0u) {
+        /* Safe to re-read local_rx when broker has 0 bytes (cannot double-count; catches concurrent refill/purge). */
         EnterCriticalSection(&ctx->rx_buf_cs);
         local_rx = ctx->rx_count;
         LeaveCriticalSection(&ctx->rx_buf_cs);
     }
     release_handle(ctx);
-    *dwRxBytes = (st == FT_OK) ? (local_rx + ((rlen == 4) ? broker_rx : 0u)) : 0u;
+    *dwRxBytes = (st == FT_OK) ? (local_rx + ((rlen == 4u) ? broker_rx : 0u)) : 0u;
     return st;
 }
 
@@ -1529,7 +1575,7 @@ FT_STATUS WINAPI FT_EE_ReadEx(FT_HANDLE ftHandle, PVOID pData, char *Manufacture
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
     if (!ctx) return FT_INVALID_HANDLE;
     RpcDeviceInfoPayload info;
-    FT_STATUS st = query_device_info(&info);
+    FT_STATUS st = query_device_info_ctrl(ctx, &info);
     release_handle(ctx);
     if (st != FT_OK) return FT_DEVICE_NOT_FOUND;
     if (Manufacturer) copy_cstr_bounded(Manufacturer, "Ross-Tech", 32);

@@ -11,6 +11,7 @@ import java.io.InputStream
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.Locale
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -253,13 +254,65 @@ class AppFileImporter {
         }
     }
 
+    private fun scoreDecodedZipName(name: String): Int {
+        var score = 0
+        var prevWasLowerCyrillic = false
+        for (c in name) {
+            val code = c.code
+            val isRussianLower = c in '\u0430'..'\u044F' || c == '\u0451'
+            val isRussianUpper = c in '\u0410'..'\u042F' || c == '\u0401'
+            score += when {
+                code in 0x20..0x7E -> 0
+                isRussianLower -> 3
+                isRussianUpper -> if (prevWasLowerCyrillic) -3 else 2
+                c in '\u0400'..'\u04FF' -> -4
+                code in 0x2500..0x25FF || c == '\u00A0' || c == '\u00AD' || c == '\uFFFD' ||
+                    code < 0x20 || code in 0x7F..0x9F -> -10
+                code in 0x00A1..0x00BF || code in 0x2010..0x203F || code in 0x2100..0x22FF -> -5
+                code in 0x00C0..0x024F -> 1
+                else -> -2
+            }
+            prevWasLowerCyrillic = isRussianLower
+        }
+        return score
+    }
+
+    private fun rankZipCharsets(archive: File, candidates: List<Charset>): List<Charset> {
+        val scored = mutableListOf<Pair<Charset, Int>>()
+        var anyZipFileOpened = false
+        for (charset in candidates) {
+            try {
+                ZipFile(archive, charset).use { zf ->
+                    anyZipFileOpened = true
+                    val entries = zf.entries()
+                    var totalScore = 0
+                    var count = 0
+                    while (entries.hasMoreElements() && count < 20_000) {
+                        val entry = entries.nextElement()
+                        totalScore += scoreDecodedZipName(entry.name)
+                        count++
+                    }
+                    scored += charset to totalScore
+                }
+            } catch (_: IllegalArgumentException) {
+                // Candidate charset cannot decode entry names without malformed input errors.
+            } catch (_: Throwable) {
+                // ZipFile failed to open; fall back to streaming charset loop below.
+                break
+            }
+        }
+        if (!anyZipFileOpened || scored.isEmpty()) return candidates
+        return scored.sortedByDescending { it.second }.map { it.first }
+    }
+
     internal fun extractZipSafely(archive: File, destDir: File, onLog: (String) -> Unit): Boolean {
-        val charsets = buildList<Charset> {
+        val candidates = buildList<Charset> {
             add(Charsets.UTF_8)
             listOf("IBM866", "windows-1251", "IBM437").forEach { name ->
                 runCatching { Charset.forName(name) }.getOrNull()?.let { add(it) }
             }
         }
+        val charsets = rankZipCharsets(archive, candidates)
         var lastErr: IllegalArgumentException? = null
         for ((idx, charset) in charsets.withIndex()) {
             if (idx > 0) {
@@ -348,27 +401,69 @@ class AppFileImporter {
             return false
         }
         val libDir = File(wineDir, "lib").absolutePath
+        val sizeRegex = Regex("^\\s*(?:\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\s+(\\S{5})|([D.RHSA]{5}))\\s+(\\d+)\\b")
         var listLines = 0
+        var listedBytes = 0L
+        var oversized = false
         val listPb = ProcessBuilder(listOf(sevenZipBin.absolutePath, "l", "-ba", archive.absolutePath)).apply {
             directory(destDir)
             val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
             environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
         }
-        val listRc = WineRuntimeUtils.executeProcess(listPb, 30_000L, null) { line ->
-            if (line.isNotBlank()) listLines++
+        val listRc = try {
+            WineRuntimeUtils.executeProcess(
+                pb = listPb,
+                timeoutMs = 30_000L,
+                onProcessStarted = { NsisPackageExtractor.registerActiveExtractProcess(it) },
+            ) { line ->
+                if (line.isNotBlank()) {
+                    listLines++
+                    val m = sizeRegex.find(line)
+                    if (m != null) {
+                        val attr = m.groupValues[1].ifEmpty { m.groupValues[2] }
+                        if (!attr.startsWith('D')) {
+                            val size = m.groupValues[3].toLongOrNull()
+                            if (size == null || size > maxTotalBytes - listedBytes) {
+                                oversized = true
+                            } else {
+                                listedBytes += size
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            NsisPackageExtractor.clearActiveExtractProcess()
         }
-        if (listRc == 0 && listLines > maxEntries) {
+        if (listRc != 0) {
+            onLog("7zz archive listing failed with code $listRc")
+            return false
+        }
+        if (listLines > maxEntries) {
             onLog("Blocked 7z archive exceeding maximum entry limit ($maxEntries)")
             return false
         }
+        if (oversized) {
+            onLog("Blocked 7z archive exceeding maximum extracted size (2 GiB)")
+            return false
+        }
         val pb = ProcessBuilder(
-            listOf(sevenZipBin.absolutePath, "x", "-y", "-o${destDir.absolutePath}", archive.absolutePath),
+            listOf(sevenZipBin.absolutePath, "x", "-y", "-bb0", "-bso0", "-o${destDir.absolutePath}", archive.absolutePath),
         ).apply {
             directory(destDir)
             val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
             environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
         }
-        val rc = WineRuntimeUtils.executeProcess(pb, 60_000L, null, onLog)
+        val rc = try {
+            WineRuntimeUtils.executeProcess(
+                pb = pb,
+                timeoutMs = 60_000L,
+                onProcessStarted = { NsisPackageExtractor.registerActiveExtractProcess(it) },
+                onLog = onLog,
+            )
+        } finally {
+            NsisPackageExtractor.clearActiveExtractProcess()
+        }
         if (rc != 0) {
             onLog("7zz helper extraction exited with code $rc")
             return false

@@ -16,8 +16,31 @@ data class TermiosSnapshot(
 )
 
 object NativePty {
-    init {
+    private val nativeLoaded: Boolean = try {
         System.loadLibrary("vagwine_pty")
+        true
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    fun setTimerSlackNs(slackNs: Long): Int {
+        if (!nativeLoaded) return -1
+        return try {
+            nativeSetTimerSlackNs(slackNs)
+        } catch (_: UnsatisfiedLinkError) {
+            -1
+        }
+    }
+
+    fun getTimerSlackNs(): Long {
+        if (!nativeLoaded) return -1L
+        return try {
+            nativeGetTimerSlackNs()
+        } catch (_: UnsatisfiedLinkError) {
+            -1L
+        }
     }
 
     fun openPty(): PtyHandle? {
@@ -44,8 +67,11 @@ object NativePty {
     fun pollRead(fd: Int, buffer: ByteArray, timeoutMs: Int): Int =
         nativePollRead(fd, buffer, timeoutMs)
 
-    fun write(fd: Int, data: ByteArray, length: Int): Int =
-        nativeWrite(fd, data, length)
+    fun write(fd: Int, data: ByteArray, offset: Int, length: Int): Int =
+        nativeWrite(fd, data, offset, length)
+
+    fun write(fd: Int, data: ByteArray, length: Int = data.size): Int =
+        write(fd, data, 0, length)
 
     fun closePty(handle: PtyHandle) {
         nativeClosePty(handle.masterFd, handle.slaveFd)
@@ -68,11 +94,20 @@ object NativePty {
         nativeReadExact(fd, buffer, offset, length, timeoutMs)
 
     fun writeAll(fd: Int, data: ByteArray, offset: Int, length: Int): Int =
-        nativeWriteAll(fd, data, offset, length)
+        nativeWriteAll(fd, data, offset, length, 2000)
+
+    fun writeAll(fd: Int, data: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int =
+        nativeWriteAll(fd, data, offset, length, timeoutMs)
 
     fun shutdownFd(fd: Int) = nativeShutdownFd(fd)
 
     fun closeFd(fd: Int) = nativeCloseFd(fd)
+
+    @JvmStatic
+    private external fun nativeSetTimerSlackNs(slackNs: Long): Int
+
+    @JvmStatic
+    private external fun nativeGetTimerSlackNs(): Long
 
     @JvmStatic
     private external fun nativeOpenPty(): Array<String>?
@@ -84,7 +119,7 @@ object NativePty {
     private external fun nativePollRead(fd: Int, buffer: ByteArray, timeoutMs: Int): Int
 
     @JvmStatic
-    private external fun nativeWrite(fd: Int, data: ByteArray, length: Int): Int
+    private external fun nativeWrite(fd: Int, data: ByteArray, offset: Int, length: Int): Int
 
     @JvmStatic
     private external fun nativeClosePty(masterFd: Int, slaveFd: Int)
@@ -113,7 +148,13 @@ object NativePty {
     ): Int
 
     @JvmStatic
-    private external fun nativeWriteAll(fd: Int, data: ByteArray, offset: Int, length: Int): Int
+    private external fun nativeWriteAll(
+        fd: Int,
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        timeoutMs: Int,
+    ): Int
 
     @JvmStatic
     private external fun nativeShutdownFd(fd: Int)

@@ -41,7 +41,9 @@ import io.github.trespssr.vagwine.x11.PrebuiltLorieX11Host
 import java.io.File
 import java.io.OutputStream
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -72,6 +74,8 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
 
     private var refreshJob: Job? = null
     private var cableRefreshJob: Job? = null
+    private val hasScannedStorage = AtomicBoolean(false)
+    private val lastStorageScanNs = AtomicLong(0L)
     private val busyOperation = AtomicBoolean(false)
     private val _isUiOperationBusy = MutableStateFlow(false)
     val isUiOperationBusy: StateFlow<Boolean> = _isUiOperationBusy.asStateFlow()
@@ -100,17 +104,31 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-        refreshEnvironment()
+        refreshEnvironment(includeStorageScan = true)
         checkForUpdates(manual = false)
     }
 
-    fun refreshEnvironment() {
+    private suspend fun refreshStatusNowTracked(includeStorageScan: Boolean = true) {
+        if (includeStorageScan) {
+            lastStorageScanNs.set(System.nanoTime())
+            hasScannedStorage.set(true)
+        }
+        VagWineSessionService.refreshStatusNow(
+            appContext,
+            _settings.value,
+            includeStorageScan = includeStorageScan,
+        )
+    }
+
+    fun refreshEnvironment(includeStorageScan: Boolean = false) {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
-            val s = _settings.value
             _hasCustomWallpaper.value = WallpaperManager.hasCustomWallpaper(appContext)
             _cables.value = cableDetector.detectAll()
-            VagWineSessionService.refreshStatusNow(appContext, s, includeStorageScan = true)
+            val shouldScan = includeStorageScan ||
+                !hasScannedStorage.get() ||
+                (System.nanoTime() - lastStorageScanNs.get()) >= STORAGE_SCAN_TTL_NS
+            refreshStatusNowTracked(includeStorageScan = shouldScan)
         }
     }
 
@@ -181,7 +199,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 releaseBusy()
                 VagWineSessionService.updateBootstrapProgress(null)
-                VagWineSessionService.refreshStatusNow(appContext, s)
+                refreshStatusNowTracked(includeStorageScan = true)
             }
         }
     }
@@ -331,7 +349,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     appDir = engine.appDir(appContext, s),
                     onLog = { LogRepository.append("storage", it) },
                 )
-                VagWineSessionService.refreshStatusNow(appContext, s)
+                refreshStatusNowTracked(includeStorageScan = true)
                 val mb = freed / (1024 * 1024)
                 val msg = "Cleaned caches ($mb MB reclaimed)"
                 VagWineSessionService.updateStatusMessage(msg)
@@ -380,7 +398,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 if (s.customTargetExePath.isNotBlank() && !File(s.customTargetExePath).isFile) {
                     updateSettings { it.copy(customTargetExePath = "") }
                 }
-                VagWineSessionService.refreshStatusNow(appContext, _settings.value)
+                refreshStatusNowTracked(includeStorageScan = true)
                 val mb = freed / (1024 * 1024)
                 val msg = "App files reset ($mb MB reclaimed)"
                 VagWineSessionService.updateStatusMessage(msg)
@@ -452,7 +470,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 releaseBusy()
                 VagWineSessionService.updateBootstrapProgress(null)
-                VagWineSessionService.refreshStatusNow(appContext, s)
+                refreshStatusNowTracked(includeStorageScan = true)
             }
         }
     }
@@ -477,7 +495,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 releaseBusy()
                 VagWineSessionService.updateBootstrapProgress(null)
-                VagWineSessionService.refreshStatusNow(appContext, s)
+                refreshStatusNowTracked(includeStorageScan = true)
             }
         }
     }
@@ -498,7 +516,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                             updateSettings { it.copy(customTargetExePath = imported.absolutePath) }
                         }
                         VagWineSessionService.clearErrorIfIdle()
-                        refreshEnvironment()
+                        refreshEnvironment(includeStorageScan = true)
                     } else {
                         VagWineSessionService.updateStatusError("Import failed — check Logs")
                     }
@@ -538,7 +556,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                 }.onSuccess { ok ->
                     if (ok) {
                         VagWineSessionService.clearErrorIfIdle()
-                        VagWineSessionService.refreshStatusNow(appContext, s)
+                        refreshStatusNowTracked(includeStorageScan = true)
                     } else {
                         VagWineSessionService.updateStatusError("Runtime archive import failed — check Logs")
                     }
@@ -725,7 +743,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         val deleted = runCatching { file.delete() }.getOrDefault(false)
         if (deleted) {
             LogRepository.append("ui", "Deleted ${file.name}")
-            refreshEnvironment()
+            refreshEnvironment(includeStorageScan = true)
         }
         return deleted
     }
@@ -774,5 +792,9 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
     fun dismissUpdateBanner(tagName: String) {
         settingsStore.setDismissedUpdateTag(tagName)
         _dismissedUpdateTag.value = tagName
+    }
+
+    companion object {
+        private val STORAGE_SCAN_TTL_NS = TimeUnit.SECONDS.toNanos(60L)
     }
 }

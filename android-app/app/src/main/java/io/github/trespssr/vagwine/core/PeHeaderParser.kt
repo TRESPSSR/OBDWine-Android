@@ -1,6 +1,7 @@
 package io.github.trespssr.vagwine.core
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.Locale
 
 data class PeEntryPage(
@@ -77,8 +78,200 @@ object PeHeaderParser {
         if (!file.isFile) return null
         val length = file.length()
         if (length < 128L || length > MAX_DLL_INSPECT_BYTES) return null
-        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
-        return inspectFtdiD2xxDll(bytes)
+        return runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                inspectFtdiD2xxDllFromRaf(raf, length)
+            }
+        }.getOrNull()
+    }
+
+    private fun readRange(raf: RandomAccessFile, fileLen: Long, offset: Long, len: Int): ByteArray? {
+        if (len < 0 || offset < 0L || offset + len.toLong() > fileLen) return null
+        val buf = ByteArray(len)
+        if (len == 0) return buf
+        raf.seek(offset)
+        raf.readFully(buf)
+        return buf
+    }
+
+    private fun inspectFtdiD2xxDllFromRaf(raf: RandomAccessFile, fileLen: Long): FtdiD2xxDllInspection? {
+        val headLen = minOf(4096L, fileLen).toInt()
+        val head = readRange(raf, fileLen, 0L, headLen) ?: return null
+        if (head.size < 128 || readU16(head, 0) != DOS_MAGIC) return null
+
+        val peOffLong = readU32(head, 60)
+        if (peOffLong !in 64L..(fileLen - 24L)) return null
+        val peBuf: ByteArray
+        val peOff: Int
+        if (peOffLong + 24L + 120L <= head.size.toLong()) {
+            peBuf = head
+            peOff = peOffLong.toInt()
+        } else {
+            val need = minOf(256L, fileLen - peOffLong).toInt()
+            peBuf = readRange(raf, fileLen, peOffLong, need) ?: return null
+            peOff = 0
+        }
+        if (peOff + 24 > peBuf.size || readU32(peBuf, peOff) != PE_SIGNATURE) return null
+
+        val machine = readU16(peBuf, peOff + 4)
+        val numberOfSections = readU16(peBuf, peOff + 6)
+        val sizeOfOptionalHeader = readU16(peBuf, peOff + 20)
+        val characteristics = readU16(peBuf, peOff + 22)
+        if ((characteristics and IMAGE_FILE_DLL) == 0) return null
+        if (numberOfSections !in 1..96) return null
+
+        val optOff = peOff + 24
+        val optFileOff = peOffLong + 24L
+        if (optFileOff + sizeOfOptionalHeader.toLong() > fileLen || sizeOfOptionalHeader < 2) return null
+        val optBuf: ByteArray
+        val optLocalOff: Int
+        if (optOff + sizeOfOptionalHeader <= peBuf.size) {
+            optBuf = peBuf
+            optLocalOff = optOff
+        } else {
+            optBuf = readRange(raf, fileLen, optFileOff, sizeOfOptionalHeader) ?: return null
+            optLocalOff = 0
+        }
+
+        val magic = readU16(optBuf, optLocalOff)
+        val is64Bit: Boolean
+        val numRvaOff: Int
+        val expEntryOff: Int
+        when (magic) {
+            PE32_MAGIC -> {
+                if (machine != 0x014C || sizeOfOptionalHeader < 104) return null
+                is64Bit = false
+                numRvaOff = optLocalOff + 92
+                expEntryOff = optLocalOff + 96
+            }
+            PE32_PLUS_MAGIC -> {
+                if (machine != 0x8664 || sizeOfOptionalHeader < 120) return null
+                is64Bit = true
+                numRvaOff = optLocalOff + 108
+                expEntryOff = optLocalOff + 112
+            }
+            else -> return null
+        }
+
+        val numRvaAndSizes = readU32(optBuf, numRvaOff)
+        val exportRva = readU32(optBuf, expEntryOff)
+        val exportSize = readU32(optBuf, expEntryOff + 4)
+        if (numRvaAndSizes < 1L || exportRva <= 0L || exportSize < 40L) return null
+
+        val secTableFileOff = optFileOff + sizeOfOptionalHeader.toLong()
+        val secTableBytes = numberOfSections * 40
+        if (secTableFileOff + secTableBytes.toLong() > fileLen) return null
+        val secBuf: ByteArray
+        val secLocalOff: Int
+        if (secTableFileOff + secTableBytes.toLong() <= head.size.toLong()) {
+            secBuf = head
+            secLocalOff = secTableFileOff.toInt()
+        } else {
+            secBuf = readRange(raf, fileLen, secTableFileOff, secTableBytes) ?: return null
+            secLocalOff = 0
+        }
+
+        val sections = ArrayList<PeSectionRange>(numberOfSections)
+        for (i in 0 until numberOfSections) {
+            val sOff = secLocalOff + i * 40
+            sections += PeSectionRange(
+                virtualAddress = readU32(secBuf, sOff + 12),
+                virtualSize = readU32(secBuf, sOff + 8),
+                sizeOfRawData = readU32(secBuf, sOff + 16),
+                pointerToRawData = readU32(secBuf, sOff + 20),
+            )
+        }
+
+        fun findSection(rva: Long): PeSectionRange? {
+            if (rva < 0L) return null
+            for (sec in sections) {
+                val span = maxOf(sec.virtualSize, sec.sizeOfRawData)
+                if (span <= 0L) continue
+                if (rva >= sec.virtualAddress && rva < sec.virtualAddress + span) {
+                    val delta = rva - sec.virtualAddress
+                    if (delta < sec.sizeOfRawData) {
+                        val raw = sec.pointerToRawData + delta
+                        if (raw in 0L until fileLen) {
+                            return sec
+                        }
+                    }
+                    return null
+                }
+            }
+            return null
+        }
+
+        fun rvaToFileOffset(rva: Long): Long? {
+            val sec = findSection(rva) ?: return null
+            return sec.pointerToRawData + (rva - sec.virtualAddress)
+        }
+
+        // Cache the export section bytes if reasonably small (<= 128 KiB) to avoid per-name seeks.
+        val expSec = findSection(exportRva) ?: return null
+        val expSecLen = minOf(expSec.sizeOfRawData, fileLen - expSec.pointerToRawData)
+        val cachedSecBytes = if (expSecLen in 40L..(128L * 1024L)) {
+            readRange(raf, fileLen, expSec.pointerToRawData, expSecLen.toInt())
+        } else {
+            null
+        }
+
+        fun readExportBytes(fileOff: Long, len: Int): ByteArray? {
+            if (cachedSecBytes != null &&
+                fileOff >= expSec.pointerToRawData &&
+                fileOff + len.toLong() <= expSec.pointerToRawData + cachedSecBytes.size.toLong()
+            ) {
+                val rel = (fileOff - expSec.pointerToRawData).toInt()
+                return cachedSecBytes.copyOfRange(rel, rel + len)
+            }
+            return readRange(raf, fileLen, fileOff, len)
+        }
+
+        val expFileOff = rvaToFileOffset(exportRva) ?: return null
+        val expDir = readExportBytes(expFileOff, 40) ?: return null
+
+        val numberOfFunctions = readU32(expDir, 20)
+        val numberOfNames = readU32(expDir, 24)
+        val addressOfNamesRva = readU32(expDir, 32)
+        if (numberOfNames !in 5L..256L || numberOfFunctions !in 5L..512L) return null
+
+        val namesTableFileOff = rvaToFileOffset(addressOfNamesRva) ?: return null
+        val namesTable = readExportBytes(namesTableFileOff, numberOfNames.toInt() * 4) ?: return null
+
+        val exportNames = ArrayList<String>(numberOfNames.toInt())
+        for (i in 0 until numberOfNames.toInt()) {
+            val nameRva = readU32(namesTable, i * 4)
+            val strFileOff = rvaToFileOffset(nameRva) ?: return null
+            val maxLen = minOf(128L, fileLen - strFileOff).toInt()
+            if (maxLen <= 0) return null
+            val strBuf = readExportBytes(strFileOff, maxLen) ?: return null
+            var end = -1
+            for (p in 0 until strBuf.size) {
+                val c = strBuf[p].toInt() and 0xFF
+                if (c == 0) {
+                    end = p
+                    break
+                }
+                if (c < 0x20 || c > 0x7E) return null
+            }
+            if (end <= 0) return null
+            exportNames += String(strBuf, 0, end, Charsets.US_ASCII)
+        }
+
+        return buildFtdiInspection(is64Bit, exportNames)
+    }
+
+    private fun buildFtdiInspection(is64Bit: Boolean, exportNames: List<String>): FtdiD2xxDllInspection {
+        val nameSet = exportNames.toHashSet()
+        val hasCore = CORE_FTDI_EXPORTS.all { it in nameSet }
+        val nonFtdi = exportNames.filter { !isFtdiExportName(it) }
+        val isPure = hasCore && nonFtdi.isEmpty()
+        return FtdiD2xxDllInspection(
+            is64Bit = is64Bit,
+            isPureFtdiD2xx = isPure,
+            exportCount = exportNames.size,
+            hasCoreFtdiExports = hasCore,
+            nonFtdiSample = nonFtdi.take(5),
+        )
     }
 
     fun inspectFtdiD2xxDll(bytes: ByteArray): FtdiD2xxDllInspection? {
@@ -187,17 +380,7 @@ object PeHeaderParser {
             exportNames += String(bytes, strOff, end - strOff, Charsets.US_ASCII)
         }
 
-        val nameSet = exportNames.toHashSet()
-        val hasCore = CORE_FTDI_EXPORTS.all { it in nameSet }
-        val nonFtdi = exportNames.filter { !isFtdiExportName(it) }
-        val isPure = hasCore && nonFtdi.isEmpty()
-        return FtdiD2xxDllInspection(
-            is64Bit = is64Bit,
-            isPureFtdiD2xx = isPure,
-            exportCount = exportNames.size,
-            hasCoreFtdiExports = hasCore,
-            nonFtdiSample = nonFtdi.take(5),
-        )
+        return buildFtdiInspection(is64Bit, exportNames)
     }
 
     fun parseEntryPage(file: File): PeEntryPage? {

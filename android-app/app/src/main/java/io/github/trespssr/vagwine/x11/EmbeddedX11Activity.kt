@@ -76,7 +76,15 @@ class EmbeddedX11Activity : MainActivity() {
     private var connectRetryCount = 0
     private var connectRetryRunnable: Runnable? = null
     private var backdropBitmap: Bitmap? = null
+    private var lastBackingWpMode: WallpaperMode? = null
+    private var lastBackingWpW = -1
+    private var lastBackingWpH = -1
+    private var lastBackingWpCustomMtime = -1L
     private var pendingHoldDragRunnable: Runnable? = null
+    private var trackpadLeftHeld = false
+    private var directButtonDown = 0
+    private var lastMoveX = 0f
+    private var lastMoveY = 0f
     private val mainSurfaceSlot = SurfaceSlotTracker()
     private val cursorSurfaceSlot = SurfaceSlotTracker()
     private var usbDisconnectToastShown = false
@@ -237,10 +245,31 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     override fun onPause() {
+        releaseActivePointerInteractions()
         if (::lorieView.isInitialized) {
             lorieView.setPaused(true)
         }
         super.onPause()
+    }
+
+    private fun releaseActivePointerInteractions() {
+        pendingHoldDragRunnable?.let { uiHandler.removeCallbacks(it) }
+        pendingHoldDragRunnable = null
+        if (!::lorieView.isInitialized) {
+            trackpadLeftHeld = false
+            directButtonDown = 0
+            return
+        }
+        if (trackpadLeftHeld) {
+            val cur = lorieView.cursorPositionPoint
+            lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, false, false)
+            trackpadLeftHeld = false
+        }
+        if (directButtonDown != 0) {
+            val pt = lorieView.mapViewToFramebuffer(lastMoveX, lastMoveY)
+            lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
+            directButtonDown = 0
+        }
     }
 
     override fun onResume() {
@@ -296,6 +325,10 @@ class EmbeddedX11Activity : MainActivity() {
             wallpaperView.setImageBitmap(null)
         }
         backdropBitmap = null
+        lastBackingWpMode = null
+        lastBackingWpW = -1
+        lastBackingWpH = -1
+        lastBackingWpCustomMtime = -1L
         super.onDestroy()
     }
 
@@ -359,15 +392,34 @@ class EmbeddedX11Activity : MainActivity() {
     }
 
     private fun refreshBackingWallpaperView() {
-        if (!::wallpaperView.isInitialized) return
+        if (!::wallpaperView.isInitialized || bgExecutor.isShutdown || isDestroyed || isFinishing) return
         val metrics = resources.displayMetrics
         val targetW = maxOf(640, metrics.widthPixels / 2)
         val targetH = maxOf(480, metrics.heightPixels / 2)
         val mode = wallpaperMode
+        val customMtime = if (mode == WallpaperMode.CUSTOM) {
+            WallpaperManager.customWallpaperFile(applicationContext).lastModified()
+        } else {
+            0L
+        }
+        if (mode == lastBackingWpMode &&
+            targetW == lastBackingWpW &&
+            targetH == lastBackingWpH &&
+            customMtime == lastBackingWpCustomMtime
+        ) {
+            return
+        }
+        lastBackingWpMode = mode
+        lastBackingWpW = targetW
+        lastBackingWpH = targetH
+        lastBackingWpCustomMtime = customMtime
         runBg {
             val bmp = WallpaperManager.renderWallpaperBitmap(applicationContext, mode, targetW, targetH)
             uiHandler.post {
-                if (isDestroyed || isFinishing) return@post
+                if (isDestroyed || isFinishing) {
+                    bmp.recycle()
+                    return@post
+                }
                 backdropBitmap = bmp
                 wallpaperView.setImageBitmap(bmp)
             }
@@ -469,12 +521,8 @@ class EmbeddedX11Activity : MainActivity() {
 
         var activeDownX = 0f
         var activeDownY = 0f
-        var lastMoveX = 0f
-        var lastMoveY = 0f
         var movedSignificantly = false
-        var directButtonDown = 0
         var scaling = false
-        var trackpadLeftHeld = false
         var pendingSecondTapDrag = false
         var lastSingleTapUpTime = 0L
         var lastSingleTapX = 0f

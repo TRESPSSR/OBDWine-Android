@@ -1,13 +1,19 @@
 package io.github.trespssr.vagwine
 
+import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
+import io.github.trespssr.vagwine.usb.NativePty
 import io.github.trespssr.vagwine.usb.SerialCtrlDispatcher
 import io.github.trespssr.vagwine.usb.SerialCtrlProtocol
 import io.github.trespssr.vagwine.usb.SerialCtrlRequest
 import io.github.trespssr.vagwine.usb.SerialCtrlResponse
 import io.github.trespssr.vagwine.usb.SerialHardwareOps
+import java.io.IOException
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SerialCtrlProtocolTest {
@@ -247,5 +253,205 @@ class SerialCtrlProtocolTest {
                 SerialCtrlRequest(SerialCtrlProtocol.OP_PURGE, SerialCtrlProtocol.PURGE_RXCLEAR),
             ).status,
         )
+    }
+
+    @Test
+    fun `handleDeferred returns logMessage without invoking callback and respects break modes`() {
+        val ops = FakeSerialHardwareOps()
+        val cbLogs = mutableListOf<String>()
+        val normal = SerialCtrlDispatcher(ops, usbDebug = false, onLog = { cbLogs += it })
+
+        val baud1 = normal.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 9600))
+        assertEquals(SerialCtrlProtocol.STATUS_OK, baud1.response.status)
+        assertNotNull(baud1.logMessage)
+        assertTrue(cbLogs.isEmpty())
+
+        val baudRepeat = normal.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 9600))
+        assertNull(baudRepeat.logMessage)
+
+        val breakOn1 = normal.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 42))
+        assertEquals(SerialCtrlProtocol.STATUS_OK, breakOn1.response.status)
+        assertNotNull(breakOn1.logMessage)
+        assertTrue(cbLogs.isEmpty())
+        assertEquals(listOf(true), ops.breakEvents)
+
+        val breakOn2 = normal.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1))
+        assertNull(breakOn2.logMessage)
+        val breakOff = normal.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 0))
+        assertNull(breakOff.logMessage)
+
+        val debugLogs = mutableListOf<String>()
+        val debug = SerialCtrlDispatcher(ops, usbDebug = true, onLog = { debugLogs += it })
+        assertTrue(debug.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1)).logMessage!!.contains("ON"))
+        assertTrue(debug.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 0)).logMessage!!.contains("OFF"))
+        assertTrue(debugLogs.isEmpty())
+
+        val noBreakOps = object : SerialHardwareOps {
+            override fun isAttached(): Boolean = true
+            override fun setParameters(baudRate: Int, dataBits: Int, stopBitsWin: Int, parityWin: Int) = Unit
+            override fun setBreak(enabled: Boolean) = throw UnsupportedOperationException("no break")
+            override fun setDtr(enabled: Boolean) = Unit
+            override fun setRts(enabled: Boolean) = Unit
+            override fun getControlLineBits(): Int = 0
+            override fun purgeHwBuffers(purgeWrite: Boolean, purgeRead: Boolean) = Unit
+        }
+        val noBreak = SerialCtrlDispatcher(noBreakOps, usbDebug = false, onLog = {})
+        val firstErr = noBreak.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1))
+        assertEquals(SerialCtrlProtocol.ERR_ENOTSUP, firstErr.response.status)
+        assertNotNull(firstErr.logMessage)
+        val secondErr = noBreak.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1))
+        assertEquals(SerialCtrlProtocol.ERR_ENOTSUP, secondErr.response.status)
+        assertNull(secondErr.logMessage)
+    }
+
+    @Test
+    fun `concurrent detach IllegalStateException maps to ENODEV across all ops`() {
+        var attached = true
+        val flipAndThrow: () -> Nothing = {
+            attached = false
+            throw IllegalStateException("USB serial device detached")
+        }
+        val ops = object : SerialHardwareOps {
+            override fun isAttached(): Boolean = attached
+            override fun setParameters(baudRate: Int, dataBits: Int, stopBitsWin: Int, parityWin: Int) = flipAndThrow()
+            override fun setBreak(enabled: Boolean) = flipAndThrow()
+            override fun setDtr(enabled: Boolean) = flipAndThrow()
+            override fun setRts(enabled: Boolean) = flipAndThrow()
+            override fun getControlLineBits(): Int = flipAndThrow()
+            override fun purgeHwBuffers(purgeWrite: Boolean, purgeRead: Boolean) = flipAndThrow()
+        }
+        val requests = listOf(
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 7, SerialCtrlProtocol.STOPBITS_2, SerialCtrlProtocol.PARITY_EVEN),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_MODEM, SerialCtrlProtocol.MODEM_DTR, 0),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_MODEM, SerialCtrlProtocol.MODEM_RTS, 0),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_GET_MODEM),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_PURGE, SerialCtrlProtocol.PURGE_RXCLEAR),
+        )
+        for (req in requests) {
+            attached = true
+            val dispatcher = SerialCtrlDispatcher(ops, usbDebug = true, onLog = {})
+            val result = dispatcher.handleDeferred(req)
+            assertEquals("Expected ENODEV for op=${req.op}", SerialCtrlProtocol.ERR_ENODEV, result.response.status)
+            assertNull(result.logMessage)
+            attached = true
+            val cfg = dispatcher.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_GET_CONFIG)).response
+            assertEquals(9600, cfg.val0)
+            assertEquals(
+                SerialCtrlProtocol.packLineControl(8, SerialCtrlProtocol.STOPBITS_1, SerialCtrlProtocol.PARITY_NONE),
+                cfg.val1,
+            )
+        }
+
+        val attachedIseOps = object : SerialHardwareOps {
+            override fun isAttached(): Boolean = true
+            override fun setParameters(baudRate: Int, dataBits: Int, stopBitsWin: Int, parityWin: Int) = Unit
+            override fun setBreak(enabled: Boolean) = throw IllegalStateException("internal error")
+            override fun setDtr(enabled: Boolean) = Unit
+            override fun setRts(enabled: Boolean) = Unit
+            override fun getControlLineBits(): Int = 0
+            override fun purgeHwBuffers(purgeWrite: Boolean, purgeRead: Boolean) = Unit
+        }
+        val iseResult = SerialCtrlDispatcher(attachedIseOps, usbDebug = false, onLog = {})
+            .handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1))
+        assertEquals(SerialCtrlProtocol.ERR_EIO, iseResult.response.status)
+        assertNotNull(iseResult.logMessage)
+    }
+
+    @Test
+    fun `validation bounds error matrix and reused response buffer behave accurately`() {
+        val ops = FakeSerialHardwareOps()
+        val dispatcher = SerialCtrlDispatcher(ops, usbDebug = false, onLog = {})
+
+        assertEquals(SerialCtrlProtocol.ERR_EINVAL, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 0)).status)
+        assertEquals(SerialCtrlProtocol.ERR_EINVAL, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, -9600)).status)
+
+        for (badReq in listOf(
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 4, SerialCtrlProtocol.STOPBITS_1, SerialCtrlProtocol.PARITY_NONE),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 9, SerialCtrlProtocol.STOPBITS_1, SerialCtrlProtocol.PARITY_NONE),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 8, -1, SerialCtrlProtocol.PARITY_NONE),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 8, 3, SerialCtrlProtocol.PARITY_NONE),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 8, SerialCtrlProtocol.STOPBITS_1, -1),
+            SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 8, SerialCtrlProtocol.STOPBITS_1, 5),
+        )) {
+            assertEquals(SerialCtrlProtocol.ERR_EINVAL, dispatcher.handle(badReq).status)
+        }
+
+        assertEquals(
+            SerialCtrlProtocol.STATUS_OK,
+            dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 7, SerialCtrlProtocol.STOPBITS_1_5, SerialCtrlProtocol.PARITY_MARK)).status,
+        )
+        assertEquals(
+            SerialCtrlProtocol.STATUS_OK,
+            dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 8, SerialCtrlProtocol.STOPBITS_1, SerialCtrlProtocol.PARITY_SPACE)).status,
+        )
+        assertEquals(SerialCtrlProtocol.ERR_ENOTSUP, dispatcher.handle(SerialCtrlRequest(999)).status)
+        assertNull(SerialCtrlProtocol.decodeRequest(ByteArray(21)))
+        assertNull(SerialCtrlProtocol.decodeResponse(ByteArray(21)))
+
+        val allModemBits = SerialCtrlProtocol.MODEM_DTR or SerialCtrlProtocol.MODEM_RTS or
+            SerialCtrlProtocol.MODEM_CTS or SerialCtrlProtocol.MODEM_DSR or
+            SerialCtrlProtocol.MODEM_RI or SerialCtrlProtocol.MODEM_CD
+        ops.modemBits = allModemBits
+        assertEquals(allModemBits, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_GET_MODEM)).val0)
+
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_MODEM, 0, 0)).status)
+        assertTrue(ops.dtrEvents.isEmpty() && ops.rtsEvents.isEmpty())
+
+        val partialOps = object : SerialHardwareOps {
+            var dtrState = true
+            var rtsState = true
+            override fun isAttached(): Boolean = true
+            override fun setParameters(baudRate: Int, dataBits: Int, stopBitsWin: Int, parityWin: Int) {
+                if (baudRate == 123) throw IllegalArgumentException("bad baud")
+                throw IOException("usb error")
+            }
+            override fun setBreak(enabled: Boolean) = throw IOException("break io")
+            override fun setDtr(enabled: Boolean) { dtrState = enabled }
+            override fun setRts(enabled: Boolean) = throw IOException("rts io")
+            override fun getControlLineBits(): Int = throw IOException("modem io")
+            override fun purgeHwBuffers(purgeWrite: Boolean, purgeRead: Boolean) = Unit
+        }
+        val partialDispatcher = SerialCtrlDispatcher(partialOps, usbDebug = false, onLog = {})
+        assertEquals(SerialCtrlProtocol.ERR_EINVAL, partialDispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 123)).status)
+        assertEquals(SerialCtrlProtocol.ERR_EIO, partialDispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
+        assertEquals(SerialCtrlProtocol.ERR_EIO, partialDispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1)).status)
+        assertEquals(
+            SerialCtrlProtocol.ERR_EIO,
+            partialDispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_MODEM, SerialCtrlProtocol.MODEM_DTR or SerialCtrlProtocol.MODEM_RTS, 0)).status,
+        )
+        assertFalse(partialOps.dtrState)
+        assertTrue(partialOps.rtsState)
+        assertEquals(SerialCtrlProtocol.ERR_EIO, partialDispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_GET_MODEM)).status)
+
+        val reusable = ByteArray(SerialCtrlProtocol.FRAME_BYTES)
+        val r1 = SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK, 10400, 0x00020107, 0x1234)
+        SerialCtrlProtocol.encodeResponseInto(r1, reusable)
+        assertArrayEquals(SerialCtrlProtocol.encodeResponse(r1), reusable)
+        val r2 = SerialCtrlResponse(SerialCtrlProtocol.ERR_ENODEV)
+        SerialCtrlProtocol.encodeResponseInto(r2, reusable)
+        assertArrayEquals(SerialCtrlProtocol.encodeResponse(r2), reusable)
+    }
+
+    @Test
+    fun `hw tx purge policy post purge rx drop guard and jvm timer slack fallback work`() {
+        assertFalse(FtdiPtyUsbTransport.shouldPurgeHardwareTx(purgeWrite = true, txDirtySincePurge = false))
+        assertTrue(FtdiPtyUsbTransport.shouldPurgeHardwareTx(purgeWrite = true, txDirtySincePurge = true))
+        assertFalse(FtdiPtyUsbTransport.shouldPurgeHardwareTx(purgeWrite = false, txDirtySincePurge = true))
+        assertFalse(FtdiPtyUsbTransport.shouldPurgeHardwareTx(purgeWrite = false, txDirtySincePurge = false))
+
+        assertTrue(FtdiPtyUsbTransport.shouldDropRxAfterPurge(readDoneNs = 200L, purgeInFlight = true, rxPurgeCompletedNs = 100L))
+        assertTrue(FtdiPtyUsbTransport.shouldDropRxAfterPurge(readDoneNs = 99L, purgeInFlight = false, rxPurgeCompletedNs = 100L))
+        assertFalse(FtdiPtyUsbTransport.shouldDropRxAfterPurge(readDoneNs = 100L, purgeInFlight = false, rxPurgeCompletedNs = 100L))
+        assertFalse(FtdiPtyUsbTransport.shouldDropRxAfterPurge(readDoneNs = 101L, purgeInFlight = false, rxPurgeCompletedNs = 100L))
+
+        val beforeWrap = Long.MAX_VALUE - 5L
+        val afterWrap = beforeWrap + 15L // wraps past Long.MAX_VALUE
+        assertFalse(FtdiPtyUsbTransport.shouldDropRxAfterPurge(readDoneNs = afterWrap, purgeInFlight = false, rxPurgeCompletedNs = beforeWrap))
+        assertTrue(FtdiPtyUsbTransport.shouldDropRxAfterPurge(readDoneNs = beforeWrap, purgeInFlight = false, rxPurgeCompletedNs = afterWrap))
+
+        assertEquals(-1, NativePty.setTimerSlackNs(1L))
+        assertEquals(-1L, NativePty.getTimerSlackNs())
     }
 }

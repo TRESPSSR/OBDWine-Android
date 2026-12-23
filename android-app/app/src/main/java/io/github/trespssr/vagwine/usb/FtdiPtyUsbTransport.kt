@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
+import android.os.Process
 import android.os.SystemClock
 import android.system.Os
 import com.hoho.android.usbserial.driver.Ch34xSerialDriver
@@ -17,14 +18,19 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class FtdiPtyUsbTransport {
     private val lifecycleLock = Any()
     private val serialControlLock = Any()
+    private val ptyRxLock = Any()
     private val ctrlClientFdLock = Any()
     private val running = AtomicBoolean(false)
     private val attached = AtomicBoolean(false)
     private val workerGen = AtomicInteger(0)
+    private val txDirtySincePurge = AtomicBoolean(false)
+    private val rxPurgeInFlight = AtomicBoolean(false)
+    private val rxPurgeCompletedNs = AtomicLong(System.nanoTime() - 10_000_000_000L)
     @Volatile
     private var lastUsbActivityMs: Long = SystemClock.elapsedRealtime()
     @Volatile
@@ -107,11 +113,14 @@ class FtdiPtyUsbTransport {
         }
 
         var assigned = false
+        var createdCom1: File? = null
         return try {
             serialPort.open(conn)
             serialPort.setParameters(9600, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            serialPort.dtr = true
-            serialPort.rts = true
+            runCatching { serialPort.dtr = true }
+                .onFailure { onLog("Serial DTR init unsupported: ${it.message}") }
+            runCatching { serialPort.rts = true }
+                .onFailure { onLog("Serial RTS init unsupported: ${it.message}") }
             isFtdiChipset = driver is FtdiSerialDriver
             ftdiChannel = (serialPort.portNumber + 1).coerceAtLeast(1)
             if (isFtdiChipset) {
@@ -124,6 +133,7 @@ class FtdiPtyUsbTransport {
                 com1.delete()
             }
             Os.symlink(pty.slavePath, com1.absolutePath)
+            createdCom1 = com1
 
             var boundCtrlFd = -1
             if (!ctrlSockPath.isNullOrBlank()) {
@@ -175,6 +185,7 @@ class FtdiPtyUsbTransport {
             if (assigned) {
                 stop()
             } else {
+                createdCom1?.let { runCatching { it.delete() } }
                 runCatching { serialPort.close() }
                 runCatching { conn.close() }
                 runCatching { NativePty.closePty(pty) }
@@ -339,6 +350,9 @@ class FtdiPtyUsbTransport {
             synchronized(serialControlLock) {
                 check(isAttached()) { "USB serial device detached" }
                 serialPort.setBreak(enabled)
+                if (enabled) {
+                    txDirtySincePurge.set(false)
+                }
                 lastUsbActivityMs = SystemClock.elapsedRealtime()
             }
         }
@@ -377,13 +391,40 @@ class FtdiPtyUsbTransport {
         override fun purgeHwBuffers(purgeWrite: Boolean, purgeRead: Boolean) {
             synchronized(serialControlLock) {
                 check(isAttached()) { "USB serial device detached" }
+                val hwPurgeWrite = shouldPurgeHardwareTx(
+                    purgeWrite = purgeWrite,
+                    txDirtySincePurge = txDirtySincePurge.get(),
+                )
+                if (hwPurgeWrite) {
+                    // Clear before HW TX purge so a concurrent ptyToUsb write re-marks it dirty.
+                    txDirtySincePurge.set(false)
+                }
+                if (purgeRead) {
+                    rxPurgeInFlight.set(true)
+                }
                 try {
-                    serialPort.purgeHwBuffers(purgeWrite, purgeRead)
-                    lastUsbActivityMs = SystemClock.elapsedRealtime()
+                    if (hwPurgeWrite || purgeRead) {
+                        serialPort.purgeHwBuffers(hwPurgeWrite, purgeRead)
+                        lastUsbActivityMs = SystemClock.elapsedRealtime()
+                    }
+                } catch (e: Exception) {
+                    if (hwPurgeWrite && e !is UnsupportedOperationException) {
+                        txDirtySincePurge.set(true)
+                    }
+                    throw e
                 } finally {
                     // Flush PTY buffers AFTER USB HW purge (even if HW purge throws UnsupportedOperationException)
                     // so stale bytes pumped between Wine's tcflush and HW purge are cleared.
-                    NativePty.flushPty(pty, flushTx = purgeWrite, flushRx = purgeRead)
+                    // Lock ordering: lifecycleLock -> stateLock -> serialControlLock -> ptyRxLock.
+                    if (purgeRead) {
+                        synchronized(ptyRxLock) {
+                            NativePty.flushPty(pty, flushTx = purgeWrite, flushRx = true)
+                            rxPurgeCompletedNs.set(System.nanoTime())
+                            rxPurgeInFlight.set(false)
+                        }
+                    } else if (purgeWrite) {
+                        NativePty.flushPty(pty, flushTx = true, flushRx = false)
+                    }
                 }
             }
         }
@@ -397,30 +438,37 @@ class FtdiPtyUsbTransport {
         }
     }
 
+    private fun boostBridgeThreadPriority() {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+        runCatching { NativePty.setTimerSlackNs(1L) }
+    }
+
     private fun startCtrlClient(
         gen: Int,
         clientFd: Int,
         dispatcher: SerialCtrlDispatcher,
+        onLog: (String) -> Unit,
     ) {
         lateinit var t: Thread
         t = Thread({
+            boostBridgeThreadPriority()
             try {
                 val reqBuf = ByteArray(SerialCtrlProtocol.FRAME_BYTES)
+                val respBuf = ByteArray(SerialCtrlProtocol.FRAME_BYTES)
                 while (running.get() && attached.get() && workerGen.get() == gen) {
                     val r = NativePty.readExact(clientFd, reqBuf, 0, reqBuf.size, 250)
                     if (r == -110) continue // ETIMEDOUT: re-check running flag
                     if (r != reqBuf.size) break
                     val req = SerialCtrlProtocol.decodeRequest(reqBuf)
-                    val resp = if (req == null) {
-                        SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                    val result = if (req == null) {
+                        DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL))
                     } else {
-                        dispatcher.handle(req)
+                        dispatcher.handleDeferred(req)
                     }
-                    val respBytes = SerialCtrlProtocol.encodeResponse(resp)
-                    if (NativePty.writeAll(clientFd, respBytes, 0, respBytes.size) != respBytes.size) {
-                        break
-                    }
-                    if (req == null) break
+                    SerialCtrlProtocol.encodeResponseInto(result.response, respBuf)
+                    val sent = NativePty.writeAll(clientFd, respBuf, 0, respBuf.size)
+                    result.logMessage?.let(onLog)
+                    if (sent != respBuf.size || req == null) break
                 }
             } finally {
                 closeCtrlClient(clientFd)
@@ -442,7 +490,11 @@ class FtdiPtyUsbTransport {
         val gen = workerGen.incrementAndGet()
         val ctrlActive = ctrlFd >= 0
         lastSyncedTermios = null
+        txDirtySincePurge.set(false)
+        rxPurgeInFlight.set(false)
+        rxPurgeCompletedNs.set(System.nanoTime() - 10_000_000_000L)
         val usbToPty = Thread({
+            boostBridgeThreadPriority()
             val buf = ByteArray(1024)
             var fastErrCount = 0
             var ioErrCount = 0
@@ -450,33 +502,55 @@ class FtdiPtyUsbTransport {
                 val t0 = SystemClock.elapsedRealtime()
                 try {
                     val n = serialPort.read(buf, 150)
+                    val readDoneNs = System.nanoTime()
                     ioErrCount = 0
                     if (n > 0) {
                         fastErrCount = 0
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
+                        var dropped = false
                         var written = 0
                         var writeFailed = false
-                        while (written < n && running.get() && attached.get() && workerGen.get() == gen) {
-                            val slice = if (written == 0) buf else buf.copyOfRange(written, n)
-                            val rem = n - written
-                            val wn = NativePty.write(pty.masterFd, slice, rem)
-                            if (wn < 0) {
-                                onLog("PTY write error errno=$wn (n=$n, written=$written)")
-                                writeFailed = true
-                                break
+                        var writeErrCode: Int? = null
+                        synchronized(ptyRxLock) {
+                            if (shouldDropRxAfterPurge(readDoneNs, rxPurgeInFlight.get(), rxPurgeCompletedNs.get())) {
+                                dropped = true
+                            } else {
+                                while (written < n && running.get() && attached.get() && workerGen.get() == gen) {
+                                    val rem = n - written
+                                    val wn = NativePty.write(pty.masterFd, buf, written, rem)
+                                    if (wn < 0) {
+                                        writeErrCode = wn
+                                        writeFailed = true
+                                        break
+                                    }
+                                    if (wn == 0) {
+                                        writeErrCode = 0
+                                        writeFailed = true
+                                        break
+                                    }
+                                    written += wn
+                                }
                             }
-                            if (wn == 0) {
-                                onLog("PTY write stalled at $written/$n bytes")
-                                writeFailed = true
-                                break
+                        }
+                        if (dropped) {
+                            if (usbDebug) {
+                                onLog("FTDI IN dropped $n stale byte(s) after RX purge")
                             }
-                            written += wn
-                        }
-                        if (writeFailed && running.get() && attached.get() && workerGen.get() == gen && usbDebug) {
-                            onLog("PTY partial write stopped at $written/$n bytes")
-                        }
-                        if (usbDebug) {
-                            onLog(HidBrokerProtocol.formatHexDump("FTDI IN", buf.copyOf(n)))
+                        } else {
+                            val errCode = writeErrCode
+                            if (errCode != null) {
+                                if (errCode < 0) {
+                                    onLog("PTY write error errno=$errCode (n=$n, written=$written)")
+                                } else {
+                                    onLog("PTY write stalled at $written/$n bytes")
+                                }
+                            }
+                            if (writeFailed && running.get() && attached.get() && workerGen.get() == gen && usbDebug) {
+                                onLog("PTY partial write stopped at $written/$n bytes")
+                            }
+                            if (usbDebug) {
+                                onLog(HidBrokerProtocol.formatHexDump("FTDI IN", buf.copyOf(n)))
+                            }
                         }
                     } else if (SystemClock.elapsedRealtime() - t0 < 5L) {
                         fastErrCount++
@@ -506,6 +580,7 @@ class FtdiPtyUsbTransport {
         }, "vagwine-ftdi-rx-$gen").apply { isDaemon = true; start() }
 
         val ptyToUsb = Thread({
+            boostBridgeThreadPriority()
             val buf = ByteArray(1024)
             val isFtdi = isFtdiChipset
             while (running.get() && attached.get() && workerGen.get() == gen) {
@@ -518,6 +593,7 @@ class FtdiPtyUsbTransport {
                         }
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
                         val packet = buf.copyOf(n)
+                        txDirtySincePurge.set(true)
                         try {
                             serialPort.write(packet, 2500)
                         } catch (e: SerialTimeoutException) {
@@ -539,6 +615,7 @@ class FtdiPtyUsbTransport {
                         }
                     } else if (n < 0 && running.get() && attached.get() && workerGen.get() == gen) {
                         onLog("PTY read error errno=$n")
+                        onUnexpectedDisconnect?.invoke("PTY read error errno=$n")
                         break
                     }
                 } catch (_: InterruptedException) {
@@ -546,6 +623,7 @@ class FtdiPtyUsbTransport {
                 } catch (e: Exception) {
                     if (running.get() && attached.get() && workerGen.get() == gen) {
                         onLog("USB serial TX error: ${e.message}")
+                        onUnexpectedDisconnect?.invoke("USB serial TX error: ${e.message}")
                     }
                     break
                 }
@@ -572,7 +650,7 @@ class FtdiPtyUsbTransport {
                             NativePty.closeFd(clientFd)
                             break
                         }
-                        startCtrlClient(gen, clientFd, dispatcher)
+                        startCtrlClient(gen, clientFd, dispatcher, onLog)
                     } else if (clientFd == -11 || clientFd == -4) {
                         continue // EAGAIN (timeout or SO_PEERCRED reject) / EINTR
                     } else {
@@ -678,6 +756,15 @@ class FtdiPtyUsbTransport {
 
         fun matchesCustomFtdiPid(vendorId: Int, productId: Int): Boolean =
             FTDI_PIDS.any { it.first == vendorId && it.second == productId }
+
+        fun shouldPurgeHardwareTx(purgeWrite: Boolean, txDirtySincePurge: Boolean): Boolean =
+            purgeWrite && txDirtySincePurge
+
+        fun shouldDropRxAfterPurge(
+            readDoneNs: Long,
+            purgeInFlight: Boolean,
+            rxPurgeCompletedNs: Long,
+        ): Boolean = purgeInFlight || (readDoneNs - rxPurgeCompletedNs) < 0L
 
         fun buildCustomProbeTable(): ProbeTable = UsbSerialProber.getDefaultProbeTable().apply {
             for ((vid, pid) in FTDI_PIDS) {

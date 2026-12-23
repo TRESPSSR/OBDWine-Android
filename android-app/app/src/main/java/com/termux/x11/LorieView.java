@@ -17,6 +17,7 @@ import android.graphics.Region;
 import android.graphics.drawable.ColorDrawable;
 import android.opengl.GLES20;
 import android.os.Build;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.util.AttributeSet;
@@ -63,11 +64,41 @@ public class LorieView extends FrameLayout {
     private int obscuredBottom = 0;
     private boolean clipboardSyncEnabled = true;
     private volatile boolean paused = false;
+    private boolean cursorCallbackScheduled = false;
+    private long cursorActiveUntilNanos = 0L;
+    private final int[] lastCursorState = new int[6];
+    private boolean hasLastCursorState = false;
+    private int lastPlacedVpLeft = -1;
+    private int lastPlacedVpTop = -1;
+    private int lastPlacedVpW = -1;
+    private int lastPlacedVpH = -1;
+    private float lastPlacedSrcLeft = -1f;
+    private float lastPlacedSrcTop = -1f;
+    private float lastPlacedSrcW = -1f;
+    private float lastPlacedSrcH = -1f;
+    private static final long CURSOR_IDLE_GRACE_NANOS = 500_000_000L;
 
     public void setPaused(boolean paused) {
         this.paused = paused;
+        cursorCallbackScheduled = false;
         Choreographer.getInstance().removeFrameCallback(cursorPlacer);
         if (!paused && isAttachedToWindow() && mNativeContext != 0L) {
+            scheduleCursorUpdate();
+        }
+    }
+
+    private void scheduleCursorUpdate() {
+        if (paused || mNativeContext == 0L || !isAttachedToWindow()) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            post(this::scheduleCursorUpdate);
+            return;
+        }
+        long deadline = System.nanoTime() + CURSOR_IDLE_GRACE_NANOS;
+        if (deadline > cursorActiveUntilNanos) {
+            cursorActiveUntilNanos = deadline;
+        }
+        if (!cursorCallbackScheduled) {
+            cursorCallbackScheduled = true;
             Choreographer.getInstance().postFrameCallback(cursorPlacer);
         }
     }
@@ -139,9 +170,20 @@ public class LorieView extends FrameLayout {
     private final Choreographer.FrameCallback cursorPlacer = new Choreographer.FrameCallback() {
         @Override
         public void doFrame(long frameTimeNanos) {
-            if (paused) return;
-            placeCursor();
-            Choreographer.getInstance().postFrameCallback(this);
+            cursorCallbackScheduled = false;
+            if (paused || mNativeContext == 0L || !isAttachedToWindow()) return;
+            boolean changed = placeCursor();
+            long now = System.nanoTime();
+            if (changed) {
+                long extended = now + CURSOR_IDLE_GRACE_NANOS;
+                if (extended > cursorActiveUntilNanos) {
+                    cursorActiveUntilNanos = extended;
+                }
+            }
+            if (now < cursorActiveUntilNanos) {
+                cursorCallbackScheduled = true;
+                Choreographer.getInstance().postFrameCallback(this);
+            }
         }
     };
 
@@ -223,13 +265,14 @@ public class LorieView extends FrameLayout {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (!paused) {
-            Choreographer.getInstance().postFrameCallback(cursorPlacer);
+            scheduleCursorUpdate();
         }
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        cursorCallbackScheduled = false;
         Choreographer.getInstance().removeFrameCallback(cursorPlacer);
         if (mNativeContext != 0L) {
             nativeDestroy(mNativeContext);
@@ -297,7 +340,9 @@ public class LorieView extends FrameLayout {
 
     public void connectFd(int fd) {
         if (mNativeContext != 0L) {
+            hasLastCursorState = false;
             connect(mNativeContext, fd);
+            scheduleCursorUpdate();
         }
     }
 
@@ -324,6 +369,7 @@ public class LorieView extends FrameLayout {
         rendererZoom = clamped;
         if (mNativeContext != 0L) {
             setRendererZoom(mNativeContext, clamped);
+            scheduleCursorUpdate();
         }
         return clamped;
     }
@@ -332,18 +378,21 @@ public class LorieView extends FrameLayout {
         setZoomPercent(100);
         if (mNativeContext != 0L) {
             clearZoomAnchor(mNativeContext);
+            scheduleCursorUpdate();
         }
     }
 
     public void setPinchZoomFocus(float sourceX, float sourceY, float fracX, float fracY) {
         if (mNativeContext != 0L) {
             setZoomAnchor(mNativeContext, sourceX, sourceY, fracX, fracY);
+            scheduleCursorUpdate();
         }
     }
 
     public void clearPinchZoomFocus() {
         if (mNativeContext != 0L) {
             clearZoomAnchor(mNativeContext);
+            scheduleCursorUpdate();
         }
     }
 
@@ -368,11 +417,15 @@ public class LorieView extends FrameLayout {
     public void sendPointerEvent(float x, float y, int whichButton, boolean buttonDown, boolean relative) {
         if (mNativeContext != 0L) {
             sendMouseEvent(mNativeContext, x, y, whichButton, buttonDown, relative);
+            scheduleCursorUpdate();
         }
     }
 
     public boolean sendKey(int scanCode, int keyCode, boolean keyDown) {
-        return mNativeContext != 0L && sendKeyEvent(mNativeContext, scanCode, keyCode, keyDown);
+        if (mNativeContext == 0L) return false;
+        boolean handled = sendKeyEvent(mNativeContext, scanCode, keyCode, keyDown);
+        scheduleCursorUpdate();
+        return handled;
     }
 
     public void sendText(String text) {
@@ -445,11 +498,40 @@ public class LorieView extends FrameLayout {
             lastNotifiedFbH = fbH;
             framebufferResizeListener.onFramebufferResized(fbW, fbH);
         }
+        scheduleCursorUpdate();
     }
 
-    private void placeCursor() {
-        if (mNativeContext == 0L || inputSourceWidth <= 0f || inputSourceHeight <= 0f) return;
-        if (!getCursorState(mNativeContext, cursorState)) return;
+    private boolean placeCursor() {
+        if (mNativeContext == 0L || inputSourceWidth <= 0f || inputSourceHeight <= 0f) return false;
+        if (!getCursorState(mNativeContext, cursorState)) return false;
+        boolean stateChanged = !hasLastCursorState
+                || cursorState[0] != lastCursorState[0]
+                || cursorState[1] != lastCursorState[1]
+                || cursorState[2] != lastCursorState[2]
+                || cursorState[3] != lastCursorState[3]
+                || cursorState[4] != lastCursorState[4]
+                || cursorState[5] != lastCursorState[5];
+        boolean vpChanged = lastPlacedVpLeft != inputViewport.left
+                || lastPlacedVpTop != inputViewport.top
+                || lastPlacedVpW != inputViewport.width()
+                || lastPlacedVpH != inputViewport.height()
+                || lastPlacedSrcLeft != inputSourceLeft
+                || lastPlacedSrcTop != inputSourceTop
+                || lastPlacedSrcW != inputSourceWidth
+                || lastPlacedSrcH != inputSourceHeight;
+        if (!stateChanged && !vpChanged) return false;
+
+        System.arraycopy(cursorState, 0, lastCursorState, 0, 6);
+        hasLastCursorState = true;
+        lastPlacedVpLeft = inputViewport.left;
+        lastPlacedVpTop = inputViewport.top;
+        lastPlacedVpW = inputViewport.width();
+        lastPlacedVpH = inputViewport.height();
+        lastPlacedSrcLeft = inputSourceLeft;
+        lastPlacedSrcTop = inputSourceTop;
+        lastPlacedSrcW = inputSourceWidth;
+        lastPlacedSrcH = inputSourceHeight;
+
         float scaleX = inputViewport.width() / inputSourceWidth;
         float scaleY = inputViewport.height() / inputSourceHeight;
         int w = Math.max(32, (Math.round(cursorState[4] * scaleX) + 31) / 32 * 32);
@@ -462,6 +544,7 @@ public class LorieView extends FrameLayout {
         }
         cursorView.setTranslationX(Math.round(inputViewport.left + (cursorState[0] - cursorState[2] - inputSourceLeft) * scaleX));
         cursorView.setTranslationY(Math.round(inputViewport.top + (cursorState[1] - cursorState[3] - inputSourceTop) * scaleY));
+        return true;
     }
 
     @Override
@@ -559,6 +642,7 @@ public class LorieView extends FrameLayout {
             inputSourceWidth = sourceWidth;
             inputSourceHeight = sourceHeight;
             pictureView.setHole(inputViewport);
+            scheduleCursorUpdate();
         });
     }
 

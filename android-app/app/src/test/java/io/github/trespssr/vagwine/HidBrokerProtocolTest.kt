@@ -33,6 +33,8 @@ class HidBrokerProtocolTest {
         val (op, arg) = HidBrokerProtocol.decodeRpcRequestHeader(rpcReq)
         assertEquals(HidBrokerProtocol.OP_GET_NAME, op)
         assertEquals(128, arg)
+        assertEquals(HidBrokerProtocol.OP_GET_NAME, HidBrokerProtocol.decodeRpcRequestOp(rpcReq))
+        assertEquals(128, HidBrokerProtocol.decodeRpcRequestArg(rpcReq))
 
         assertEquals(7, HidBrokerProtocol.OP_GET_MANUFACTURER)
         assertEquals(8, HidBrokerProtocol.OP_GET_SERIAL)
@@ -45,6 +47,13 @@ class HidBrokerProtocolTest {
         val frame = HidBrokerProtocol.encodeDataFrame(byteArrayOf(0xAA.toByte(), 0x55, 0x01))
         assertEquals(5, frame.size)
         assertEquals(3, HidBrokerProtocol.decodeDataFrameLength(frame))
+
+        val reusable = ByteArray(16)
+        val encodedLen = HidBrokerProtocol.encodeDataFrameInto(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte()), 2, reusable)
+        assertEquals(4, encodedLen)
+        assertEquals(2, HidBrokerProtocol.decodeDataFrameLength(reusable))
+        assertEquals(0xDE.toByte(), reusable[2])
+        assertEquals(0xAD.toByte(), reusable[3])
 
         val dump = HidBrokerProtocol.formatHexDump("OUT", byteArrayOf(0x01, 0xFE.toByte()))
         assertTrue(dump.contains("[OUT len=2] 01 fe"))
@@ -86,5 +95,13 @@ class HidBrokerProtocolTest {
             maxBytes = 4,
         )
         assertTrue(truncated.endsWith("[TRUNC len=6] 00 01 02 03 ..."))
+
+        val exact80 = HidBrokerProtocol.formatHexDump("EXACT80", ByteArray(80) { it.toByte() })
+        assertTrue(exact80.contains("[EXACT80 len=80] "))
+        assertTrue(exact80.endsWith(" 4e 4f"))
+
+        val over80 = HidBrokerProtocol.formatHexDump("OVER80", ByteArray(81) { it.toByte() })
+        assertTrue(over80.contains("[OVER80 len=81] "))
+        assertTrue(over80.endsWith(" 4e 4f ..."))
     }
 }

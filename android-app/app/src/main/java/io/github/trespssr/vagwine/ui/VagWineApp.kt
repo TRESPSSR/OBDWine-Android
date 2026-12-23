@@ -70,7 +70,6 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
     val settings by viewModel.settings.collectAsState()
     val cables by viewModel.cables.collectAsState()
     val session by viewModel.sessionState.collectAsState()
-    val logLines by viewModel.logLines.collectAsState()
     val hasCustomWallpaper by viewModel.hasCustomWallpaper.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsState()
@@ -347,7 +346,6 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onImportRootfsTarball = { launchPicker(LocalPickerKind.RUNTIME_ARCHIVE) },
             )
             else -> DiagnosticsScreen(
-                logLines = logLines,
                 session = session,
                 sandboxRoot = remember { viewModel.filesSandboxRoot() },
                 resolveQuickFolder = viewModel::resolveQuickFolder,

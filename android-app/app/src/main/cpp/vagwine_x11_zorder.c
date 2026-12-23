@@ -433,45 +433,6 @@ static int x11_is_viewable_nonzero_ex(
     return 1;
 }
 
-static int x11_is_viewable_nonzero(
-    X11Conn *c,
-    uint32_t win,
-    uint16_t *w_out,
-    uint16_t *h_out,
-    uint8_t *override_redirect_out) {
-    return x11_is_viewable_nonzero_ex(c, win, 0, w_out, h_out, override_redirect_out);
-}
-
-static int x11_get_transient_for(X11Conn *c, uint32_t win, uint32_t *owner_out) {
-    *owner_out = 0u;
-    uint8_t req[24];
-    memset(req, 0, sizeof(req));
-    req[0] = X_OP_GET_PROPERTY;
-    req[1] = 0u; /* delete = False */
-    put_u16_le(req + 2, 6u);
-    put_u32_le(req + 4, win);
-    put_u32_le(req + 8, X_ATOM_WM_TRANSIENT_FOR);
-    put_u32_le(req + 12, X_ATOM_WINDOW);
-    put_u32_le(req + 16, 0u);
-    put_u32_le(req + 20, 1u);
-    uint16_t seq = x11_next_seq(c);
-    if (write_all_fd(c->fd, req, sizeof(req)) != 0) return -1;
-
-    uint8_t hdr[32];
-    uint8_t *extra = NULL;
-    size_t extra_len = 0u;
-    int rc = x11_read_reply(c, seq, hdr, &extra, &extra_len);
-    if (rc <= 0) return rc;
-
-    uint8_t format = hdr[1];
-    uint32_t n_items = get_u32_le(hdr + 16);
-    if (format == 32u && n_items >= 1u && extra != NULL && extra_len >= 4u) {
-        *owner_out = get_u32_le(extra);
-    }
-    free(extra);
-    return 1;
-}
-
 static int x11_set_input_focus(X11Conn *c, uint32_t win) {
     uint8_t req[12];
     memset(req, 0, sizeof(req));
@@ -533,17 +494,79 @@ static int enforce_transient_stacking(
 
     ViewableWin viewable[MAX_TREE_CHILDREN];
     int vc = 0;
+
+    /* Pipeline GetWindowAttributes + GetGeometry + GetProperty(WM_TRANSIENT_FOR) in one batch. */
+    uint8_t req_buf[MAX_TREE_CHILDREN * 40];
+    uint16_t seq_attr[MAX_TREE_CHILDREN];
+    uint16_t seq_geom[MAX_TREE_CHILDREN];
+    uint16_t seq_trans[MAX_TREE_CHILDREN];
+    size_t req_pos = 0u;
+    for (int i = 0; i < n_children; i++) {
+        uint8_t *pa = req_buf + req_pos;
+        pa[0] = X_OP_GET_WINDOW_ATTRIBUTES;
+        pa[1] = 0u;
+        put_u16_le(pa + 2, 2u);
+        put_u32_le(pa + 4, children[i]);
+        seq_attr[i] = x11_next_seq(q);
+        req_pos += 8u;
+
+        uint8_t *pg = req_buf + req_pos;
+        pg[0] = X_OP_GET_GEOMETRY;
+        pg[1] = 0u;
+        put_u16_le(pg + 2, 2u);
+        put_u32_le(pg + 4, children[i]);
+        seq_geom[i] = x11_next_seq(q);
+        req_pos += 8u;
+
+        uint8_t *pt = req_buf + req_pos;
+        memset(pt, 0, 24u);
+        pt[0] = X_OP_GET_PROPERTY;
+        pt[1] = 0u; /* delete = False */
+        put_u16_le(pt + 2, 6u);
+        put_u32_le(pt + 4, children[i]);
+        put_u32_le(pt + 8, X_ATOM_WM_TRANSIENT_FOR);
+        put_u32_le(pt + 12, X_ATOM_WINDOW);
+        put_u32_le(pt + 16, 0u);
+        put_u32_le(pt + 20, 1u);
+        seq_trans[i] = x11_next_seq(q);
+        req_pos += 24u;
+    }
+
+    if (stop_requested(stop_fd)) return -1;
+    if (write_all_fd(q->fd, req_buf, req_pos) != 0) return -1;
+
     for (int i = 0; i < n_children; i++) {
         if (stop_requested(stop_fd)) return -1;
-        uint16_t w = 0u, h = 0u;
-        uint8_t or_flag = 0u;
-        int vis = x11_is_viewable_nonzero(q, children[i], &w, &h, &or_flag);
-        if (vis < 0) return -1;
-        if (vis == 0) continue;
+        uint8_t hdr_attr[32];
+        uint8_t hdr_geom[32];
+        uint8_t hdr_trans[32];
+        uint8_t *extra = NULL;
+        size_t extra_len = 0u;
+
+        int rc_attr = x11_read_reply(q, seq_attr[i], hdr_attr, NULL, NULL);
+        if (rc_attr < 0) return -1;
+
+        int rc_geom = x11_read_reply(q, seq_geom[i], hdr_geom, NULL, NULL);
+        if (rc_geom < 0) return -1;
+
+        int rc_trans = x11_read_reply(q, seq_trans[i], hdr_trans, &extra, &extra_len);
+        if (rc_trans < 0) return -1;
 
         uint32_t trans = 0u;
-        int trc = x11_get_transient_for(q, children[i], &trans);
-        if (trc < 0) return -1;
+        if (rc_trans == 1 && hdr_trans[1] == 32u && get_u32_le(hdr_trans + 16) >= 1u &&
+            extra != NULL && extra_len >= 4u) {
+            trans = get_u32_le(extra);
+        }
+        free(extra);
+
+        if (rc_attr != 1 || rc_geom != 1) continue;
+        uint16_t win_class = get_u16_le(hdr_attr + 12);
+        if (win_class == 2u) continue; /* Ignore InputOnly helper windows. */
+        if (hdr_attr[26] != X_IS_VIEWABLE) continue;
+        uint8_t or_flag = hdr_attr[27];
+        uint16_t w = get_u16_le(hdr_geom + 16);
+        uint16_t h = get_u16_le(hdr_geom + 18);
+        if (w <= 1u || h <= 1u) continue;
 
         viewable[vc].win = children[i];
         viewable[vc].transient_for = trans;
@@ -823,6 +846,10 @@ static void *guard_worker(void *arg) {
 
         subscribe_existing_windows(ev_conn.fd, &q_conn, stop_fd);
         if (stop_requested(stop_fd)) {
+            pthread_mutex_lock(&g_guard_mu);
+            if (g_active_ev_fd == ev_conn.fd) g_active_ev_fd = -1;
+            if (g_active_q_fd == q_conn.fd) g_active_q_fd = -1;
+            pthread_mutex_unlock(&g_guard_mu);
             x11_close(&ev_conn);
             x11_close(&q_conn);
             break;
@@ -831,7 +858,21 @@ static void *guard_worker(void *arg) {
         LOGI("Transient guard active on %s (root=0x%x)", sock_path, q_conn.root_window);
 
         int disconnected = 0;
+        DirtyContainer pending_dirty[MAX_DIRTY_CONTAINERS];
+        int pending_dirty_count = 0;
+        uint64_t pending_deadline_ms = 0u;
         while (!stop_requested(stop_fd) && !disconnected) {
+            int poll_timeout_ms = -1;
+            if (pending_dirty_count > 0) {
+                uint64_t now_ms = monotonic_ms();
+                if (now_ms >= pending_deadline_ms) {
+                    poll_timeout_ms = 0;
+                } else {
+                    uint64_t rem_ms = pending_deadline_ms - now_ms;
+                    poll_timeout_ms = rem_ms > 20u ? 20 : (int)rem_ms;
+                }
+            }
+
             struct pollfd pfds[2];
             pfds[0].fd = ev_conn.fd;
             pfds[0].events = POLLIN;
@@ -840,7 +881,7 @@ static void *guard_worker(void *arg) {
             pfds[1].events = POLLIN;
             pfds[1].revents = 0;
 
-            int pr = poll(pfds, 2, -1);
+            int pr = poll(pfds, 2, poll_timeout_ms);
             if (pr < 0) {
                 if (errno == EINTR) continue;
                 disconnected = 1;
@@ -852,78 +893,95 @@ static void *guard_worker(void *arg) {
                 disconnected = 1;
                 break;
             }
-            if ((pfds[0].revents & POLLIN) == 0) continue;
 
-            DirtyContainer dirty[MAX_DIRTY_CONTAINERS];
-            int dirty_count = 0;
-
-            for (int ev_budget = 0; ev_budget < 64; ev_budget++) {
-                if (stop_requested(stop_fd)) {
-                    disconnected = 1;
-                    break;
-                }
-                uint8_t ev[32];
-                if (read_all_fd(ev_conn.fd, ev, sizeof(ev)) != 0) {
-                    disconnected = 1;
-                    break;
-                }
-                uint8_t ev_type = ev[0] & 0x7Fu;
-                if (ev_type == X_EV_CREATE_NOTIFY) {
-                    uint32_t parent = get_u32_le(ev + 4);
-                    uint32_t win = get_u32_le(ev + 8);
-                    if (parent == q_conn.root_window) {
-                        (void)x11_select_input_async(
-                            ev_conn.fd, win, X_SUBSTRUCTURE_NOTIFY_MASK | X_PROPERTY_CHANGE_MASK);
-                    } else {
-                        (void)x11_select_input_async(ev_conn.fd, win, X_PROPERTY_CHANGE_MASK);
+            if (pr > 0 && (pfds[0].revents & POLLIN) != 0) {
+                int added_non_map = 0;
+                for (int ev_budget = 0; ev_budget < 64; ev_budget++) {
+                    if (stop_requested(stop_fd)) {
+                        disconnected = 1;
+                        break;
                     }
-                } else if (ev_type == X_EV_MAP_NOTIFY) {
-                    uint32_t container = get_u32_le(ev + 4);
-                    uint32_t mapped_win = get_u32_le(ev + 8);
-                    uint8_t override_redirect = ev[12];
-                    if (container == q_conn.root_window) {
-                        (void)x11_select_input_async(
-                            ev_conn.fd, mapped_win, X_SUBSTRUCTURE_NOTIFY_MASK | X_PROPERTY_CHANGE_MASK);
-                    } else {
-                        (void)x11_select_input_async(ev_conn.fd, mapped_win, X_PROPERTY_CHANGE_MASK);
+                    uint8_t ev[32];
+                    if (read_all_fd(ev_conn.fd, ev, sizeof(ev)) != 0) {
+                        disconnected = 1;
+                        break;
                     }
-                    add_dirty_container(
-                        dirty,
-                        &dirty_count,
-                        container,
-                        1,
-                        override_redirect == 0u ? mapped_win : 0u);
-                } else if (ev_type == X_EV_CONFIGURE_NOTIFY) {
-                    uint32_t container = get_u32_le(ev + 4);
-                    add_dirty_container(dirty, &dirty_count, container, 0, 0u);
-                } else if (ev_type == X_EV_PROPERTY_NOTIFY) {
-                    uint32_t win = get_u32_le(ev + 4);
-                    uint32_t atom = get_u32_le(ev + 8);
-                    if (atom == X_ATOM_WM_TRANSIENT_FOR) {
-                        uint32_t parent = 0u;
-                        if (!stop_requested(stop_fd) &&
-                            x11_query_tree(&q_conn, win, &parent, NULL, 0, NULL) > 0 &&
-                            parent != 0u) {
-                            add_dirty_container(dirty, &dirty_count, parent, 0, 0u);
+                    uint8_t ev_type = ev[0] & 0x7Fu;
+                    if (ev_type == X_EV_CREATE_NOTIFY) {
+                        uint32_t parent = get_u32_le(ev + 4);
+                        uint32_t win = get_u32_le(ev + 8);
+                        if (parent == q_conn.root_window) {
+                            (void)x11_select_input_async(
+                                ev_conn.fd, win, X_SUBSTRUCTURE_NOTIFY_MASK | X_PROPERTY_CHANGE_MASK);
+                        } else {
+                            (void)x11_select_input_async(ev_conn.fd, win, X_PROPERTY_CHANGE_MASK);
+                        }
+                    } else if (ev_type == X_EV_MAP_NOTIFY) {
+                        uint32_t container = get_u32_le(ev + 4);
+                        uint32_t mapped_win = get_u32_le(ev + 8);
+                        uint8_t override_redirect = ev[12];
+                        if (container == q_conn.root_window) {
+                            (void)x11_select_input_async(
+                                ev_conn.fd, mapped_win, X_SUBSTRUCTURE_NOTIFY_MASK | X_PROPERTY_CHANGE_MASK);
+                        } else {
+                            (void)x11_select_input_async(ev_conn.fd, mapped_win, X_PROPERTY_CHANGE_MASK);
+                        }
+                        add_dirty_container(
+                            pending_dirty,
+                            &pending_dirty_count,
+                            container,
+                            1,
+                            override_redirect == 0u ? mapped_win : 0u);
+                    } else if (ev_type == X_EV_CONFIGURE_NOTIFY) {
+                        uint32_t container = get_u32_le(ev + 4);
+                        add_dirty_container(pending_dirty, &pending_dirty_count, container, 0, 0u);
+                        added_non_map = 1;
+                    } else if (ev_type == X_EV_PROPERTY_NOTIFY) {
+                        uint32_t win = get_u32_le(ev + 4);
+                        uint32_t atom = get_u32_le(ev + 8);
+                        if (atom == X_ATOM_WM_TRANSIENT_FOR) {
+                            uint32_t parent = 0u;
+                            if (!stop_requested(stop_fd) &&
+                                x11_query_tree(&q_conn, win, &parent, NULL, 0, NULL) > 0 &&
+                                parent != 0u) {
+                                add_dirty_container(pending_dirty, &pending_dirty_count, parent, 0, 0u);
+                                added_non_map = 1;
+                            }
                         }
                     }
-                }
 
-                struct pollfd more = {.fd = ev_conn.fd, .events = POLLIN, .revents = 0};
-                if (poll(&more, 1, 0) <= 0) break;
+                    struct pollfd more = {.fd = ev_conn.fd, .events = POLLIN, .revents = 0};
+                    if (poll(&more, 1, 0) <= 0) break;
+                }
+                if (added_non_map && pending_deadline_ms == 0u && pending_dirty_count > 0) {
+                    pending_deadline_ms = monotonic_ms() + 20u;
+                }
             }
 
             if (disconnected || stop_requested(stop_fd)) break;
-            for (int i = 0; i < dirty_count; i++) {
-                if (stop_requested(stop_fd) ||
-                    enforce_transient_stacking(
-                        &q_conn,
-                        dirty[i].container,
-                        dirty[i].saw_map,
-                        dirty[i].newly_mapped_win,
-                        stop_fd) != 0) {
-                    disconnected = 1;
-                    break;
+            if (pending_dirty_count > 0) {
+                int has_map = 0;
+                for (int i = 0; i < pending_dirty_count; i++) {
+                    if (pending_dirty[i].saw_map) {
+                        has_map = 1;
+                        break;
+                    }
+                }
+                if (has_map || monotonic_ms() >= pending_deadline_ms) {
+                    for (int i = 0; i < pending_dirty_count; i++) {
+                        if (stop_requested(stop_fd) ||
+                            enforce_transient_stacking(
+                                &q_conn,
+                                pending_dirty[i].container,
+                                pending_dirty[i].saw_map,
+                                pending_dirty[i].newly_mapped_win,
+                                stop_fd) != 0) {
+                            disconnected = 1;
+                            break;
+                        }
+                    }
+                    pending_dirty_count = 0;
+                    pending_deadline_ms = 0u;
                 }
             }
         }

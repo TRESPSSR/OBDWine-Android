@@ -91,9 +91,19 @@ class AndroidUsbManagerTransport(
 
     fun findDeviceForCable(cable: CableInfo): UsbDevice? {
         val manager = usbManager ?: return null
-        return manager.deviceList.values.firstOrNull {
+        val matching = manager.deviceList.values.filter {
             it.vendorId == cable.vendorId && it.productId == cable.productId
         }
+        if (matching.isEmpty()) return null
+        if (matching.size == 1) return matching[0]
+        val rawNode = cable.deviceNode?.substringBefore(" (")?.trim()?.takeIf { it.isNotEmpty() }
+        if (rawNode != null) {
+            matching.firstOrNull { it.deviceName == rawNode }?.let { return it }
+            rawNode.toIntOrNull()?.let { id ->
+                matching.firstOrNull { it.deviceId == id }?.let { return it }
+            }
+        }
+        return matching.minByOrNull { it.deviceId }
     }
 
     fun hasPermission(device: UsbDevice): Boolean = usbManager?.hasPermission(device) == true

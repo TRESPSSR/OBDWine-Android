@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.core.AppFilesBrowser
 import io.github.trespssr.vagwine.core.BrowserFileEntry
+import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.QuickFolder
 import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import io.github.trespssr.vagwine.model.BannerSeverity
@@ -65,7 +67,6 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DiagnosticsScreen(
-    logLines: List<String>,
     session: SessionState,
     sandboxRoot: File,
     resolveQuickFolder: (QuickFolder) -> File,
@@ -106,7 +107,6 @@ fun DiagnosticsScreen(
 
         if (modeTab == 0) {
             SessionLogView(
-                logLines = logLines,
                 session = session,
                 onRunProbe = onRunProbe,
                 onShareLog = onShareLog,
@@ -132,7 +132,6 @@ fun DiagnosticsScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SessionLogView(
-    logLines: List<String>,
     session: SessionState,
     onRunProbe: () -> Unit,
     onShareLog: () -> Unit,
@@ -140,12 +139,16 @@ private fun SessionLogView(
     onClearLog: () -> Unit,
     isOperationBusy: Boolean = false,
 ) {
+    val logEntries by LogRepository.entries.collectAsState()
+    LaunchedEffect(Unit) {
+        LogRepository.syncUiSnapshot()
+    }
     val listState = rememberLazyListState()
     val headerItems = (if (session.probeStages.isNotEmpty()) 1 else 0) + session.diagnosticBanners.size
-    LaunchedEffect(headerItems, logLines.size, logLines.lastOrNull()) {
-        if (logLines.isNotEmpty()) {
+    LaunchedEffect(headerItems, logEntries.lastOrNull()?.id) {
+        if (logEntries.isNotEmpty()) {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val totalLastIdx = headerItems + logLines.lastIndex
+            val totalLastIdx = headerItems + logEntries.lastIndex
             val nearBottom = lastVisible < 0 || lastVisible >= totalLastIdx - 3
             if (nearBottom) {
                 listState.scrollToItem(totalLastIdx)
@@ -153,7 +156,7 @@ private fun SessionLogView(
         }
     }
 
-    val hasLogs = logLines.isNotEmpty()
+    val hasLogs = logEntries.isNotEmpty()
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -260,8 +263,8 @@ private fun SessionLogView(
                 }
             }
 
-            if (logLines.isEmpty()) {
-                item {
+            if (logEntries.isEmpty()) {
+                item(key = "empty_logs") {
                     Text(
                         text = stringResource(R.string.diag_empty_logs),
                         fontFamily = FontFamily.Monospace,
@@ -270,9 +273,9 @@ private fun SessionLogView(
                     )
                 }
             } else {
-                items(logLines) { line ->
+                items(logEntries, key = { it.id }) { entry ->
                     Text(
-                        text = line,
+                        text = entry.text,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,

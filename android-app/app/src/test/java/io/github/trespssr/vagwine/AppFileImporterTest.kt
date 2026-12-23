@@ -59,6 +59,7 @@ class AppFileImporterTest {
         val cp866Dest = File(root, "cp866-out").apply { mkdirs() }
         assertTrue(importer.extractZipSafely(cp866Zip, cp866Dest) {})
         assertTrue(File(cp866Dest, "Вася/файл.txt").isFile)
+        assertEquals("cp866", File(cp866Dest, "Вася/файл.txt").readText(Charsets.UTF_8))
 
         val cp1251Zip = File(root, "cp1251.zip")
         writeZip(
@@ -68,6 +69,8 @@ class AppFileImporterTest {
         )
         val cp1251Dest = File(root, "cp1251-out").apply { mkdirs() }
         assertTrue(importer.extractZipSafely(cp1251Zip, cp1251Dest) {})
+        assertTrue(File(cp1251Dest, "Вася/файл.txt").isFile)
+        assertEquals("cp1251", File(cp1251Dest, "Вася/файл.txt").readText(Charsets.UTF_8))
     }
 
     @Test

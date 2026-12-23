@@ -76,14 +76,25 @@ object SerialCtrlProtocol {
             .putInt(req.arg2)
             .array()
 
+    private fun putIntLe(dst: ByteArray, offset: Int, value: Int) {
+        dst[offset] = (value and 0xFF).toByte()
+        dst[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        dst[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        dst[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    fun encodeResponseInto(resp: SerialCtrlResponse, out: ByteArray): ByteArray {
+        require(out.size >= FRAME_BYTES) { "Response buffer must be at least $FRAME_BYTES bytes" }
+        putIntLe(out, 0, MAGIC)
+        putIntLe(out, 4, resp.status)
+        putIntLe(out, 8, resp.val0)
+        putIntLe(out, 12, resp.val1)
+        putIntLe(out, 16, resp.val2)
+        return out
+    }
+
     fun encodeResponse(resp: SerialCtrlResponse): ByteArray =
-        ByteBuffer.allocate(FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(MAGIC)
-            .putInt(resp.status)
-            .putInt(resp.val0)
-            .putInt(resp.val1)
-            .putInt(resp.val2)
-            .array()
+        encodeResponseInto(resp, ByteArray(FRAME_BYTES))
 
     fun decodeResponse(frame20: ByteArray): SerialCtrlResponse? {
         if (frame20.size != FRAME_BYTES) return null
@@ -110,6 +121,11 @@ data class SerialCtrlResponse(
     val val0: Int = 0,
     val val1: Int = 0,
     val val2: Int = 0,
+)
+
+data class DispatchResult(
+    val response: SerialCtrlResponse,
+    val logMessage: String? = null,
 )
 
 interface SerialHardwareOps {
@@ -139,40 +155,53 @@ class SerialCtrlDispatcher(
     private var breakUnsupportedLogged: Boolean = false
     private var purgeUnsupportedLogged: Boolean = false
 
-    fun handle(req: SerialCtrlRequest): SerialCtrlResponse = synchronized(stateLock) {
+    fun handle(req: SerialCtrlRequest): SerialCtrlResponse {
+        val result = handleDeferred(req)
+        result.logMessage?.let(onLog)
+        return result.response
+    }
+
+    fun handleDeferred(req: SerialCtrlRequest): DispatchResult = synchronized(stateLock) {
         if (!ops.isAttached()) {
-            return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENODEV)
+            return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_ENODEV))
         }
         when (req.op) {
-            SerialCtrlProtocol.OP_GET_CONFIG -> SerialCtrlResponse(
-                status = SerialCtrlProtocol.STATUS_OK,
-                val0 = baudRate,
-                val1 = SerialCtrlProtocol.packLineControl(dataBits, stopBitsWin, parityWin),
+            SerialCtrlProtocol.OP_GET_CONFIG -> DispatchResult(
+                SerialCtrlResponse(
+                    status = SerialCtrlProtocol.STATUS_OK,
+                    val0 = baudRate,
+                    val1 = SerialCtrlProtocol.packLineControl(dataBits, stopBitsWin, parityWin),
+                ),
             )
 
             SerialCtrlProtocol.OP_SET_BAUD -> {
                 val newBaud = req.arg0
                 if (newBaud <= 0) {
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                    return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL))
                 }
                 try {
                     ops.setParameters(newBaud, dataBits, stopBitsWin, parityWin)
                 } catch (e: UnsupportedOperationException) {
-                    onLog("Serial ctrl: unsupported baud=$newBaud (${e.message})")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                    return DispatchResult(
+                        SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP),
+                        "Serial ctrl: unsupported baud=$newBaud (${e.message})",
+                    )
                 } catch (e: IllegalArgumentException) {
-                    onLog("Serial ctrl: invalid baud=$newBaud (${e.message})")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                    return DispatchResult(
+                        SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL),
+                        "Serial ctrl: invalid baud=$newBaud (${e.message})",
+                    )
                 } catch (e: Exception) {
-                    onLog("Serial ctrl: setBaud($newBaud) failed: ${e.message}")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                    return mapFailure(e, "setBaud($newBaud) failed")
                 }
-                if (usbDebug || !firstBaudLogged || newBaud != baudRate) {
+                val log = if (usbDebug || !firstBaudLogged || newBaud != baudRate) {
                     firstBaudLogged = true
-                    onLog("Serial ctrl: baud=$newBaud ${formatLine(dataBits, stopBitsWin, parityWin)}")
+                    "Serial ctrl: baud=$newBaud ${formatLine(dataBits, stopBitsWin, parityWin)}"
+                } else {
+                    null
                 }
                 baudRate = newBaud
-                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+                DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK), log)
             }
 
             SerialCtrlProtocol.OP_SET_LINE -> {
@@ -180,27 +209,32 @@ class SerialCtrlDispatcher(
                 val newStop = req.arg1
                 val newParity = req.arg2
                 if (newBits !in 5..8 || newStop !in 0..2 || newParity !in 0..4) {
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                    return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL))
                 }
                 try {
                     ops.setParameters(baudRate, newBits, newStop, newParity)
                 } catch (e: UnsupportedOperationException) {
-                    onLog("Serial ctrl: unsupported line ${formatLine(newBits, newStop, newParity)} (${e.message})")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                    return DispatchResult(
+                        SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP),
+                        "Serial ctrl: unsupported line ${formatLine(newBits, newStop, newParity)} (${e.message})",
+                    )
                 } catch (e: IllegalArgumentException) {
-                    onLog("Serial ctrl: invalid line ${formatLine(newBits, newStop, newParity)} (${e.message})")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL)
+                    return DispatchResult(
+                        SerialCtrlResponse(SerialCtrlProtocol.ERR_EINVAL),
+                        "Serial ctrl: invalid line ${formatLine(newBits, newStop, newParity)} (${e.message})",
+                    )
                 } catch (e: Exception) {
-                    onLog("Serial ctrl: setLine failed: ${e.message}")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                    return mapFailure(e, "setLine failed")
                 }
-                if (usbDebug || newBits != dataBits || newStop != stopBitsWin || newParity != parityWin) {
-                    onLog("Serial ctrl: line=${formatLine(newBits, newStop, newParity)} baud=$baudRate")
+                val log = if (usbDebug || newBits != dataBits || newStop != stopBitsWin || newParity != parityWin) {
+                    "Serial ctrl: line=${formatLine(newBits, newStop, newParity)} baud=$baudRate"
+                } else {
+                    null
                 }
                 dataBits = newBits
                 stopBitsWin = newStop
                 parityWin = newParity
-                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+                DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK), log)
             }
 
             SerialCtrlProtocol.OP_SET_BREAK -> {
@@ -208,22 +242,25 @@ class SerialCtrlDispatcher(
                 try {
                     ops.setBreak(enabled)
                 } catch (e: UnsupportedOperationException) {
-                    if (!breakUnsupportedLogged) {
+                    val log = if (!breakUnsupportedLogged) {
                         breakUnsupportedLogged = true
-                        onLog("Serial ctrl: BREAK unsupported (${e.message})")
+                        "Serial ctrl: BREAK unsupported (${e.message})"
+                    } else {
+                        null
                     }
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                    return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP), log)
                 } catch (e: Exception) {
-                    onLog("Serial ctrl: BREAK($enabled) failed: ${e.message}")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                    return mapFailure(e, "BREAK($enabled) failed")
                 }
-                if (usbDebug) {
-                    onLog("Serial ctrl: BREAK=${if (enabled) "ON" else "OFF"}")
-                } else if (enabled && !breakLoggedOnce) {
-                    breakLoggedOnce = true
-                    onLog("Serial ctrl: BREAK active (K-Line init)")
+                val log = when {
+                    usbDebug -> "Serial ctrl: BREAK=${if (enabled) "ON" else "OFF"}"
+                    enabled && !breakLoggedOnce -> {
+                        breakLoggedOnce = true
+                        "Serial ctrl: BREAK active (K-Line init)"
+                    }
+                    else -> null
                 }
-                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+                DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK), log)
             }
 
             SerialCtrlProtocol.OP_SET_MODEM -> {
@@ -241,14 +278,13 @@ class SerialCtrlDispatcher(
                         rts = nextRts
                     }
                 } catch (e: UnsupportedOperationException) {
-                    if (usbDebug) onLog("Serial ctrl: modem control unsupported (${e.message})")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+                    val log = if (usbDebug) "Serial ctrl: modem control unsupported (${e.message})" else null
+                    return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP), log)
                 } catch (e: Exception) {
-                    onLog("Serial ctrl: setModem failed: ${e.message}")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                    return mapFailure(e, "setModem failed")
                 }
-                if (usbDebug) onLog("Serial ctrl: modem DTR=$dtr RTS=$rts")
-                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+                val log = if (usbDebug) "Serial ctrl: modem DTR=$dtr RTS=$rts" else null
+                DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK), log)
             }
 
             SerialCtrlProtocol.OP_GET_MODEM -> {
@@ -258,10 +294,9 @@ class SerialCtrlDispatcher(
                     (if (dtr) SerialCtrlProtocol.MODEM_DTR else 0) or
                         (if (rts) SerialCtrlProtocol.MODEM_RTS else 0)
                 } catch (e: Exception) {
-                    if (usbDebug) onLog("Serial ctrl: getModem failed: ${e.message}")
-                    return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                    return mapFailure(e, "getModem failed", logAlways = false)
                 }
-                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK, val0 = bits)
+                DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK, val0 = bits))
             }
 
             SerialCtrlProtocol.OP_PURGE -> {
@@ -271,21 +306,30 @@ class SerialCtrlDispatcher(
                     try {
                         ops.purgeHwBuffers(purgeWrite, purgeRead)
                     } catch (e: UnsupportedOperationException) {
-                        if (usbDebug && !purgeUnsupportedLogged) {
+                        val log = if (usbDebug && !purgeUnsupportedLogged) {
                             purgeUnsupportedLogged = true
-                            onLog("Serial ctrl: HW purge unsupported (${e.message})")
+                            "Serial ctrl: HW purge unsupported (${e.message})"
+                        } else {
+                            null
                         }
-                        return SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+                        return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK), log)
                     } catch (e: Exception) {
-                        onLog("Serial ctrl: purge failed: ${e.message}")
-                        return SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO)
+                        return mapFailure(e, "purge failed")
                     }
                 }
-                SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK)
+                DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.STATUS_OK))
             }
 
-            else -> SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP)
+            else -> DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_ENOTSUP))
         }
+    }
+
+    private fun mapFailure(e: Exception, label: String, logAlways: Boolean = true): DispatchResult {
+        if (e is IllegalStateException && !ops.isAttached()) {
+            return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_ENODEV))
+        }
+        val msg = if (logAlways || usbDebug) "Serial ctrl: $label: ${e.message}" else null
+        return DispatchResult(SerialCtrlResponse(SerialCtrlProtocol.ERR_EIO), msg)
     }
 
     private fun formatLine(bits: Int, stopWin: Int, parityWin: Int): String {

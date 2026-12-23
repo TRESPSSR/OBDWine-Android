@@ -40,11 +40,12 @@ class BionicArm64ecEngineTest {
         assertEquals("libarm64ecfex.dll", env["HODLL64"])
         assertFalse(env.containsKey("BOX64_NODYNAREC"))
         assertFalse(env.containsKey("FEX_ENABLECODECACHINGWIP"))
-        assertEquals("1", env["FEX_HALFBARRIERTSOENABLED"])
+        assertEquals("0", env["FEX_HALFBARRIERTSOENABLED"])
         assertEquals("1", env["FEX_TSOENABLED"])
         assertEquals("1", env["FEX_MULTIBLOCK"])
         assertEquals("${prefixDir.parentFile!!.absolutePath}/fex-cache", env["XDG_CACHE_HOME"])
         assertEquals("stderr", env["FEX_OUTPUTLOG"])
+        assertFalse(env.containsKey("FEX_SILENTLOG"))
         assertEquals("1", env["VCDS_BLOCK_ROSSTECH"])
         assertEquals("0", env["VAGWINE_ALLOW_NET"])
         assertEquals("${tmpDir.absolutePath}/vcds-hid.sock", env["VCDS_HID_SOCK"])
@@ -62,6 +63,29 @@ class BionicArm64ecEngineTest {
             settings = settings,
         )
         assertFalse(envWithoutSerial.containsKey("VAGWINE_SERIAL_CTRL_SOCK"))
+
+        val normalEnv = BionicArm64ecEngine.buildEnvironmentMap(
+            wineDir = wineDir,
+            prefixDir = prefixDir,
+            tmpDir = tmpDir,
+            settings = AppSettings(diagnosticPreset = DiagnosticPreset.NORMAL),
+            ftdiBrokerPort = 19001,
+        )
+        assertEquals("0", normalEnv["FEX_HALFBARRIERTSOENABLED"])
+        assertEquals("1", normalEnv["FEX_SILENTLOG"])
+        assertFalse(normalEnv.containsKey("FEX_OUTPUTLOG"))
+        assertEquals("-all,err+winediag,err+module,err+process", normalEnv["WINEDEBUG"])
+        assertEquals("0", normalEnv["VAGWINE_FTDI_DEBUG"])
+
+        val usbEnv = BionicArm64ecEngine.buildEnvironmentMap(
+            wineDir = wineDir,
+            prefixDir = prefixDir,
+            tmpDir = tmpDir,
+            settings = AppSettings(diagnosticPreset = DiagnosticPreset.USB_HID_SERIAL),
+            ftdiBrokerPort = 19001,
+        )
+        assertEquals("1", usbEnv["FEX_SILENTLOG"])
+        assertEquals("1", usbEnv["VAGWINE_FTDI_DEBUG"])
     }
 
     @Test

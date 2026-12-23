@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.WallpaperMode
 import io.github.trespssr.vagwine.x11.NativeX11Wallpaper
@@ -26,6 +27,7 @@ object WallpaperManager {
     private const val ASSET_WALLPAPER_GARAGE = "wallpapers/wp_garage.jpg"
     private const val CUSTOM_WALLPAPER_NAME = "wallpaper-custom.jpg"
     private const val WINE_BMP_REL = "drive_c/windows/vagwine-wallpaper.bmp"
+    private const val WINE_BMP_STAMP_FILE = ".vagwine-wallpaper-bmp-stamp"
     private const val WINE_BMP_WIN_PATH = "C:\\\\windows\\\\vagwine-wallpaper.bmp"
 
     private const val SECTION_DESKTOP = "Control Panel\\\\Desktop"
@@ -343,6 +345,20 @@ object WallpaperManager {
         return WineLocaleManager.patchSection(step2, SECTION_X11_DRIVER, x11DriverUpdates)
     }
 
+    internal fun expectedBmpFileSize(width: Int, height: Int): Long {
+        val paddedRowBytes = ((width * 3) + 3) and 3.inv()
+        return 54L + paddedRowBytes.toLong() * height.toLong()
+    }
+
+    internal fun bmpCacheStamp(
+        mode: WallpaperMode,
+        width: Int,
+        height: Int,
+        sourceMtime: Long,
+        sourceSize: Long,
+        appVersionCode: Int = BuildConfig.VERSION_CODE,
+    ): String = "${mode.id}|$width|$height|$sourceMtime|$sourceSize|$appVersionCode"
+
     fun syncWineDesktopWallpaper(
         context: Context,
         prefixDir: File,
@@ -355,22 +371,37 @@ object WallpaperManager {
 
         val isVirtualDesktop = settings.geometryPreset.isNotBlank()
         val bmpFile = File(prefixDir, WINE_BMP_REL)
+        val bmpStampFile = File(prefixDir, WINE_BMP_STAMP_FILE)
         val desiredWinPath = if (isVirtualDesktop && settings.wallpaperMode != WallpaperMode.BLACK) {
             val parts = settings.geometryPreset.lowercase().split("x")
             val w = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(640, 1920) ?: 1024
             val h = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(480, 1200) ?: 768
-            val bmp = renderWallpaperBitmap(context, settings.wallpaperMode, w, h)
-            try {
-                val pixels = IntArray(w * h)
-                bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-                val bytes = encodeBmp24(w, h, pixels)
-                WineRuntimeUtils.writeBytesAtomicallyIfChanged(bmpFile, bytes, executable = false)
-            } finally {
-                bmp.recycle()
+            val customFile = if (settings.wallpaperMode == WallpaperMode.CUSTOM) customWallpaperFile(context) else null
+            val srcMtime = customFile?.takeIf { it.isFile }?.lastModified() ?: 0L
+            val srcSize = customFile?.takeIf { it.isFile }?.length() ?: 0L
+            val expectedStamp = bmpCacheStamp(settings.wallpaperMode, w, h, srcMtime, srcSize)
+            val stampMatches = bmpFile.isFile &&
+                bmpFile.length() == expectedBmpFileSize(w, h) &&
+                bmpStampFile.isFile &&
+                runCatching { bmpStampFile.readText(Charsets.UTF_8).trim() == expectedStamp }.getOrDefault(false)
+            if (!stampMatches) {
+                val bmp = renderWallpaperBitmap(context, settings.wallpaperMode, w, h)
+                try {
+                    val pixels = IntArray(w * h)
+                    bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                    val bytes = encodeBmp24(w, h, pixels)
+                    WineRuntimeUtils.writeBytesAtomicallyIfChanged(bmpFile, bytes, executable = false)
+                } finally {
+                    bmp.recycle()
+                }
+                if (bmpFile.isFile) {
+                    runCatching { bmpStampFile.writeText(expectedStamp, Charsets.UTF_8) }
+                }
             }
             WINE_BMP_WIN_PATH
         } else {
             if (bmpFile.isFile) runCatching { bmpFile.delete() }
+            if (bmpStampFile.isFile) runCatching { bmpStampFile.delete() }
             null
         }
 

@@ -204,7 +204,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_full == true }}
         run: |
           mkdir -p android-app/app/src/full/assets/runtime
-          BASE="https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18-r2"
+          BASE="https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18-r3"
           curl -fsSL --retry 5 -o android-app/app/src/full/assets/runtime/vagwine-11.18-bionic-arm64ec.tar.xz "$BASE/vagwine-11.18-bionic-arm64ec.tar.xz"
           curl -fsSL --retry 5 -o /tmp/runtime.sha256 "$BASE/vagwine-11.18-bionic-arm64ec.tar.xz.sha256"
           (cd android-app/app/src/full/assets/runtime && sha256sum -c /tmp/runtime.sha256)

@@ -72,6 +72,31 @@ class WineRuntimeUtilsTest {
         val updated = byteArrayOf(5, 6, 7, 8, 9)
         assertTrue(WineRuntimeUtils.writeBytesAtomicallyIfChanged(target, updated, executable = false))
         assertArrayEquals(updated, target.readBytes())
+
+        val ephemeral = File(dir, "shim.dll")
+        assertTrue(WineRuntimeUtils.writeBytesAtomicallyIfChanged(ephemeral, initial, executable = true, sync = false))
+        assertArrayEquals(initial, ephemeral.readBytes())
+        assertFalse(WineRuntimeUtils.writeBytesAtomicallyIfChanged(ephemeral, initial, executable = true, sync = false))
+    }
+
+    @Test
+    fun executeProcessCapturesOutputAndEnforcesTimeout() {
+        val out = mutableListOf<String>()
+        val okRc = WineRuntimeUtils.executeProcess(
+            pb = ProcessBuilder("sh", "-c", "echo hello; echo err >&2"),
+            timeoutMs = 5_000L,
+            onLog = { out += it },
+        )
+        assertEquals(0, okRc)
+        assertTrue(out.contains("hello"))
+        assertTrue(out.contains("err"))
+
+        val timeoutRc = WineRuntimeUtils.executeProcess(
+            pb = ProcessBuilder("sh", "-c", "sleep 5"),
+            timeoutMs = 150L,
+            onLog = {},
+        )
+        assertEquals(124, timeoutRc)
     }
 
     @Test

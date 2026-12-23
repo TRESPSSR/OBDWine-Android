@@ -2,12 +2,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -259,15 +261,62 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativePollRead(
 }
 
 JNIEXPORT jint JNICALL
-Java_io_github_trespssr_vagwine_usb_NativePty_nativeWrite(
-    JNIEnv *env, jclass clazz, jint fd, jbyteArray data, jint length) {
+Java_io_github_trespssr_vagwine_usb_NativePty_nativeSetTimerSlackNs(
+    JNIEnv *env, jclass clazz, jlong slack_ns) {
+    (void)env;
     (void)clazz;
-    if (fd < 0 || data == NULL || length <= 0) return 0;
-    jsize cap = (*env)->GetArrayLength(env, data);
-    if (length > cap) return -EINVAL;
+    if (slack_ns < 0 || (uint64_t)slack_ns > (uint64_t)ULONG_MAX) {
+        return -EINVAL;
+    }
+    if (prctl(PR_SET_TIMERSLACK, (unsigned long)(uint64_t)slack_ns, 0, 0, 0) != 0) {
+        int err = errno;
+        return err > 0 ? -err : -1;
+    }
+    return 0;
+}
 
-    jbyte *bytes = (*env)->GetByteArrayElements(env, data, NULL);
-    if (!bytes) return -ENOMEM;
+JNIEXPORT jlong JNICALL
+Java_io_github_trespssr_vagwine_usb_NativePty_nativeGetTimerSlackNs(
+    JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    long slack = prctl(PR_GET_TIMERSLACK, 0, 0, 0, 0);
+    if (slack < 0) {
+        return -1L;
+    }
+    return (jlong)slack;
+}
+
+JNIEXPORT jint JNICALL
+Java_io_github_trespssr_vagwine_usb_NativePty_nativeWrite(
+    JNIEnv *env, jclass clazz, jint fd, jbyteArray data, jint offset, jint length) {
+    (void)clazz;
+    if (fd < 0 || data == NULL || offset < 0 || length < 0) return -EINVAL;
+    if (length == 0) return 0;
+    jsize cap = (*env)->GetArrayLength(env, data);
+    if (offset > cap || length > cap - offset) return -EINVAL;
+
+    jbyte stack_buf[4096];
+    jbyte *heap_buf = NULL;
+    const jbyte *bytes;
+    if (length <= (jint)sizeof(stack_buf)) {
+        (*env)->GetByteArrayRegion(env, data, offset, length, stack_buf);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            return -EINVAL;
+        }
+        bytes = stack_buf;
+    } else {
+        heap_buf = (jbyte *)malloc((size_t)length);
+        if (!heap_buf) return -ENOMEM;
+        (*env)->GetByteArrayRegion(env, data, offset, length, heap_buf);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            free(heap_buf);
+            return -EINVAL;
+        }
+        bytes = heap_buf;
+    }
 
     uint64_t deadline = monotonic_ms() + 1000u;
     int total = 0;
@@ -305,7 +354,7 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWrite(
         total += (int)n;
     }
 
-    (*env)->ReleaseByteArrayElements(env, data, bytes, JNI_ABORT);
+    if (heap_buf) free(heap_buf);
     return total;
 }
 
@@ -425,61 +474,99 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
     jsize cap = (*env)->GetArrayLength(env, buffer);
     if (offset > cap || length > cap - offset) return -EINVAL;
 
-    jbyte *dst = (*env)->GetByteArrayElements(env, buffer, NULL);
-    if (!dst) return -ENOMEM;
+    jbyte stack_buf[4096];
+    jbyte *heap_buf = NULL;
+    jbyte *dst;
+    if (length <= (jint)sizeof(stack_buf)) {
+        dst = stack_buf;
+    } else {
+        heap_buf = (jbyte *)malloc((size_t)length);
+        if (!heap_buf) return -ENOMEM;
+        dst = heap_buf;
+    }
 
     uint64_t wait_ms = timeout_ms > 0 ? (uint64_t)timeout_ms : 1000u;
     uint64_t deadline = monotonic_ms() + wait_ms;
     int extended_for_partial = 0;
     int total = 0;
+    int is_sock = 1;
+    int fd_nonblock = 1;
+    int need_poll = 0;
     while (total < length) {
-        uint64_t now = monotonic_ms();
-        if (now >= deadline) {
-            if (total == 0) {
-                total = -ETIMEDOUT;
+        if (need_poll) {
+            uint64_t now = monotonic_ms();
+            if (now >= deadline) {
+                if (total == 0) {
+                    total = -ETIMEDOUT;
+                    break;
+                }
+                if (!extended_for_partial) {
+                    extended_for_partial = 1;
+                    deadline = now + 2000u;
+                } else {
+                    total = -ECONNRESET;
+                    break;
+                }
+            }
+            uint64_t diff = deadline - now;
+            int rem = (diff > 60000u) ? 60000 : (int)diff;
+            struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+            int pr = poll(&pfd, 1, rem);
+            if (pr < 0) {
+                if (errno == EINTR) continue;
+                total = -errno;
                 break;
             }
-            if (!extended_for_partial) {
-                extended_for_partial = 1;
-                deadline = now + 2000u;
-            } else {
+            if (pr == 0) {
+                if (total == 0) {
+                    total = -ETIMEDOUT;
+                    break;
+                }
+                if (!extended_for_partial) {
+                    extended_for_partial = 1;
+                    deadline = monotonic_ms() + 2000u;
+                    continue;
+                }
                 total = -ECONNRESET;
                 break;
             }
-        }
-        uint64_t diff = deadline - now;
-        int rem = (diff > 60000u) ? 60000 : (int)diff;
-        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
-        int pr = poll(&pfd, 1, rem);
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            total = -errno;
-            break;
-        }
-        if (pr == 0) {
-            if (total == 0) {
-                total = -ETIMEDOUT;
+            if ((pfd.revents & (POLLERR | POLLNVAL)) != 0) {
+                total = -EIO;
                 break;
             }
-            if (!extended_for_partial) {
-                extended_for_partial = 1;
-                deadline = monotonic_ms() + 2000u;
+            if ((pfd.revents & POLLHUP) != 0 && (pfd.revents & POLLIN) == 0) {
+                total = (total == 0) ? 0 : -ECONNRESET;
+                break;
+            }
+            need_poll = 0;
+        }
+
+        ssize_t n;
+        if (is_sock) {
+            n = recv(fd, dst + total, (size_t)(length - total), MSG_DONTWAIT);
+            if (n < 0 && errno == ENOTSOCK) {
+                is_sock = 0;
+                int fl = fcntl(fd, F_GETFL, 0);
+                if (fl < 0 || (fl & O_NONBLOCK) == 0) {
+                    fd_nonblock = 0;
+                    need_poll = 1;
+                    continue;
+                }
+                n = read(fd, dst + total, (size_t)(length - total));
+            }
+        } else {
+            n = read(fd, dst + total, (size_t)(length - total));
+        }
+
+        if (n < 0) {
+            if (errno == EINTR) {
+                if (!fd_nonblock) need_poll = 1;
                 continue;
             }
-            total = -ECONNRESET;
-            break;
-        }
-        if ((pfd.revents & (POLLERR | POLLNVAL)) != 0) {
-            total = -EIO;
-            break;
-        }
-        if ((pfd.revents & POLLHUP) != 0 && (pfd.revents & POLLIN) == 0) {
-            total = (total == 0) ? 0 : -ECONNRESET;
-            break;
-        }
-        ssize_t n = read(fd, dst + offset + total, (size_t)(length - total));
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                need_poll = 1;
+                continue;
+            }
             total = -errno;
             break;
         }
@@ -492,22 +579,34 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeReadExact(
             break;
         }
         total += (int)n;
-        if (total < length && !extended_for_partial) {
-            uint64_t min_deadline = monotonic_ms() + 2000u;
-            if (deadline < min_deadline) {
-                deadline = min_deadline;
+        if (total < length) {
+            if (!extended_for_partial) {
+                uint64_t min_deadline = monotonic_ms() + 2000u;
+                if (deadline < min_deadline) {
+                    deadline = min_deadline;
+                }
+                extended_for_partial = 1;
             }
-            extended_for_partial = 1;
+            if (!fd_nonblock) {
+                need_poll = 1;
+            }
         }
     }
 
-    (*env)->ReleaseByteArrayElements(env, buffer, dst, total > 0 ? 0 : JNI_ABORT);
+    if (total > 0) {
+        (*env)->SetByteArrayRegion(env, buffer, offset, (jsize)total, dst);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            total = -EINVAL;
+        }
+    }
+    if (heap_buf) free(heap_buf);
     return total;
 }
 
 JNIEXPORT jint JNICALL
 Java_io_github_trespssr_vagwine_usb_NativePty_nativeWriteAll(
-    JNIEnv *env, jclass clazz, jint fd, jbyteArray data, jint offset, jint length) {
+    JNIEnv *env, jclass clazz, jint fd, jbyteArray data, jint offset, jint length, jint timeout_ms) {
     (void)clazz;
     if (fd < 0 || data == NULL || offset < 0 || length < 0) return -EINVAL;
     if (length == 0) return 0;
@@ -515,15 +614,35 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWriteAll(
     jsize cap = (*env)->GetArrayLength(env, data);
     if (offset > cap || length > cap - offset) return -EINVAL;
 
-    jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
-    if (!src) return -ENOMEM;
+    jbyte stack_buf[4096];
+    jbyte *heap_buf = NULL;
+    const jbyte *src;
+    if (length <= (jint)sizeof(stack_buf)) {
+        (*env)->GetByteArrayRegion(env, data, offset, length, stack_buf);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            return -EINVAL;
+        }
+        src = stack_buf;
+    } else {
+        heap_buf = (jbyte *)malloc((size_t)length);
+        if (!heap_buf) return -ENOMEM;
+        (*env)->GetByteArrayRegion(env, data, offset, length, heap_buf);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            free(heap_buf);
+            return -EINVAL;
+        }
+        src = heap_buf;
+    }
 
-    uint64_t deadline = monotonic_ms() + 2000u;
+    uint64_t wait_ms = timeout_ms > 0 ? (uint64_t)timeout_ms : 2000u;
+    uint64_t deadline = monotonic_ms() + wait_ms;
     int total = 0;
     while (total < length) {
-        ssize_t n = send(fd, src + offset + total, (size_t)(length - total), MSG_NOSIGNAL | MSG_DONTWAIT);
+        ssize_t n = send(fd, src + total, (size_t)(length - total), MSG_NOSIGNAL | MSG_DONTWAIT);
         if (n < 0 && errno == ENOTSOCK) {
-            n = write(fd, src + offset + total, (size_t)(length - total));
+            n = write(fd, src + total, (size_t)(length - total));
         }
         if (n < 0) {
             if (errno == EINTR) continue;
@@ -533,8 +652,8 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWriteAll(
                     total = -ETIMEDOUT;
                     break;
                 }
-                int rem = (int)(deadline - now);
-                if (rem > 100) rem = 100;
+                uint64_t diff = deadline - now;
+                int rem = (diff > 100u) ? 100 : (int)diff;
                 struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
                 int pr = poll(&pfd, 1, rem);
                 if (pr < 0 && errno != EINTR) {
@@ -557,7 +676,7 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeWriteAll(
         total += (int)n;
     }
 
-    (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
+    if (heap_buf) free(heap_buf);
     return total;
 }
 

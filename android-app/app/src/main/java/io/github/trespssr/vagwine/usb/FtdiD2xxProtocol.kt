@@ -109,8 +109,8 @@ object FtdiD2xxProtocol {
         txSeqCurrent: Long,
         drainWindowNs: Long = 2_000_000L,
     ): Boolean {
-        if (currentPurgeGen == startPurgeGen) return false
         if (purgeInFlight) return true
+        if (currentPurgeGen == startPurgeGen) return false
         val elapsedSincePurgeNs = completedNs - purgeCompletedNs
         if (elapsedSincePurgeNs < 0L) return true
         return txSeqCurrent == txSeqBefore && elapsedSincePurgeNs < drainWindowNs
@@ -136,15 +136,15 @@ object FtdiD2xxProtocol {
     }
 
     /**
-     * Strips the leading 2-byte FTDI status header from each USB bulk-IN chunk (up to [maxPacketSize] bytes)
-     * and returns `(modemStatusPair, payloadBytes)`.
+     * Zero-allocation variant of [stripBulkInPackets] that writes stripped payload bytes into [out]
+     * (must have `out.size >= minOf(length, raw.size)`) and returns
+     * `(lastModemStatus.toLong() shl 32) or (outLen.toLong() and 0xFFFFFFFFL)`.
      */
-    fun stripBulkInPackets(raw: ByteArray, length: Int, maxPacketSize: Int): Pair<Int, ByteArray> {
+    fun stripBulkInPacketsInto(raw: ByteArray, length: Int, maxPacketSize: Int, out: ByteArray): Long {
         val pktSize = maxPacketSize.coerceAtLeast(3)
-        val limit = length.coerceAtMost(raw.size)
-        if (limit <= 0) return 0 to ByteArray(0)
+        val limit = minOf(length, raw.size, out.size)
+        if (limit <= 0) return 0L
 
-        val out = ByteArray(limit)
         var outLen = 0
         var lastModemStatus = 0
         var off = 0
@@ -162,7 +162,22 @@ object FtdiD2xxProtocol {
             }
             off += pktSize
         }
-        return lastModemStatus to out.copyOf(outLen)
+        return (lastModemStatus.toLong() shl 32) or (outLen.toLong() and 0xFFFFFFFFL)
+    }
+
+    /**
+     * Strips the leading 2-byte FTDI status header from each USB bulk-IN chunk (up to [maxPacketSize] bytes)
+     * and returns `(modemStatusPair, payloadBytes)`.
+     */
+    fun stripBulkInPackets(raw: ByteArray, length: Int, maxPacketSize: Int): Pair<Int, ByteArray> {
+        val limit = length.coerceAtMost(raw.size)
+        if (limit <= 0) return 0 to ByteArray(0)
+
+        val out = ByteArray(limit)
+        val packed = stripBulkInPacketsInto(raw, limit, maxPacketSize, out)
+        val lastModemStatus = (packed ushr 32).toInt()
+        val outLen = packed.toInt()
+        return lastModemStatus to if (outLen == 0) ByteArray(0) else out.copyOf(outLen)
     }
 
     fun buildDeviceInfoPayload(

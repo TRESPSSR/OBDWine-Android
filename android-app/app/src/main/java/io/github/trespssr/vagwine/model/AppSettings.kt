@@ -55,7 +55,7 @@ enum class DiagnosticPreset(
     val label: String,
     val wineDebug: String,
 ) {
-    NORMAL("normal", "Normal", "err+all,fixme-all"),
+    NORMAL("normal", "Normal", "-all,err+winediag,err+module,err+process"),
     LOADER_CRASH("loader", "Crash Details", "+process,+seh,err+all"),
     USB_HID_SERIAL("usb", "USB Traffic", "+hid,+comm,err+all");
 

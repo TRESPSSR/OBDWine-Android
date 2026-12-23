@@ -3,6 +3,7 @@ package io.github.trespssr.vagwine
 import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
 import java.io.File
 import java.nio.file.Files
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,12 +27,16 @@ class BionicRuntimeBootstrapperTest {
             // Missing marker (beta.3 / v0.2.1 runtime) must report not ready so 1-tap upgrade runs.
             assertFalse(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
 
-            // Stale marker must also report not ready.
+            // Stale markers must also report not ready.
             val revFile = File(tmpDir, BionicRuntimeBootstrapper.RUNTIME_REV_FILE)
             revFile.writeText("11.18-r1\n", Charsets.UTF_8)
             assertFalse(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
+            revFile.writeText("11.18-r2\n", Charsets.UTF_8)
+            assertFalse(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
 
             // Exact matching revision marker passes.
+            assertEquals("11.18-r3", BionicRuntimeBootstrapper.REQUIRED_RUNTIME_REVISION)
+            assertTrue(BionicRuntimeBootstrapper.RUNTIME_RELEASE_BASE.endsWith("runtime-bionic-11.18-r3"))
             revFile.writeText("${BionicRuntimeBootstrapper.REQUIRED_RUNTIME_REVISION}\n", Charsets.UTF_8)
             assertTrue(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
         } finally {

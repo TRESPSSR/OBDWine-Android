@@ -6,6 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +44,44 @@ class FtdiD2xxBrokerTest {
         assertEquals(0xAA.toByte(), payload[62])
         assertEquals(0xBB.toByte(), payload[63])
         assertEquals(0xCC.toByte(), payload[64])
+    }
+
+    @Test
+    fun stripBulkInPacketsIntoHandlesKorvinMultiPacketStatusOnlyAndShortPackets() {
+        // Exact 70-byte HS/FS raw read across two 64B packets -> 62 + 4 = 66 payload bytes
+        val raw70 = ByteArray(80) { 0xEE.toByte() }
+        raw70[0] = 0x01
+        raw70[1] = 0x60
+        for (i in 0 until 62) {
+            raw70[2 + i] = i.toByte()
+        }
+        raw70[64] = 0x11
+        raw70[65] = 0x60
+        raw70[66] = 0xAD.toByte()
+        raw70[67] = 0xDD.toByte()
+        raw70[68] = 0x6C.toByte()
+        raw70[69] = 0x21.toByte()
+
+        val out = ByteArray(80)
+        val packed = FtdiD2xxProtocol.stripBulkInPacketsInto(raw70, length = 70, maxPacketSize = 64, out = out)
+        assertEquals(0x6011, (packed ushr 32).toInt())
+        assertEquals(66, packed.toInt())
+        assertEquals(0.toByte(), out[0])
+        assertEquals(61.toByte(), out[61])
+        assertEquals(0xAD.toByte(), out[62])
+        assertEquals(0xDD.toByte(), out[63])
+        assertEquals(0x6C.toByte(), out[64])
+        assertEquals(0x21.toByte(), out[65])
+
+        // Status-only 2-byte packet yields modem status and 0 payload bytes
+        val statusOnly = byteArrayOf(0x02, 0x60, 0xFF.toByte())
+        val statusPacked = FtdiD2xxProtocol.stripBulkInPacketsInto(statusOnly, length = 2, maxPacketSize = 64, out = out)
+        assertEquals(0x6002, (statusPacked ushr 32).toInt())
+        assertEquals(0, statusPacked.toInt())
+
+        // 1-byte truncated packet yields 0 status and 0 payload bytes
+        val shortPacked = FtdiD2xxProtocol.stripBulkInPacketsInto(byteArrayOf(0x55), length = 1, maxPacketSize = 64, out = out)
+        assertEquals(0L, shortPacked)
     }
 
     @Test
@@ -235,6 +274,18 @@ class FtdiD2xxBrokerTest {
                 txSeqCurrent = 1L,
             ),
         )
+        // Purge in flight even when currentPurgeGen still equals startPurgeGen MUST drop
+        assertTrue(
+            FtdiD2xxProtocol.shouldDropAfterPurge(
+                startPurgeGen = 4,
+                currentPurgeGen = 4,
+                purgeInFlight = true,
+                completedNs = baseNs + 5_000_000L,
+                purgeCompletedNs = baseNs,
+                txSeqBefore = 1L,
+                txSeqCurrent = 2L,
+            ),
+        )
         // Purge still in flight
         assertTrue(
             FtdiD2xxProtocol.shouldDropAfterPurge(
@@ -317,6 +368,42 @@ class FtdiD2xxBrokerTest {
         val (rxCount, ev) = ring.consumeStatus()
         assertEquals(2, rxCount)
         assertEquals(FtdiD2xxProtocol.FT_EVENT_RXCHAR, ev)
+
+        // Offset/length overload appends only requested slice without allocating
+        val sliceBuf = byteArrayOf(0x00, 0x55, 0x66, 0x77, 0x99.toByte())
+        val sliceRc = ring.appendIfPurgeGenMatches(sliceBuf, offset = 1, length = 3, expectedPurgeGen = genBefore + 1, recordRxCharEvent = true)
+        assertEquals(0, sliceRc)
+        assertArrayEquals(byteArrayOf(0x33, 0x44, 0x55, 0x66, 0x77), ring.read(minBytes = 5, maxFetchBytes = 5, timeoutMs = 50))
+    }
+
+    @Test
+    fun ringBufferReadAbortsOnConcurrentPurgeWithoutStealingPostPurgeBytes() {
+        val ring = FtdiRingBuffer(capacity = 64)
+        val started = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val readerResult = AtomicReference<ByteArray>()
+
+        val reader = Thread {
+            started.countDown()
+            readerResult.set(ring.read(minBytes = 4, maxFetchBytes = 16, timeoutMs = 1000))
+            done.countDown()
+        }
+        reader.start()
+        assertTrue(started.await(1, TimeUnit.SECONDS))
+        val waitDeadline = System.nanoTime() + 500_000_000L
+        while (reader.state != Thread.State.TIMED_WAITING && System.nanoTime() < waitDeadline) {
+            Thread.yield()
+        }
+        assertEquals(Thread.State.TIMED_WAITING, reader.state)
+
+        val postPurgeReply = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte())
+        ring.purge()
+        ring.append(postPurgeReply)
+
+        assertTrue("Reader must abort promptly on purge", done.await(500, TimeUnit.MILLISECONDS))
+        assertArrayEquals(ByteArray(0), readerResult.get())
+        assertEquals(postPurgeReply.size, ring.count())
+        assertArrayEquals(postPurgeReply, ring.read(minBytes = 4, maxFetchBytes = 4, timeoutMs = 50))
     }
 
     @Test

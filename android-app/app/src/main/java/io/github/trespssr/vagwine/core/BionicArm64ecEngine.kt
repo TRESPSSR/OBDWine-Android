@@ -6,6 +6,7 @@ import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.LaunchMode
+import io.github.trespssr.vagwine.usb.NativePty
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
@@ -156,12 +157,26 @@ object BionicArm64ecEngine : RuntimeEngine {
         env["XDG_CACHE_HOME"] = fexCache.absolutePath
         env["FEX_MULTIBLOCK"] = "1"
         env["FEX_TSOENABLED"] = "1"
-        env["FEX_HALFBARRIERTSOENABLED"] = "1"
+        env["FEX_HALFBARRIERTSOENABLED"] = "0"
         if (settings.diagnosticPreset == DiagnosticPreset.LOADER_CRASH) {
             env["FEX_OUTPUTLOG"] = "stderr"
+        } else {
+            env["FEX_SILENTLOG"] = "1"
         }
 
         return env
+    }
+
+    private fun startWithLowTimerSlack(pb: ProcessBuilder): Process {
+        val prevSlack = NativePty.getTimerSlackNs()
+        NativePty.setTimerSlackNs(1L)
+        return try {
+            pb.start()
+        } finally {
+            if (prevSlack > 0L) {
+                NativePty.setTimerSlackNs(prevSlack)
+            }
+        }
     }
 
     override fun runWineCommand(
@@ -257,7 +272,13 @@ object BionicArm64ecEngine : RuntimeEngine {
                 wineDebugOverride = wineDebugOverride,
             ),
         )
-        return WineRuntimeUtils.executeProcess(pb, timeoutMs, onProcessStarted, onLog)
+        return WineRuntimeUtils.executeProcess(
+            pb = pb,
+            timeoutMs = timeoutMs,
+            onProcessStarted = onProcessStarted,
+            onLog = onLog,
+            startProcess = ::startWithLowTimerSlack,
+        )
     }
 
     internal fun buildTargetWineArgs(targetName: String, geometryPreset: String): List<String> {
@@ -436,7 +457,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                 if (primaryBin != null && PeHeaderParser.parseEntryPage(primaryBin)?.is64Bit == true) {
                     onLog("[bionic] WARNING: ${primaryBin.name} is 64-bit; helpers require 32-bit x86.")
                 }
-                startWineserverLinger(context, settings)
+                startWineserverLinger(context, settings, posixLocale = resolvedLocale.posixLocale)
             }
 
             val wineArgs = buildTargetWineArgs(targetExe.name, settings.geometryPreset)
@@ -453,6 +474,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
+                    sync = false,
                 )
                 WineRuntimeUtils.stageFtdiDllOverride(
                     dllDir,
@@ -461,6 +483,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
+                    sync = false,
                 )
                 val existingFtd2xx = WineRuntimeUtils.findCaseInsensitive(dllDir, "ftd2xx.dll")
                 if (existingFtd2xx != null) {
@@ -472,6 +495,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                         swappedDllBackups,
                         onLog,
                         ownerToken = ftdiOwnerToken,
+                        sync = false,
                     )
                 }
                 val standardFtdiNames = setOf("rt-usb.dll", "rtus64.dll", "ftd2xx.dll")
@@ -496,6 +520,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                             swappedDllBackups,
                             onLog,
                             ownerToken = ftdiOwnerToken,
+                            sync = false,
                         )
                     } else if (inspection.hasCoreFtdiExports) {
                         onLog(
@@ -514,6 +539,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
+                    sync = false,
                 )
                 stageExistingCustomFtdiDlls(
                     syswow64Dir,
@@ -534,6 +560,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
+                    sync = false,
                 )
                 stageExistingCustomFtdiDlls(
                     system32Dir,
@@ -570,7 +597,13 @@ object BionicArm64ecEngine : RuntimeEngine {
                 onProcessStarted = onProcessStarted,
                 onLog = onLog,
             )
-            waitWineserver(context, settings, 0L, onLog)
+            waitWineserver(
+                context = context,
+                settings = settings,
+                timeoutMs = 0L,
+                onProcessStarted = onProcessStarted,
+                onLog = onLog,
+            )
             return DirectLaunchOutcome(rc)
         } finally {
             if (swappedDllBackups.isNotEmpty()) {
@@ -603,6 +636,7 @@ object BionicArm64ecEngine : RuntimeEngine {
         context: Context,
         settings: AppSettings,
         timeoutMs: Long = 0L,
+        onProcessStarted: ((Process) -> Unit)? = null,
         onLog: (String) -> Unit,
     ): Int {
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
@@ -619,10 +653,20 @@ object BionicArm64ecEngine : RuntimeEngine {
         File(prefixDir.parentFile ?: tmpDir, "fex-cache").mkdirs()
         val pb = ProcessBuilder(serverBin.absolutePath, "-w").redirectErrorStream(true)
         pb.environment().putAll(envMap)
-        return WineRuntimeUtils.executeProcess(pb, timeoutMs, null, onLog)
+        return WineRuntimeUtils.executeProcess(
+            pb = pb,
+            timeoutMs = timeoutMs,
+            onProcessStarted = onProcessStarted,
+            onLog = onLog,
+            startProcess = ::startWithLowTimerSlack,
+        )
     }
 
-    private fun startWineserverLinger(context: Context, settings: AppSettings) {
+    private fun startWineserverLinger(
+        context: Context,
+        settings: AppSettings,
+        posixLocale: String = "C.UTF-8",
+    ) {
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val serverBin = BionicRuntimeBootstrapper.resolveWineserverBinary(wineDir)
         if (!serverBin.isFile) return
@@ -638,9 +682,13 @@ object BionicArm64ecEngine : RuntimeEngine {
                     prefixDir = prefixDir,
                     tmpDir = tmpDir,
                     settings = settings,
+                    posixLocale = posixLocale,
                 ),
             )
-            pb.start()
+            val proc = startWithLowTimerSlack(pb)
+            if (!proc.waitFor(5L, TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+            }
         }
     }
 
@@ -716,6 +764,7 @@ object BionicArm64ecEngine : RuntimeEngine {
                     swappedDllBackups,
                     onLog,
                     ownerToken = ftdiOwnerToken,
+                    sync = false,
                 )
             } else if (inspection.hasCoreFtdiExports) {
                 onLog(
