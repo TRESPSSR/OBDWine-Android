@@ -11,6 +11,7 @@ import java.io.InputStream
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.Locale
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
@@ -296,12 +297,36 @@ class AppFileImporter {
                 }
             } catch (_: IllegalArgumentException) {
                 // Candidate charset cannot decode entry names without malformed input errors.
+            } catch (_: ZipException) {
+                // Some JDK/Android ZipFile implementations throw ZipException on invalid UTF-8 entry names.
+                continue
             } catch (_: Throwable) {
-                // ZipFile failed to open; fall back to streaming charset loop below.
+                // ZipFile failed to open; fall back to streaming charset ranking below.
                 break
             }
         }
-        if (!anyZipFileOpened || scored.isEmpty()) return candidates
+        if (!anyZipFileOpened || scored.isEmpty()) {
+            for (charset in candidates) {
+                try {
+                    ZipInputStream(FileInputStream(archive), charset).use { zis ->
+                        var totalScore = 0
+                        var count = 0
+                        while (count < 20_000) {
+                            val entry = zis.nextEntry ?: break
+                            totalScore += scoreDecodedZipName(entry.name)
+                            count++
+                            zis.closeEntry()
+                        }
+                        if (count > 0) scored += charset to totalScore
+                    }
+                } catch (_: IllegalArgumentException) {
+                    // Candidate charset cannot decode entry names.
+                } catch (_: Throwable) {
+                    break
+                }
+            }
+        }
+        if (scored.isEmpty()) return candidates
         return scored.sortedByDescending { it.second }.map { it.first }
     }
 

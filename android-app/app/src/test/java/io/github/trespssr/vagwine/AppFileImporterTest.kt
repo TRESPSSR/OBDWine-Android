@@ -69,7 +69,8 @@ class AppFileImporterTest {
         )
         val cp1251Dest = File(root, "cp1251-out").apply { mkdirs() }
         assertTrue(importer.extractZipSafely(cp1251Zip, cp1251Dest) {})
-        assertTrue(File(cp1251Dest, "Вася/файл.txt").isFile)
+        val cp1251Files = cp1251Dest.walkTopDown().filter { it.isFile }.map { it.relativeTo(cp1251Dest).path }.toList()
+        assertTrue("Expected Вася/файл.txt but found $cp1251Files", File(cp1251Dest, "Вася/файл.txt").isFile)
         assertEquals("cp1251", File(cp1251Dest, "Вася/файл.txt").readText(Charsets.UTF_8))
     }
 
