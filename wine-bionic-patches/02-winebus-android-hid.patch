@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/dlls/winebus.sys/bus_android_usb.c
-@@ -0,0 +1,704 @@
+@@ -0,0 +1,783 @@
 +/*
 + * WineBus backend for Android UsbManager Unix socket HID broker
 + *
@@ -90,10 +90,11 @@ index 0000000..1111111
 +#define ANDROID_HID_OP_GET_VERSION      9
 +
 +/*
-+ * Lock order: android_bus_lock -> impl->lock.
-+ * Never acquire android_bus_lock while holding impl->lock.
-+ * android_data_fd is owned exclusively by android_usb_bus_wait() (and
-+ * android_usb_bus_init() error paths before wait starts).
++ * android_bus_lock and impl->lock are never held simultaneously:
++ * snapshot active_android_device under android_bus_lock, unlock, then
++ * acquire impl->lock so bus stop/remove never stalls behind an RPC.
++ * android_data_fd is owned by android_usb_bus_wait() (and init error
++ * paths); stop/destroy may only shutdown() it under android_bus_lock.
 + */
 +struct android_hid_device
 +{
@@ -245,19 +246,68 @@ index 0000000..1111111
 +                           int32_t *out_status, BYTE *resp_buf, size_t resp_cap, uint32_t *out_len)
 +{
 +    BYTE hdr[5];
++    BYTE req_stack[512];
 +    BYTE rhdr[8];
++    BYTE resp_stack[520];
 +    uint32_t rlen;
 +    size_t copy_len = 0;
 +    int32_t status;
++    ssize_t n;
++    size_t got = 0;
 +
 +    hdr[0] = op;
 +    memcpy(hdr + 1, &arg, 4);
-+    if (write_exact(ctrl_fd, hdr, sizeof(hdr)) != 0)
++    if (req_len > 0 && req_payload)
++    {
++        if (sizeof(hdr) + req_len <= sizeof(req_stack))
++        {
++            memcpy(req_stack, hdr, sizeof(hdr));
++            memcpy(req_stack + sizeof(hdr), req_payload, req_len);
++            if (write_exact(ctrl_fd, req_stack, sizeof(hdr) + req_len) != 0)
++                return -1;
++        }
++        else if (write_exact(ctrl_fd, hdr, sizeof(hdr)) != 0 ||
++                 write_exact(ctrl_fd, req_payload, req_len) != 0)
++        {
++            return -1;
++        }
++    }
++    else if (write_exact(ctrl_fd, hdr, sizeof(hdr)) != 0)
++    {
 +        return -1;
-+    if (req_len > 0 && req_payload && write_exact(ctrl_fd, req_payload, req_len) != 0)
-+        return -1;
-+    if (read_exact(ctrl_fd, rhdr, sizeof(rhdr)) != 0)
-+        return -1;
++    }
++
++    if (resp_cap == 0 || !resp_buf)
++    {
++        if (read_exact(ctrl_fd, rhdr, sizeof(rhdr)) != 0)
++            return -1;
++    }
++    else if (sizeof(rhdr) + resp_cap <= sizeof(resp_stack))
++    {
++        do {
++            n = recv(ctrl_fd, resp_stack, sizeof(rhdr) + resp_cap, 0);
++        } while (n < 0 && errno == EINTR);
++        if (n <= 0)
++            return -1;
++        got = (size_t)n;
++        if (got < sizeof(rhdr))
++        {
++            memcpy(rhdr, resp_stack, got);
++            if (read_exact(ctrl_fd, rhdr + got, sizeof(rhdr) - got) != 0)
++                return -1;
++            got = 0;
++        }
++        else
++        {
++            memcpy(rhdr, resp_stack, sizeof(rhdr));
++            got -= sizeof(rhdr);
++        }
++    }
++    else
++    {
++        if (read_exact(ctrl_fd, rhdr, sizeof(rhdr)) != 0)
++            return -1;
++    }
 +
 +    memcpy(&status, rhdr, 4);
 +    memcpy(&rlen, rhdr + 4, 4);
@@ -266,19 +316,37 @@ index 0000000..1111111
 +    if (rlen > 0)
 +    {
 +        copy_len = (rlen < resp_cap) ? (size_t)rlen : resp_cap;
-+        if (copy_len > 0 && resp_buf && read_exact(ctrl_fd, resp_buf, copy_len) != 0)
-+            return -1;
++        if (copy_len > 0 && resp_buf)
++        {
++            size_t have = (got < copy_len) ? got : copy_len;
++            if (have > 0)
++                memcpy(resp_buf, resp_stack + sizeof(rhdr), have);
++            if (have < copy_len && read_exact(ctrl_fd, resp_buf + have, copy_len - have) != 0)
++                return -1;
++        }
 +        if (rlen > copy_len)
 +        {
-+            BYTE drain[256];
 +            size_t rem = rlen - copy_len;
-+            while (rem > 0)
++            if (got > copy_len)
 +            {
-+                size_t chunk = rem > sizeof(drain) ? sizeof(drain) : rem;
-+                if (read_exact(ctrl_fd, drain, chunk) != 0) return -1;
-+                rem -= chunk;
++                size_t extra = got - copy_len;
++                rem = (extra < rem) ? (rem - extra) : 0;
++            }
++            if (rem > 0)
++            {
++                BYTE drain[256];
++                while (rem > 0)
++                {
++                    size_t chunk = rem > sizeof(drain) ? sizeof(drain) : rem;
++                    if (read_exact(ctrl_fd, drain, chunk) != 0) return -1;
++                    rem -= chunk;
++                }
 +            }
 +        }
++    }
++    else if (got > 0)
++    {
++        return -1;
 +    }
 +    if (out_len) *out_len = (uint32_t)copy_len;
 +    return 0;
@@ -300,11 +368,12 @@ index 0000000..1111111
 +            (void)wr;
 +        }
 +    }
++    pthread_mutex_unlock(&android_bus_lock);
++
 +    pthread_mutex_lock(&impl->lock);
 +    impl->data_alive = FALSE;
 +    close_sock_fd(&impl->ctrl_fd);
 +    pthread_mutex_unlock(&impl->lock);
-+    pthread_mutex_unlock(&android_bus_lock);
 +
 +    free(impl->rdesc);
 +    impl->rdesc = NULL;
@@ -675,14 +744,18 @@ index 0000000..1111111
 +                    close_sock_fd(&android_data_fd);
 +                dev = active_android_device;
 +                if (dev)
++                    active_android_device = NULL;
++                pthread_mutex_unlock(&android_bus_lock);
++                if (dev)
 +                {
 +                    pthread_mutex_lock(&dev->lock);
 +                    dev->data_alive = FALSE;
 +                    close_sock_fd(&dev->ctrl_fd);
 +                    pthread_mutex_unlock(&dev->lock);
++                    pthread_mutex_lock(&android_bus_lock);
 +                    bus_event_queue_device_removed(&android_event_queue, &dev->unix_device);
++                    pthread_mutex_unlock(&android_bus_lock);
 +                }
-+                pthread_mutex_unlock(&android_bus_lock);
 +                continue;
 +            }
 +            pthread_mutex_lock(&android_bus_lock);
@@ -693,25 +766,31 @@ index 0000000..1111111
 +        }
 +    }
 +
-+    pthread_mutex_lock(&android_bus_lock);
-+    close_sock_fd(&android_data_fd);
-+    if (active_android_device)
 +    {
-+        struct android_hid_device *dev = active_android_device;
-+        pthread_mutex_lock(&dev->lock);
-+        dev->data_alive = FALSE;
-+        close_sock_fd(&dev->ctrl_fd);
-+        pthread_mutex_unlock(&dev->lock);
++        struct android_hid_device *dev;
++        pthread_mutex_lock(&android_bus_lock);
++        close_sock_fd(&android_data_fd);
++        dev = active_android_device;
++        active_android_device = NULL;
++        bus_event_queue_destroy(&android_event_queue);
++        close_control_pipe_locked();
++        pthread_mutex_unlock(&android_bus_lock);
++        if (dev)
++        {
++            pthread_mutex_lock(&dev->lock);
++            dev->data_alive = FALSE;
++            close_sock_fd(&dev->ctrl_fd);
++            pthread_mutex_unlock(&dev->lock);
++        }
 +    }
-+    bus_event_queue_destroy(&android_event_queue);
-+    close_control_pipe_locked();
-+    pthread_mutex_unlock(&android_bus_lock);
 +    return STATUS_SUCCESS;
 +}
 +
 +NTSTATUS android_usb_bus_stop(void *args)
 +{
 +    pthread_mutex_lock(&android_bus_lock);
++    if (android_data_fd >= 0)
++        shutdown(android_data_fd, SHUT_RDWR);
 +    if (android_control_pipe[1] >= 0)
 +    {
 +        ssize_t wr = write(android_control_pipe[1], "q", 1);

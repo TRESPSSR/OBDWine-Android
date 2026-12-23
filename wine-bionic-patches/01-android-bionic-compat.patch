@@ -325,3 +325,92 @@ index 1111111..2222222 100644
      if (!fd) fatal_error( "failed to load l_intl.nls\n" );
      unix_fd = get_unix_fd( fd );
      /* read initial offset */
+diff --git a/server/main.c b/server/main.c
+index 1111111..2222222 100644
+--- a/server/main.c
++++ b/server/main.c
+@@ -34,6 +34,9 @@
+ #ifdef HAVE_SYS_SYSCTL_H
+ # include <sys/sysctl.h>
+ #endif
++#ifdef __ANDROID__
++# include <sys/prctl.h>
++#endif
+ 
+ #include "object.h"
+ #include "file.h"
+@@ -246,6 +249,9 @@ int main( int argc, char *argv[] )
+     setvbuf( stderr, NULL, _IOLBF, 0 );
+     server_argv0 = argv[0];
+     parse_options( argc, argv, "d::fhk::p::vw", long_options, option_callback );
++#ifdef __ANDROID__
++    prctl( PR_SET_TIMERSLACK, 1, 0, 0, 0 );
++#endif
+ 
+     /* setup temporary handlers before the real signal initialization is done */
+     signal( SIGPIPE, SIG_IGN );
+diff --git a/server/fd.c b/server/fd.c
+index 1111111..2222222 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -92,6 +92,9 @@
+ #ifdef HAVE_SYS_EXTATTR_H
+ #undef XATTR_ADDITIONAL_OPTIONS
+ #include <sys/extattr.h>
+ #endif
++#ifdef __ANDROID__
++#include <dlfcn.h>
++#endif
+ 
+ #include "ntstatus.h"
+@@ -531,31 +534,50 @@ static inline void main_loop_epoll(void)
+     struct epoll_event events[128];
+ #ifdef HAVE_EPOLL_PWAIT2
+     static int failed_epoll_pwait2 = 0;
++#elif defined(__ANDROID__)
++    static int epoll_pwait2_checked = 0;
++    static int (*p_epoll_pwait2)(int, struct epoll_event *, int, const struct timespec *, const sigset_t *) = NULL;
+ #endif
+ 
+     assert( POLLIN == EPOLLIN );
+     assert( POLLOUT == EPOLLOUT );
+     assert( POLLERR == EPOLLERR );
+     assert( POLLHUP == EPOLLHUP );
+ 
+     if (epoll_fd == -1) return;
++
++#if !defined(HAVE_EPOLL_PWAIT2) && defined(__ANDROID__)
++    if (!epoll_pwait2_checked)
++    {
++        p_epoll_pwait2 = dlsym( RTLD_DEFAULT, "epoll_pwait2" );
++        epoll_pwait2_checked = 1;
++    }
++#endif
+ 
+     while (active_users)
+     {
+         timeout = get_next_timeout( &ts );
+ 
+         if (!active_users) break;  /* last user removed by a timeout */
+         if (epoll_fd == -1) break;  /* an error occurred with epoll */
+ 
+ #ifdef HAVE_EPOLL_PWAIT2
+         if (!failed_epoll_pwait2)
+         {
+             ret = epoll_pwait2( epoll_fd, events, ARRAY_SIZE( events ), timeout == -1 ? NULL : &ts, NULL );
+             if (ret == -1 && errno == ENOSYS)
+                 failed_epoll_pwait2 = 1;
+         }
+         if (failed_epoll_pwait2)
++#elif defined(__ANDROID__)
++        if (p_epoll_pwait2)
++        {
++            ret = p_epoll_pwait2( epoll_fd, events, ARRAY_SIZE( events ), timeout == -1 ? NULL : &ts, NULL );
++            if (ret == -1 && errno == ENOSYS)
++                p_epoll_pwait2 = NULL;
++        }
++        if (!p_epoll_pwait2)
+ #endif
+             ret = epoll_wait( epoll_fd, events, ARRAY_SIZE( events ), timeout );
+ 
+         set_current_time();
