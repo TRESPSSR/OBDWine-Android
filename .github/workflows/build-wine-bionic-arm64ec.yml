@@ -4,10 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Upload tarball to runtime-bionic-11.18 GitHub pre-release"
+        description: "Upload tarball to selected runtime-bionic-* GitHub pre-release"
         required: false
         default: false
         type: boolean
+      release_tag:
+        description: "GitHub release tag to publish runtime archive to"
+        required: false
+        default: "runtime-bionic-11.18-r2"
+        type: string
   push:
     branches:
       - main
@@ -566,6 +571,9 @@ jobs:
           rm -rf "$STAGE_DIR/include" "$STAGE_DIR/share/man" "$STAGE_DIR/share/doc"
           find "$STAGE_DIR/lib" -name '*.a' -delete
 
+          # Record runtime revision marker so apps detect updated runtime patches cleanly
+          printf '%s\n' "11.18-r2" > "$STAGE_DIR/.vagwine-runtime-rev"
+
           mkdir -p "$HOME/dist"
           XZ_OPT="-T0 -6" tar -C "$STAGE_DIR" -cJf "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" .
           (cd "$HOME/dist" && sha256sum vagwine-11.18-bionic-arm64ec.tar.xz > vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
@@ -595,33 +603,44 @@ jobs:
           name: vagwine-11.18-bionic-arm64ec
           path: dist
 
-      - name: Publish runtime-bionic-11.18 pre-release
+      - name: Publish runtime pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'runtime-bionic-11.18-r2' }}
         run: |
+          if [[ ! "$RELEASE_TAG" =~ ^runtime-bionic-[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid release_tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          if [ "$RELEASE_TAG" = "runtime-bionic-11.18" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "Refusing to overwrite main runtime tag runtime-bionic-11.18 from ${GITHUB_REF}" >&2
+            exit 1
+          fi
           SHA=$(awk '{print $1}' dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
           NOTES=$(printf '%s\n' \
-            "Native Android Bionic ARM64EC Wine 11.18 bundle (commit \`${{ github.sha }}\`)." \
+            "Native Android Bionic ARM64EC Wine 11.18 bundle (\`${RELEASE_TAG}\`, commit \`${{ github.sha }}\`)." \
             "" \
             "- Wine source: \`wine-11.18\` (\`7b3fff76fa5178f6ce0141b2c776afa2a822f101\`)" \
             "- CPU translators: patched \`libwow64fex.dll\` & \`libarm64ecfex.dll\` (\`5c82a4d3ccfdc30db601e32b2abdefe33eb968d5\` with \`#DE\` divide-by-zero & nonfatal config patches)" \
             "- Bundled native Bionic ARM64 \`bin/7zz\` (7-Zip 24.09, \`DISABLE_RAR=1\`) for 32-bit NSIS extraction" \
             "- Built-in \`winebus.so\` Android USB HID broker (\`VCDS_HID_SOCK\`) & \`ws2_32\` DNS filter (\`VCDS_BLOCK_ROSSTECH\`)" \
+            "- Built-in \`ntdll/serial.c\` Android serial control bridge (\`VAGWINE_SERIAL_CTRL_SOCK\`) with \`TCGETS2\`/\`TCSETS2\` -> \`TCGETS\`/\`TCSETS\` fallback and K-Line BREAK/modem/purge forwarding" \
             "- Strict 16 KB ELF LOAD alignment across all bundled binaries and libraries (including \`wine-preloader\` and NDK-built \`libXcursor.so\`)" \
+            "- Runtime revision marker: \`.vagwine-runtime-rev\` = \`11.18-r2\`" \
             "- SHA-256: \`${SHA}\`")
-          if gh release view runtime-bionic-11.18 -R "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload runtime-bionic-11.18 \
+          if gh release view "$RELEASE_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
               dist/vagwine-11.18-bionic-arm64ec.tar.xz \
               dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256 \
               -R "${{ github.repository }}" \
               --clobber
-            gh release edit runtime-bionic-11.18 -R "${{ github.repository }}" --notes "$NOTES"
+            gh release edit "$RELEASE_TAG" -R "${{ github.repository }}" --notes "$NOTES"
           else
-            gh release create runtime-bionic-11.18 \
+            gh release create "$RELEASE_TAG" \
               dist/vagwine-11.18-bionic-arm64ec.tar.xz \
               dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256 \
               -R "${{ github.repository }}" \
               --prerelease \
-              --title "Wine 11.18 Bionic ARM64EC Runtime" \
+              --title "Wine 11.18 Bionic ARM64EC Runtime (${RELEASE_TAG})" \
               --notes "$NOTES"
           fi

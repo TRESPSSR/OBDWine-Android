@@ -1,0 +1,738 @@
+diff --git a/dlls/ntdll/unix/serial.c b/dlls/ntdll/unix/serial.c
+index ced0a36..9c602cc 100644
+--- a/dlls/ntdll/unix/serial.c
++++ b/dlls/ntdll/unix/serial.c
+@@ -39,9 +39,14 @@
+ #endif
+ #include <unistd.h>
+ #include <fcntl.h>
++#include <pthread.h>
++#include <stdint.h>
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ #include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++#include <sys/un.h>
+ #ifdef HAVE_SYS_FILIO_H
+ # include <sys/filio.h>
+ #endif
+@@ -74,6 +79,394 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(comm);
+ 
++#ifdef HAVE_ASM_TERMBITS_H
++static unsigned int speed_bits_to_baud(unsigned int cflag)
++{
++    switch (cflag & CBAUD)
++    {
++    case B0:            return 0;
++    case B50:           return 50;
++    case B75:           return 75;
++    case B110:          return 110;
++    case B134:          return 134;
++    case B150:          return 150;
++    case B200:          return 200;
++    case B300:          return 300;
++    case B600:          return 600;
++    case B1200:         return 1200;
++    case B1800:         return 1800;
++    case B2400:         return 2400;
++    case B4800:         return 4800;
++    case B9600:         return 9600;
++    case B19200:        return 19200;
++    case B38400:        return 38400;
++#ifdef B57600
++    case B57600:        return 57600;
++#endif
++#ifdef B115200
++    case B115200:       return 115200;
++#endif
++#ifdef B230400
++    case B230400:       return 230400;
++#endif
++#ifdef B460800
++    case B460800:       return 460800;
++#endif
++#ifdef B500000
++    case B500000:       return 500000;
++#endif
++#ifdef B921600
++    case B921600:       return 921600;
++#endif
++#ifdef B1000000
++    case B1000000:      return 1000000;
++#endif
++#ifdef B1152000
++    case B1152000:      return 1152000;
++#endif
++#ifdef B1500000
++    case B1500000:      return 1500000;
++#endif
++#ifdef B2000000
++    case B2000000:      return 2000000;
++#endif
++#ifdef B2500000
++    case B2500000:      return 2500000;
++#endif
++#ifdef B3000000
++    case B3000000:      return 3000000;
++#endif
++#ifdef B3500000
++    case B3500000:      return 3500000;
++#endif
++#ifdef B4000000
++    case B4000000:      return 4000000;
++#endif
++    default:            return 9600;
++    }
++}
++
++static unsigned int baud_to_speed_bits(unsigned int baud)
++{
++    switch (baud)
++    {
++    case 0:             return B0;
++    case 50:            return B50;
++    case 75:            return B75;
++    case 110:           return B110;
++    case 134:           return B134;
++    case 150:           return B150;
++    case 200:           return B200;
++    case 300:           return B300;
++    case 600:           return B600;
++    case 1200:          return B1200;
++    case 1800:          return B1800;
++    case 2400:          return B2400;
++    case 4800:          return B4800;
++    case 9600:          return B9600;
++    case 19200:         return B19200;
++    case 38400:         return B38400;
++#ifdef B57600
++    case 57600:         return B57600;
++#endif
++#ifdef B115200
++    case 115200:        return B115200;
++#endif
++#ifdef B230400
++    case 230400:        return B230400;
++#endif
++#ifdef B460800
++    case 460800:        return B460800;
++#endif
++#ifdef B500000
++    case 500000:        return B500000;
++#endif
++#ifdef B921600
++    case 921600:        return B921600;
++#endif
++#ifdef B1000000
++    case 1000000:       return B1000000;
++#endif
++#ifdef B1152000
++    case 1152000:       return B1152000;
++#endif
++#ifdef B1500000
++    case 1500000:       return B1500000;
++#endif
++#ifdef B2000000
++    case 2000000:       return B2000000;
++#endif
++#ifdef B2500000
++    case 2500000:       return B2500000;
++#endif
++#ifdef B3000000
++    case 3000000:       return B3000000;
++#endif
++#ifdef B3500000
++    case 3500000:       return B3500000;
++#endif
++#ifdef B4000000
++    case 4000000:       return B4000000;
++#endif
++    default:            return B9600;
++    }
++}
++
++static int serial_tcgets2(int fd, struct termios2 *port)
++{
++    struct termios t;
++    size_t cc_len;
++
++    if (ioctl(fd, TCGETS2, port) == 0)
++        return 0;
++    if (errno != EACCES && errno != EPERM && errno != ENOTTY && errno != EINVAL)
++        return -1;
++
++    memset(&t, 0, sizeof(t));
++    if (ioctl(fd, TCGETS, &t) == -1)
++        return -1;
++
++    memset(port, 0, sizeof(*port));
++    port->c_iflag = t.c_iflag;
++    port->c_oflag = t.c_oflag;
++    port->c_cflag = t.c_cflag;
++    port->c_lflag = t.c_lflag;
++    port->c_line  = t.c_line;
++    cc_len = sizeof(t.c_cc) < sizeof(port->c_cc) ? sizeof(t.c_cc) : sizeof(port->c_cc);
++    memcpy(port->c_cc, t.c_cc, cc_len);
++    port->c_ospeed = port->c_ispeed = speed_bits_to_baud(t.c_cflag);
++    return 0;
++}
++
++static int serial_tcsets2(int fd, const struct termios2 *port)
++{
++    struct termios t;
++    size_t cc_len;
++
++    if (ioctl(fd, TCSETS2, port) == 0)
++        return 0;
++    if (errno != EACCES && errno != EPERM && errno != ENOTTY && errno != EINVAL)
++        return -1;
++
++    memset(&t, 0, sizeof(t));
++    t.c_iflag = port->c_iflag;
++    t.c_oflag = port->c_oflag;
++    t.c_cflag = port->c_cflag;
++    t.c_lflag = port->c_lflag;
++    t.c_line  = port->c_line;
++    cc_len = sizeof(t.c_cc) < sizeof(port->c_cc) ? sizeof(t.c_cc) : sizeof(port->c_cc);
++    memcpy(t.c_cc, port->c_cc, cc_len);
++    if ((t.c_cflag & CBAUD) == BOTHER)
++    {
++        t.c_cflag &= ~CBAUD;
++        t.c_cflag |= baud_to_speed_bits(port->c_ospeed);
++    }
++#ifdef IBSHIFT
++    t.c_cflag &= ~(CBAUD << IBSHIFT);
++#endif
++    return ioctl(fd, TCSETS, &t);
++}
++#endif
++
++#define ANDROID_SCTL_MAGIC   0x5343544cu
++#define ANDROID_SCTL_VERSION 1u
++#define ANDROID_SCTL_FRAME   20u
++
++#define ANDROID_SCTL_OP_GET_CONFIG 1u
++#define ANDROID_SCTL_OP_SET_BAUD   2u
++#define ANDROID_SCTL_OP_SET_LINE   3u
++#define ANDROID_SCTL_OP_SET_BREAK  4u
++#define ANDROID_SCTL_OP_SET_MODEM  5u
++#define ANDROID_SCTL_OP_GET_MODEM  6u
++#define ANDROID_SCTL_OP_PURGE      7u
++
++#define ANDROID_SCTL_MODEM_DTR 0x01u
++#define ANDROID_SCTL_MODEM_RTS 0x02u
++#define ANDROID_SCTL_MODEM_CTS 0x04u
++#define ANDROID_SCTL_MODEM_DSR 0x08u
++#define ANDROID_SCTL_MODEM_RI  0x10u
++#define ANDROID_SCTL_MODEM_CD  0x20u
++
++static pthread_mutex_t android_serial_lock = PTHREAD_MUTEX_INITIALIZER;
++static int android_serial_fd = -1;
++static pid_t android_serial_pid = 0;
++
++static void android_put_le32(unsigned char *dst, uint32_t v)
++{
++    dst[0] = (unsigned char)(v & 0xffu);
++    dst[1] = (unsigned char)((v >> 8) & 0xffu);
++    dst[2] = (unsigned char)((v >> 16) & 0xffu);
++    dst[3] = (unsigned char)((v >> 24) & 0xffu);
++}
++
++static uint32_t android_get_le32(const unsigned char *src)
++{
++    return (uint32_t)src[0] |
++           ((uint32_t)src[1] << 8) |
++           ((uint32_t)src[2] << 16) |
++           ((uint32_t)src[3] << 24);
++}
++
++static const char *android_serial_sock_path(void)
++{
++    const char *path = getenv("VAGWINE_SERIAL_CTRL_SOCK");
++    return (path && path[0]) ? path : NULL;
++}
++
++static int android_serial_ctrl_active(int fd)
++{
++    return android_serial_sock_path() != NULL && isatty(fd) == 1;
++}
++
++static int android_serial_connect_locked(const char *path)
++{
++    struct sockaddr_un addr;
++    struct timeval tv;
++    int fd;
++
++    if (!path || strlen(path) >= sizeof(addr.sun_path))
++        return -1;
++
++    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    if (fd < 0)
++        return -1;
++
++    tv.tv_sec = 2;
++    tv.tv_usec = 0;
++    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
++
++    memset(&addr, 0, sizeof(addr));
++    addr.sun_family = AF_UNIX;
++    strcpy(addr.sun_path, path);
++
++    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0)
++    {
++        close(fd);
++        return -1;
++    }
++    return fd;
++}
++
++static int android_serial_send_all(int fd, const unsigned char *buf, size_t len)
++{
++    size_t done = 0;
++    while (done < len)
++    {
++        ssize_t n = send(fd, buf + done, len - done, MSG_NOSIGNAL);
++        if (n < 0)
++        {
++            if (errno == EINTR) continue;
++            return -1;
++        }
++        if (n == 0) return -1;
++        done += (size_t)n;
++    }
++    return 0;
++}
++
++static int android_serial_recv_all(int fd, unsigned char *buf, size_t len)
++{
++    size_t done = 0;
++    while (done < len)
++    {
++        ssize_t n = recv(fd, buf + done, len - done, 0);
++        if (n < 0)
++        {
++            if (errno == EINTR) continue;
++            return -1;
++        }
++        if (n == 0) return -1;
++        done += (size_t)n;
++    }
++    return 0;
++}
++
++static int android_serial_rpc(uint16_t op, uint32_t arg0, uint32_t arg1, uint32_t arg2,
++                              int32_t *out_status, uint32_t *out0, uint32_t *out1, uint32_t *out2)
++{
++    const char *path = android_serial_sock_path();
++    unsigned char req[ANDROID_SCTL_FRAME];
++    unsigned char resp[ANDROID_SCTL_FRAME];
++    int fresh_conn = 0;
++    pid_t pid;
++
++    if (!path)
++        return -1;
++
++    android_put_le32(req + 0,  ANDROID_SCTL_MAGIC);
++    android_put_le32(req + 4,  (ANDROID_SCTL_VERSION << 16) | (uint32_t)op);
++    android_put_le32(req + 8,  arg0);
++    android_put_le32(req + 12, arg1);
++    android_put_le32(req + 16, arg2);
++
++    pthread_mutex_lock(&android_serial_lock);
++    pid = getpid();
++    if (android_serial_fd >= 0 && android_serial_pid != pid)
++    {
++        close(android_serial_fd);
++        android_serial_fd = -1;
++    }
++    if (android_serial_fd < 0)
++    {
++        android_serial_fd = android_serial_connect_locked(path);
++        android_serial_pid = pid;
++        fresh_conn = 1;
++    }
++    if (android_serial_fd < 0)
++    {
++        pthread_mutex_unlock(&android_serial_lock);
++        return -1;
++    }
++    if (android_serial_send_all(android_serial_fd, req, sizeof(req)) != 0)
++    {
++        close(android_serial_fd);
++        android_serial_fd = -1;
++        if (fresh_conn)
++        {
++            pthread_mutex_unlock(&android_serial_lock);
++            return -1;
++        }
++        android_serial_fd = android_serial_connect_locked(path);
++        android_serial_pid = pid;
++        if (android_serial_fd < 0 ||
++            android_serial_send_all(android_serial_fd, req, sizeof(req)) != 0)
++        {
++            if (android_serial_fd >= 0)
++            {
++                close(android_serial_fd);
++                android_serial_fd = -1;
++            }
++            pthread_mutex_unlock(&android_serial_lock);
++            return -1;
++        }
++    }
++    if (android_serial_recv_all(android_serial_fd, resp, sizeof(resp)) != 0 ||
++        android_get_le32(resp + 0) != ANDROID_SCTL_MAGIC)
++    {
++        close(android_serial_fd);
++        android_serial_fd = -1;
++        pthread_mutex_unlock(&android_serial_lock);
++        return -1;
++    }
++    pthread_mutex_unlock(&android_serial_lock);
++
++    if (out_status) *out_status = (int32_t)android_get_le32(resp + 4);
++    if (out0)       *out0       = android_get_le32(resp + 8);
++    if (out1)       *out1       = android_get_le32(resp + 12);
++    if (out2)       *out2       = android_get_le32(resp + 16);
++    return 0;
++}
++
++static NTSTATUS android_serial_status_to_ntstatus(int32_t rc)
++{
++    if (rc == 0)   return STATUS_SUCCESS;
++    if (rc == -95) return STATUS_NOT_SUPPORTED;
++    if (rc == -22) return STATUS_INVALID_PARAMETER;
++    if (rc == -19) return STATUS_NO_SUCH_DEVICE;
++    return errno_to_status(rc < 0 ? -rc : EIO);
++}
++
+ static const char* iocode2str(UINT ioc)
+ {
+     switch (ioc)
+@@ -123,10 +516,22 @@ static const char* iocode2str(UINT ioc)
+ 
+ static NTSTATUS get_baud_rate(int fd, SERIAL_BAUD_RATE* sbr)
+ {
++    if (android_serial_ctrl_active(fd))
++    {
++        int32_t rc = 0;
++        uint32_t baud = 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_GET_CONFIG, 0, 0, 0, &rc, &baud, NULL, NULL) != 0)
++        {
++            ERR("android serial ctrl GET_CONFIG (baud) failed\n");
++            return errno_to_status(EIO);
++        }
++        if (rc == 0) sbr->BaudRate = baud;
++        return android_serial_status_to_ntstatus(rc);
++    }
+ #ifdef HAVE_ASM_TERMBITS_H
+     struct termios2 port;
+ 
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -218,7 +623,7 @@ static NTSTATUS get_hand_flow(int fd, SERIAL_HANDFLOW* shf)
+ #ifdef HAVE_ASM_TERMBITS_H
+     struct termios2 port;
+ 
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -235,6 +640,27 @@ static NTSTATUS get_hand_flow(int fd, SERIAL_HANDFLOW* shf)
+     /* termios does not support DTR/DSR flow control */
+     shf->ControlHandShake = 0;
+     shf->FlowReplace = 0;
++    if (android_serial_ctrl_active(fd))
++    {
++        int32_t rc = 0;
++        uint32_t bits = 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_GET_MODEM, 0, 0, 0, &rc, &bits, NULL, NULL) == 0 && rc == 0)
++        {
++#ifdef TIOCM_DTR
++            if (bits & ANDROID_SCTL_MODEM_DTR) stat |= TIOCM_DTR;
++#endif
++#ifdef TIOCM_RTS
++            if (bits & ANDROID_SCTL_MODEM_RTS) stat |= TIOCM_RTS;
++#endif
++        }
++        else
++        {
++            WARN("android serial ctrl GET_MODEM failed (%d); defaulting DTR/RTS on\n", rc);
++            shf->ControlHandShake |= SERIAL_DTR_CONTROL;
++            shf->FlowReplace |= SERIAL_RTS_CONTROL;
++        }
++    }
++    else
+ #ifdef TIOCMGET
+     if (ioctl(fd, TIOCMGET, &stat) == -1)
+     {
+@@ -277,10 +703,27 @@ static NTSTATUS get_hand_flow(int fd, SERIAL_HANDFLOW* shf)
+ 
+ static NTSTATUS get_line_control(int fd, SERIAL_LINE_CONTROL* slc)
+ {
++    if (android_serial_ctrl_active(fd))
++    {
++        int32_t rc = 0;
++        uint32_t line = 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_GET_CONFIG, 0, 0, 0, &rc, NULL, &line, NULL) != 0)
++        {
++            ERR("android serial ctrl GET_CONFIG (line) failed\n");
++            return errno_to_status(EIO);
++        }
++        if (rc == 0)
++        {
++            slc->WordLength = (BYTE)(line & 0xffu);
++            slc->StopBits   = (BYTE)((line >> 8) & 0xffu);
++            slc->Parity     = (BYTE)((line >> 16) & 0xffu);
++        }
++        return android_serial_status_to_ntstatus(rc);
++    }
+ #ifdef HAVE_ASM_TERMBITS_H
+     struct termios2 port;
+ 
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -337,6 +780,24 @@ static NTSTATUS get_modem_status(int fd, UINT* lpModemStat)
+     int         mstat;
+ 
+     *lpModemStat = 0;
++    if (android_serial_ctrl_active(fd))
++    {
++        int32_t rc = 0;
++        uint32_t bits = 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_GET_MODEM, 0, 0, 0, &rc, &bits, NULL, NULL) != 0)
++        {
++            WARN("android serial ctrl GET_MODEM failed\n");
++            return errno_to_status(EIO);
++        }
++        if (rc == 0)
++        {
++            if (bits & ANDROID_SCTL_MODEM_CTS) *lpModemStat |= MS_CTS_ON;
++            if (bits & ANDROID_SCTL_MODEM_DSR) *lpModemStat |= MS_DSR_ON;
++            if (bits & ANDROID_SCTL_MODEM_RI)  *lpModemStat |= MS_RING_ON;
++            if (bits & ANDROID_SCTL_MODEM_CD)  *lpModemStat |= MS_RLSD_ON;
++        }
++        return android_serial_status_to_ntstatus(rc);
++    }
+ #ifdef TIOCMGET
+     if (!ioctl(fd, TIOCMGET, &mstat))
+     {
+@@ -397,7 +858,7 @@ static NTSTATUS get_special_chars(int fd, SERIAL_CHARS* sc)
+ #ifdef HAVE_ASM_TERMBITS_H
+     struct termios2 port;
+ 
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -488,15 +949,37 @@ static NTSTATUS purge(int fd, DWORD flags)
+     if (flags & PURGE_TXCLEAR) tcflush(fd, TCOFLUSH);
+     if (flags & PURGE_RXCLEAR) tcflush(fd, TCIFLUSH);
+ #endif
++    if (android_serial_ctrl_active(fd))
++    {
++        int32_t rc = 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_PURGE, flags, 0, 0, &rc, NULL, NULL, NULL) != 0)
++        {
++            WARN("android serial ctrl PURGE failed\n");
++            return errno_to_status(EIO);
++        }
++        if (rc != 0)
++            WARN("android serial ctrl PURGE returned %d\n", rc);
++        return android_serial_status_to_ntstatus(rc);
++    }
+     return STATUS_SUCCESS;
+ }
+ 
+ static NTSTATUS set_baud_rate(int fd, const SERIAL_BAUD_RATE* sbr)
+ {
++    if (android_serial_ctrl_active(fd))
++    {
++        int32_t rc = 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_SET_BAUD, sbr->BaudRate, 0, 0, &rc, NULL, NULL, NULL) != 0)
++        {
++            ERR("android serial ctrl SET_BAUD(%u) failed\n", sbr->BaudRate);
++            return errno_to_status(EIO);
++        }
++        return android_serial_status_to_ntstatus(rc);
++    }
+ #ifdef HAVE_ASM_TERMBITS_H
+     struct termios2 port;
+ 
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -510,7 +993,7 @@ static NTSTATUS set_baud_rate(int fd, const SERIAL_BAUD_RATE* sbr)
+     port.c_cflag |= BOTHER << IBSHIFT;
+     port.c_ispeed = sbr->BaudRate;
+ 
+-    if (ioctl(fd, TCSETS2, &port) == -1)
++    if (serial_tcsets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCSETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -633,6 +1116,41 @@ static NTSTATUS set_baud_rate(int fd, const SERIAL_BAUD_RATE* sbr)
+ 
+ static int whack_modem(int fd, unsigned int andy, unsigned int orrie)
+ {
++    if (android_serial_ctrl_active(fd))
++    {
++        uint32_t mask = 0, val = 0;
++        int32_t rc = 0;
++#ifdef TIOCM_DTR
++        if (andy && !(andy & TIOCM_DTR))
++            mask |= ANDROID_SCTL_MODEM_DTR;
++        if (orrie & TIOCM_DTR)
++        {
++            mask |= ANDROID_SCTL_MODEM_DTR;
++            val |= ANDROID_SCTL_MODEM_DTR;
++        }
++#endif
++#ifdef TIOCM_RTS
++        if (andy && !(andy & TIOCM_RTS))
++            mask |= ANDROID_SCTL_MODEM_RTS;
++        if (orrie & TIOCM_RTS)
++        {
++            mask |= ANDROID_SCTL_MODEM_RTS;
++            val |= ANDROID_SCTL_MODEM_RTS;
++        }
++#endif
++        if (!mask) return 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_SET_MODEM, mask, val, 0, &rc, NULL, NULL, NULL) != 0)
++        {
++            errno = EIO;
++            return -1;
++        }
++        if (rc != 0)
++        {
++            errno = (rc < 0) ? -rc : EIO;
++            return -1;
++        }
++        return 0;
++    }
+ #ifdef TIOCMGET
+     unsigned int mstat, okay;
+     okay = ioctl(fd, TIOCMGET, &mstat);
+@@ -658,7 +1176,7 @@ static NTSTATUS set_handflow(int fd, const SERIAL_HANDFLOW* shf)
+         return STATUS_NOT_SUPPORTED;
+ 
+ #ifdef HAVE_ASM_TERMBITS_H
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -710,7 +1228,7 @@ static NTSTATUS set_handflow(int fd, const SERIAL_HANDFLOW* shf)
+         port.c_iflag &= ~IXON;
+ 
+ #ifdef HAVE_ASM_TERMBITS_H
+-    if (ioctl(fd, TCSETS2, &port) == -1)
++    if (serial_tcsets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCSETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -732,7 +1250,7 @@ static NTSTATUS set_line_control(int fd, const SERIAL_LINE_CONTROL* slc)
+ #ifdef HAVE_ASM_TERMBITS_H
+     struct termios2 port;
+ 
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -841,7 +1359,7 @@ static NTSTATUS set_line_control(int fd, const SERIAL_LINE_CONTROL* slc)
+     }
+     /* otherwise it hangs with pending input*/
+ #ifdef HAVE_ASM_TERMBITS_H
+-    if (ioctl(fd, TCSETS2, &port) == -1)
++    if (serial_tcsets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCSETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -853,6 +1371,17 @@ static NTSTATUS set_line_control(int fd, const SERIAL_LINE_CONTROL* slc)
+         return errno_to_status( errno );
+     }
+ #endif
++    if (android_serial_ctrl_active(fd))
++    {
++        int32_t rc = 0;
++        if (android_serial_rpc(ANDROID_SCTL_OP_SET_LINE, slc->WordLength, slc->StopBits, slc->Parity,
++                               &rc, NULL, NULL, NULL) != 0)
++        {
++            ERR("android serial ctrl SET_LINE failed\n");
++            return errno_to_status(EIO);
++        }
++        return android_serial_status_to_ntstatus(rc);
++    }
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -867,7 +1396,7 @@ static NTSTATUS set_special_chars(int fd, const SERIAL_CHARS* sc)
+ #ifdef HAVE_ASM_TERMBITS_H
+     struct termios2 port;
+ 
+-    if (ioctl(fd, TCGETS2, &port) == -1)
++    if (serial_tcgets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCGETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -890,7 +1419,7 @@ static NTSTATUS set_special_chars(int fd, const SERIAL_CHARS* sc)
+     port.c_cc[VSTOP ] = sc->XoffChar;
+ 
+ #ifdef HAVE_ASM_TERMBITS_H
+-    if (ioctl(fd, TCSETS2, &port) == -1)
++    if (serial_tcsets2(fd, &port) == -1)
+     {
+         ERR("ioctl TCSETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+@@ -1368,6 +1897,18 @@ NTSTATUS serial_DeviceIoControl( HANDLE device, HANDLE event, PIO_APC_ROUTINE ap
+             status = STATUS_INVALID_PARAMETER;
+         break;
+     case IOCTL_SERIAL_SET_BREAK_OFF:
++        if (android_serial_ctrl_active(fd))
++        {
++            int32_t rc = 0;
++            if (android_serial_rpc(ANDROID_SCTL_OP_SET_BREAK, 0, 0, 0, &rc, NULL, NULL, NULL) != 0)
++            {
++                ERR("android serial ctrl SET_BREAK_OFF failed\n");
++                status = errno_to_status(EIO);
++            }
++            else
++                status = android_serial_status_to_ntstatus(rc);
++            break;
++        }
+ #if defined(TIOCSBRK) && defined(TIOCCBRK) /* check if available for compilation */
+ 	if (ioctl(fd, TIOCCBRK, 0) == -1)
+         {
+@@ -1380,6 +1921,18 @@ NTSTATUS serial_DeviceIoControl( HANDLE device, HANDLE event, PIO_APC_ROUTINE ap
+ #endif
+         break;
+     case IOCTL_SERIAL_SET_BREAK_ON:
++        if (android_serial_ctrl_active(fd))
++        {
++            int32_t rc = 0;
++            if (android_serial_rpc(ANDROID_SCTL_OP_SET_BREAK, 1, 0, 0, &rc, NULL, NULL, NULL) != 0)
++            {
++                ERR("android serial ctrl SET_BREAK_ON failed\n");
++                status = errno_to_status(EIO);
++            }
++            else
++                status = android_serial_status_to_ntstatus(rc);
++            break;
++        }
+ #if defined(TIOCSBRK) && defined(TIOCCBRK) /* check if available for compilation */
+ 	if (ioctl(fd, TIOCSBRK, 0) == -1)
+         {
