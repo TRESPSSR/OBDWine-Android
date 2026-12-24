@@ -36,5 +36,5 @@ For new adapters, tools, or UI ideas, use [Feature / Hardware Request](https://g
 
 ## Licensing
 
-- Contributions to Kotlin, Java, Compose UI, and C shim sources are licensed under the **MIT License** ([`LICENSE`](LICENSE)).
-- Compiled APKs bundle GPLv3 Termux:X11 (`libXlorie` / `LorieView`), so distributed APKs as a whole are licensed under **GPLv3** ([`COPYING.GPLv3`](COPYING.GPLv3)).
+- By submitting a pull request or contribution, you agree that your contribution is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** (see [`LICENSE`](LICENSE)).
+- Compiled APKs also bundle GPLv3 Termux:X11 (`libXlorie` / `LorieView`) and other open-source components documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
