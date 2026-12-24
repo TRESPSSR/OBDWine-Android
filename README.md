@@ -119,5 +119,6 @@ Bug reports, untested adapter results (working or failing), feature/hardware req
 
 ## License
 
-- Repository Kotlin, Java, Compose UI, and C shim sources are licensed under the **MIT License** ([`LICENSE`](LICENSE)).
-- Compiled APKs bundle **Termux:X11 (`libXlorie` / `LorieView`)**, licensed under **GPLv3**, so distributed APKs as a whole are licensed under the **GNU General Public License v3.0** ([`COPYING.GPLv3`](COPYING.GPLv3)). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for component notices.
+OBDWine (repository Kotlin, Java, Compose UI, C shim sources, and compiled APKs) is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version** (`GPL-3.0-or-later`; see [`LICENSE`](LICENSE)).
+
+See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for bundled component licenses and prior MIT-licensed contributor notices.

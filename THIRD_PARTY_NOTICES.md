@@ -1,10 +1,10 @@
 # Third-Party Notices & Licensing
 
-## Combined Distribution License
+## Project & Combined Distribution License
 
-The Kotlin, Java, Compose UI, and C shim source code authored for **OBDWine** in this repository is licensed under the **MIT License** (see [`LICENSE`](LICENSE)).
+The Kotlin, Java, Compose UI, and C shim source code authored for **OBDWine** in this repository, as well as compiled APK distributions (and `full` builds bundling the runtime archive), are licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**; see [`LICENSE`](LICENSE) for the full license text and source correspondence terms.
 
-Compiled APKs distribute **Termux:X11 (`libXlorie` / `LorieView`)**, which is licensed under **GNU General Public License v3.0 (GPLv3)**. In accordance with GPLv3, combined APK distributions (and `full` builds that bundle the runtime archive) are governed by **GPLv3** as a whole; see [`COPYING.GPLv3`](COPYING.GPLv3) for the full license text and source correspondence terms.
+Earlier repository snapshots and releases prior to the license switch (up through `v0.2.1` and `v0.3.0-beta.7`) were published with MIT-licensed app sources and GPLv3-governed combined APKs; those already-distributed snapshots retain their original terms.
 
 ---
 
@@ -25,3 +25,15 @@ Compiled APKs distribute **Termux:X11 (`libXlorie` / `LorieView`)**, which is li
 ## Non-Included Proprietary Software
 
 No proprietary Windows diagnostic software, firmware, label files, `.lbl`/`.clb`/`.rod` databases, drivers, or loader binaries are included in this repository or its APK releases. Users must supply their own legally obtained Windows software and hardware interfaces.
+
+## Prior MIT-Licensed Contributions
+
+French localization and the native Android interface language picker (PR #2, commits `b3450e9`–`b0ff5de`) were contributed by **VeDoxe** under the MIT License prior to the switch to GPL-3.0-or-later, and are incorporated into this GPLv3+ codebase under the following MIT terms:
+
+> Copyright (c) 2026 VeDoxe (PR #2) and OBDWine contributors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
