@@ -175,10 +175,10 @@ class KlineFastInitCoalescerTest {
 
         // tBeforeOn = 128.0 ms, tAfterOn = 129.0 ms, t0 = 128.5 ms
         val expectedT0 = ms(128) + us(500)
-        val expectedBreakOff = expectedT0 + us(24_500) // 153.0 ms
-        val expectedBreakOffDone = expectedBreakOff + ms(3) // 156.0 ms
-        val expectedEchoDrain = expectedBreakOffDone + ms(4) // 160.0 ms (> 158.5 ms)
-        val expectedTx = expectedT0 + ms(49) // 177.5 ms
+        val expectedBreakOff = expectedT0 + us(24_650) // 153.15 ms
+        val expectedBreakOffDone = expectedBreakOff + ms(3) // 156.15 ms
+        val expectedEchoDrain = expectedBreakOffDone + ms(4) // 160.15 ms (> 158.5 ms)
+        val expectedTx = expectedT0 + us(49_400) // 177.9 ms
         assertEquals(listOf(expectedBreakOff, expectedEchoDrain, expectedTx), clock.sleepTargets)
         assertEquals(listOf(expectedEchoDrain + us(500)), ops.purgeTimestamps)
         assertEquals(1, ops.writtenFrames.size)
@@ -189,9 +189,9 @@ class KlineFastInitCoalescerTest {
         assertTrue(logs[0].contains("breakOnRttUs=1000"))
         assertTrue(logs[0].contains("breakOffRttUs=3000"))
         assertTrue(logs[0].contains("purgeRttUs=500"))
-        assertTrue(logs[0].contains("tIniLUs=27500"))
-        assertTrue(logs[0].contains("tWupSubmitUs=49000"))
-        assertTrue(logs[0].contains("tWupDoneUs=49000"))
+        assertTrue(logs[0].contains("tIniLUs=27650"))
+        assertTrue(logs[0].contains("tWupSubmitUs=49400"))
+        assertTrue(logs[0].contains("tWupDoneUs=49400"))
         assertTrue(logs[0].contains("len=5"))
         assertTrue(logs[0].contains("rxPurge=true"))
 
@@ -222,7 +222,7 @@ class KlineFastInitCoalescerTest {
         // tBeforeOn = 225, tAfterOn = 231, t0 = 230
         val expectedT0 = ms(230)
         assertEquals(
-            listOf(expectedT0 + us(24_500), expectedT0 + ms(45), expectedT0 + ms(49)),
+            listOf(expectedT0 + us(24_650), expectedT0 + ms(45), expectedT0 + us(49_400)),
             clock.sleepTargets,
         )
     }
@@ -239,7 +239,7 @@ class KlineFastInitCoalescerTest {
         assertEquals(WriteOutcome.OK, coalescer.interceptWrite(byteArrayOf(0x81.toByte())).outcome)
 
         assertEquals(listOf("activity", "break_on", "break_off", "write(1)"), ops.events)
-        assertEquals(listOf(ms(75) + us(24_500), ms(75) + ms(49)), clock.sleepTargets)
+        assertEquals(listOf(ms(75) + us(24_650), ms(75) + us(49_400)), clock.sleepTargets)
     }
 
     @Test

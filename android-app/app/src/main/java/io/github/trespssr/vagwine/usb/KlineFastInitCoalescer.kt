@@ -938,11 +938,11 @@ class KlineFastInitCoalescer(
         const val CAPTURE_WINDOW_NS = 65_000_000L
         const val MIN_FAST_INIT_BREAK_NS = 10_000_000L
         const val MAX_FAST_INIT_FRAME_BYTES = 64
-        const val BREAK_OFF_OFFSET_NS = 24_500_000L
+        const val BREAK_OFF_OFFSET_NS = 24_650_000L
         const val RX_PURGE_OFFSET_NS = 30_000_000L
         const val RX_ECHO_DRAIN_AFTER_BREAK_OFF_NS = 4_000_000L
         const val RX_PURGE_MAX_OFFSET_NS = 45_000_000L
-        const val TX_OFFSET_NS = 49_000_000L
+        const val TX_OFFSET_NS = 49_400_000L
         const val SPIN_THRESHOLD_NS = 1_500_000L
         const val MAX_SHIFT_NS = 50_000_000L
         const val MIN_SHORT_BREAK_NS = 1_000_000L

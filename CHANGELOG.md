@@ -4,6 +4,12 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.6] - 2026-12-24
+
+### Fixed
+- **ISO 14230-2 K-Line Fast Init coalescer (`KlineFastInitCoalescer`, `SerialCtrlProtocol`, `FtdiPtyUsbTransport`, `NativePty`, `vagwine_pty.c`):** Added an atomic bridge-side Fast Init coalescer with a JNI `CLOCK_MONOTONIC` `TIMER_ABSTIME` deadline timer (`aarch64`/`arm` `yield`, bounded `EINTR` handling). On `10400 baud` FTDI adapters, `T_iniL` and `T_Wup` improved from `26.45–27.08 ms` / `55.11–60.73 ms` (`5.63 ms` spread) to `24.68–25.02 ms` / `49.44–49.80 ms` (`0.36 ms` spread, `34 µs` software jitter) verified at `1 MHz` on `FT232RQ`, then centered with `+0.15 ms` / `+0.40 ms` trims (`24.65 ms` break-off, `49.40 ms` TX anchored to `t0`). Preserves mid-`T_iniH` `0x00` break-echo RX purge replay (immediate `PURGE_TX`, deferred `PURGE_RX`), 5-baud Slow Init (`203.06 ms/bit` verified), short-break clamping, `>64 B` flush-then-write, fail-closed `try/finally` break/RX-purge-gate cleanup, typed `WriteOutcome` (no blind retries; timeout never locks out session), FTDI-only coalescer gating, keepalive activity refresh, and `SerialCtrlDispatcher` redundant `setParameters` dedup (never lets `FtdiSerialDriver.setParameters()` clear `BREAK=ON`).
+- **Runtime reuse & version:** Reuses `runtime-bionic-11.18-r3` (no Wine runtime re-download needed when updating from `v0.3.0-beta.5`). Added `KlineFastInitCoalescerTest` and expanded `SerialCtrlProtocolTest`; bumped `versionCode = 24` (`0.3.0-beta.6`).
+
 ## [0.3.0-beta.5] - 2026-12-23
 
 ### Fixed
