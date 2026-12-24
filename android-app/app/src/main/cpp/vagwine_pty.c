@@ -333,6 +333,8 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeSleepUntilMonotonicNs(
         return -EINVAL;
     }
 
+    (void)prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0);
+
     int eintr_count = 0;
     while ((target - now) > spin) {
         int64_t sleep_target = target - spin;

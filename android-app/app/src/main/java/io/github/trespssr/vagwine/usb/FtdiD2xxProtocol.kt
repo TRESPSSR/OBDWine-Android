@@ -60,6 +60,7 @@ object FtdiD2xxProtocol {
     const val CMD_SET_TIMEOUTS = 0x1C
 
     private val SUB_INT_ENCODE = intArrayOf(0, 3, 2, 4, 1, 5, 6, 7)
+    private val SUB_INT_DECODE = intArrayOf(0, 4, 2, 1, 3, 5, 6, 7)
 
     fun chipTypeFromBcdDevice(bcdDevice: Int): Int = when (bcdDevice and 0xFF00) {
         0x0200 -> FT_DEVICE_AM
@@ -136,6 +137,30 @@ object FtdiD2xxProtocol {
     }
 
     /**
+     * Decodes a classic FTDI AM/BM/232R baud divisor (`wValue` plus optional bit 16 from `wIndex`)
+     * back to the closest baud rate.
+     */
+    fun decodeBaudFromDivisor(divisor: Int): Int {
+        if (divisor == 0) return 3_000_000
+        if (divisor == 1) return 2_000_000
+        val intDiv = divisor and 0x3FFF
+        val subBits = (divisor ushr 14) and 0x07
+        val fracIdx = SUB_INT_DECODE[subBits]
+        val div24 = (intDiv.toLong() shl 3) or fracIdx.toLong()
+        if (div24 <= 0L) return 0
+        return ((24_000_000L + div24 / 2L) / div24).toInt()
+    }
+
+    fun encodeDataWord(bits: Int, stopBits: Int, parity: Int): Int =
+        (bits and 0xFF) or
+            ((parity and 0x07) shl 8) or
+            when (stopBits) {
+                1 -> 1 shl 11
+                2 -> 2 shl 11
+                else -> 0
+            }
+
+    /**
      * Zero-allocation variant of [stripBulkInPackets] that writes stripped payload bytes into [out]
      * (must have `out.size >= minOf(length, raw.size)`) and returns
      * `(lastModemStatus.toLong() shl 32) or (outLen.toLong() and 0xFFFFFFFFL)`.
@@ -189,8 +214,9 @@ object FtdiD2xxProtocol {
         locId: Int,
         serial: String,
         description: String,
+        manufacturer: String = "",
     ): ByteArray {
-        val buf = ByteBuffer.allocate(20 + 16 + 64).order(ByteOrder.LITTLE_ENDIAN)
+        val buf = ByteBuffer.allocate(20 + 16 + 64 + 32).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(count)
         buf.putInt(flags)
         buf.putInt(chipType)
@@ -206,6 +232,11 @@ object FtdiD2xxProtocol {
             System.arraycopy(it, 0, descBytes, 0, minOf(it.size, 63))
         }
         buf.put(descBytes)
+        val mfgBytes = ByteArray(32)
+        manufacturer.toByteArray(Charsets.US_ASCII).let {
+            System.arraycopy(it, 0, mfgBytes, 0, minOf(it.size, 31))
+        }
+        buf.put(mfgBytes)
         return buf.array()
     }
 

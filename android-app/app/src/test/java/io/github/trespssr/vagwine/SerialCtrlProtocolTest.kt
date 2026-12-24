@@ -586,7 +586,7 @@ class SerialCtrlProtocolTest {
         assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 9600)).status)
         assertEquals(beforeRetry + 1, paramCalls)
 
-        // AWAITING_FRAME with PURGE_RX: redundant 10400 keeps it armed; real DTR=false flushes standalone break + RX purge first.
+        // AWAITING_FRAME with PURGE_RX: redundant 10400 and real DTR=false both leave Fast Init armed (G9).
         assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
         order.clear()
         assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1)).status)
@@ -606,10 +606,8 @@ class SerialCtrlProtocolTest {
             dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_MODEM, SerialCtrlProtocol.MODEM_DTR, 0)).status,
         )
         assertEquals(1, dtrCalls)
-        assertEquals(
-            listOf("begin_rx_gate", "break_on", "break_off", "complete_rx_purge", "end_rx_gate", "dtr(false)"),
-            order,
-        )
-        assertTrue(coalescer.isIdle())
+        assertEquals(listOf("dtr(false)"), order)
+        assertNotNull(coalescer.nextTimerDeadlineNs())
+        assertFalse(coalescer.isIdle())
     }
 }

@@ -514,6 +514,22 @@ class FtdiPtyUsbTransport {
             }
         }
 
+        override fun drainPendingTx(maxBytes: Int): ByteArray {
+            if (maxBytes <= 0 || !isAttached()) return ByteArray(0)
+            val acc = ByteArray(maxBytes)
+            var total = 0
+            while (total < maxBytes && isAttached()) {
+                val remaining = maxBytes - total
+                val tmp = ByteArray(remaining)
+                val n = NativePty.pollRead(pty.masterFd, tmp, 0)
+                if (n <= 0) break
+                val copyLen = n.coerceAtMost(remaining)
+                System.arraycopy(tmp, 0, acc, total, copyLen)
+                total += copyLen
+            }
+            return if (total == maxBytes) acc else acc.copyOf(total)
+        }
+
         override fun writeFrame(packet: ByteArray): WriteAttemptResult {
             if (!isAttached()) {
                 return WriteAttemptResult(WriteOutcome.ABORTED, "USB serial device detached")
@@ -546,7 +562,7 @@ class FtdiPtyUsbTransport {
     }
 
     private fun boostBridgeThreadPriority() {
-        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         runCatching { NativePty.setTimerSlackNs(1L) }
     }
 
@@ -659,6 +675,7 @@ class FtdiPtyUsbTransport {
                                 onLog("FTDI IN dropped $n stale byte(s) after RX purge")
                             }
                         } else {
+                            coalescer?.onRxObserved()
                             val errCode = writeErrCode
                             if (errCode != null) {
                                 if (errCode < 0) {
@@ -719,7 +736,7 @@ class FtdiPtyUsbTransport {
                             when (result.outcome) {
                                 WriteOutcome.OK -> {
                                     if (usbDebug) {
-                                        onLog(HidBrokerProtocol.formatHexDump("FTDI OUT", packet))
+                                        onLog(HidBrokerProtocol.formatHexDump("FTDI OUT", result.sentPacket ?: packet))
                                     }
                                 }
                                 WriteOutcome.TIMEOUT,

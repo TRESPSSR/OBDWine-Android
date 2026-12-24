@@ -20,12 +20,14 @@ class KlineFastInitCoalescerTest {
 
     private class FakeClock(var now: Long = 100_000_000L) : MonotonicClock {
         val sleepTargets = mutableListOf<Long>()
+        val sleepSpinThresholds = mutableListOf<Long>()
         val sleepResults = ArrayDeque<Int>()
 
         override fun nowNs(): Long = now
 
         override fun sleepUntilNs(targetNs: Long, spinThresholdNs: Long): Int {
             sleepTargets += targetNs
+            sleepSpinThresholds += spinThresholdNs
             val forced = sleepResults.removeFirstOrNull()
             if (forced != null) {
                 return forced
@@ -50,6 +52,8 @@ class KlineFastInitCoalescerTest {
         val purgeTimestamps = mutableListOf<Long>()
         val writtenFrames = mutableListOf<Pair<Long, ByteArray>>()
         val ptyFlushes = mutableListOf<Pair<Boolean, Boolean>>()
+        val pendingTxChunks = ArrayDeque<ByteArray>()
+        val drainCalls = mutableListOf<Pair<Long, Int>>()
 
         var breakOnRttNs = 0L
         var breakOffRttNs = 0L
@@ -105,6 +109,26 @@ class KlineFastInitCoalescerTest {
             events += "flush_pty($flushTx,$flushRx)"
         }
 
+        override fun drainPendingTx(maxBytes: Int): ByteArray {
+            drainCalls += clock.now to maxBytes
+            if (maxBytes <= 0 || pendingTxChunks.isEmpty()) return ByteArray(0)
+            val acc = ByteArray(maxBytes)
+            var total = 0
+            while (total < maxBytes && pendingTxChunks.isNotEmpty()) {
+                val head = pendingTxChunks.removeFirst()
+                val remaining = maxBytes - total
+                if (head.size <= remaining) {
+                    System.arraycopy(head, 0, acc, total, head.size)
+                    total += head.size
+                } else {
+                    System.arraycopy(head, 0, acc, total, remaining)
+                    pendingTxChunks.addFirst(head.copyOfRange(remaining, head.size))
+                    total += remaining
+                }
+            }
+            return if (total == maxBytes) acc else acc.copyOf(total)
+        }
+
         override fun writeFrame(packet: ByteArray): WriteAttemptResult {
             assertFalse("rxPurgeInFlight must be cleared before writeFrame", rxPurgeInFlight)
             writtenFrames += clock.now to packet.copyOf()
@@ -117,7 +141,7 @@ class KlineFastInitCoalescerTest {
     fun `fast init with purge rx enforces ordering t0 anchor echo drain and single non-debug timing log`() {
         val clock = FakeClock(ms(100))
         val ops = FakeCoalescerOps(clock).apply {
-            breakOnRttNs = ms(1) // half RTT = 0.5 ms -> t0 = tAfterOn - 0.5 ms
+            breakOnRttNs = ms(1) // t0 = tBeforeOn (no half-RTT shift)
             breakOffRttNs = ms(3) // stall pushes tEchoDrain to tBreakOffDone + 4 ms
             purgeRttNs = us(500)
         }
@@ -173,26 +197,31 @@ class KlineFastInitCoalescerTest {
             ops.events,
         )
 
-        // tBeforeOn = 128.0 ms, tAfterOn = 129.0 ms, t0 = 128.5 ms
-        val expectedT0 = ms(128) + us(500)
-        val expectedBreakOff = expectedT0 + us(24_650) // 153.15 ms
-        val expectedBreakOffDone = expectedBreakOff + ms(3) // 156.15 ms
-        val expectedEchoDrain = expectedBreakOffDone + ms(4) // 160.15 ms (> 158.5 ms)
-        val expectedTx = expectedT0 + us(49_400) // 177.9 ms
-        assertEquals(listOf(expectedBreakOff, expectedEchoDrain, expectedTx), clock.sleepTargets)
+        // tBeforeOn = 128.0 ms, tAfterOn = 129.0 ms, t0 = tBeforeOn = 128.0 ms
+        val expectedT0 = ms(128)
+        val expectedBreakOff = expectedT0 + us(24_950) // 152.95 ms
+        val expectedBreakOffDone = expectedBreakOff + ms(3) // 155.95 ms
+        val expectedEchoDrain = expectedBreakOffDone + ms(4) // 159.95 ms (> 158.0 ms)
+        val expectedDrain = expectedT0 + ms(45) // 173.0 ms
+        val expectedTx = expectedT0 + us(49_680) // 177.68 ms
+        assertEquals(listOf(expectedBreakOff, expectedEchoDrain, expectedDrain, expectedTx), clock.sleepTargets)
+        assertTrue(clock.sleepSpinThresholds.all { it == us(3_500) })
+        assertEquals(listOf(expectedDrain to 59), ops.drainCalls)
         assertEquals(listOf(expectedEchoDrain + us(500)), ops.purgeTimestamps)
         assertEquals(1, ops.writtenFrames.size)
         assertEquals(expectedTx, ops.writtenFrames[0].first)
         assertArrayEquals(frame, ops.writtenFrames[0].second)
+        assertArrayEquals(frame, res.sentPacket)
 
         assertEquals(1, logs.size)
         assertTrue(logs[0].contains("breakOnRttUs=1000"))
         assertTrue(logs[0].contains("breakOffRttUs=3000"))
         assertTrue(logs[0].contains("purgeRttUs=500"))
-        assertTrue(logs[0].contains("tIniLUs=27650"))
-        assertTrue(logs[0].contains("tWupSubmitUs=49400"))
-        assertTrue(logs[0].contains("tWupDoneUs=49400"))
+        assertTrue(logs[0].contains("tIniLUs=27950"))
+        assertTrue(logs[0].contains("tWupSubmitUs=49680"))
+        assertTrue(logs[0].contains("tWupDoneUs=49680"))
         assertTrue(logs[0].contains("len=5"))
+        assertTrue(logs[0].contains("drained=0"))
         assertTrue(logs[0].contains("rxPurge=true"))
 
         // Second Fast Init in non-debug mode suppresses timing log.
@@ -205,11 +234,11 @@ class KlineFastInitCoalescerTest {
     }
 
     @Test
-    fun `fast init caps breakOn half-rtt compensation at 1ms and echo drain at t0 plus 45ms`() {
+    fun `fast init anchors t0 at tBeforeOn without half-rtt shift and caps echo drain at t0 plus 45ms`() {
         val clock = FakeClock(ms(200))
         val ops = FakeCoalescerOps(clock).apply {
-            breakOnRttNs = ms(6) // half = 3 ms, capped to 1 ms
-            breakOffRttNs = ms(20) // tBreakOffDone = t0 + 44.5 ms -> +4 ms capped to t0 + 45 ms
+            breakOnRttNs = ms(6)
+            breakOffRttNs = ms(20) // tBreakOffDone = t0 + 44.95 ms -> +4 ms capped to t0 + 45 ms
         }
         val coalescer = KlineFastInitCoalescer(ops = ops, clock = clock, usbDebug = true)
 
@@ -219,12 +248,13 @@ class KlineFastInitCoalescerTest {
         coalescer.onPurge(purgeWrite = false, purgeRead = true, applyImmediatePurge = { _, _ -> })
         assertEquals(WriteOutcome.OK, coalescer.interceptWrite(byteArrayOf(0x01, 0x02)).outcome)
 
-        // tBeforeOn = 225, tAfterOn = 231, t0 = 230
-        val expectedT0 = ms(230)
+        // tBeforeOn = 225, tAfterOn = 231, t0 = tBeforeOn = 225
+        val expectedT0 = ms(225)
         assertEquals(
-            listOf(expectedT0 + us(24_650), expectedT0 + ms(45), expectedT0 + us(49_400)),
+            listOf(expectedT0 + us(24_950), expectedT0 + ms(45), expectedT0 + ms(45), expectedT0 + us(49_680)),
             clock.sleepTargets,
         )
+        assertTrue(clock.sleepSpinThresholds.all { it == us(3_500) })
     }
 
     @Test
@@ -236,10 +266,13 @@ class KlineFastInitCoalescerTest {
         assertTrue(coalescer.onBreak(true, 10_400))
         clock.advanceNs(ms(25))
         assertTrue(coalescer.onBreak(false, 10_400))
-        assertEquals(WriteOutcome.OK, coalescer.interceptWrite(byteArrayOf(0x81.toByte())).outcome)
+        val res = coalescer.interceptWrite(byteArrayOf(0x81.toByte()))
+        assertEquals(WriteOutcome.OK, res.outcome)
+        assertArrayEquals(byteArrayOf(0x81.toByte()), res.sentPacket)
 
         assertEquals(listOf("activity", "break_on", "break_off", "write(1)"), ops.events)
-        assertEquals(listOf(ms(75) + us(24_650), ms(75) + us(49_400)), clock.sleepTargets)
+        assertEquals(listOf(ms(75) + us(24_950), ms(75) + ms(45), ms(75) + us(49_680)), clock.sleepTargets)
+        assertEquals(listOf(ms(75) + ms(45) to 63), ops.drainCalls)
     }
 
     @Test
@@ -493,16 +526,21 @@ class KlineFastInitCoalescerTest {
 
     @Test
     fun `short break preserves duration and awaiting frame timeout runs standalone break with rx purge`() {
-        // Short 4 ms break uses 4 ms, not 24.5 ms.
+        // Short 4 ms break uses 4 ms, not 24.95 ms, and does not drain pending TX.
         run {
             val clock = FakeClock(ms(100))
             val ops = FakeCoalescerOps(clock)
+            ops.pendingTxChunks.addLast(byteArrayOf(0x59, 0xF1.toByte()))
             val c = KlineFastInitCoalescer(ops, clock)
             c.onBreak(true, 10_400)
             clock.advanceNs(ms(4))
             c.onBreak(false, 10_400)
-            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0xAA.toByte())).outcome)
+            val res = c.interceptWrite(byteArrayOf(0xAA.toByte()))
+            assertEquals(WriteOutcome.OK, res.outcome)
+            assertArrayEquals(byteArrayOf(0xAA.toByte()), res.sentPacket)
             assertEquals(ms(4), ops.breakEvents[1].first - ops.breakEvents[0].first)
+            assertTrue(ops.drainCalls.isEmpty())
+            assertEquals(1, ops.pendingTxChunks.size)
         }
 
         // Sub-1ms break clamps to 1 ms.
@@ -555,29 +593,30 @@ class KlineFastInitCoalescerTest {
 
     @Test
     fun `baud gating idempotent edges large frame flush and close cancel cleanly`() {
-        // Non-10400 baud & leading BREAK=OFF pass through; 10300 and 10500 coalesce.
+        // Out-of-range baud & leading BREAK=OFF pass through; 4800 and 10600 coalesce.
         run {
             val clock = FakeClock(ms(10))
             val ops = FakeCoalescerOps(clock)
             val c = KlineFastInitCoalescer(ops, clock)
 
             assertFalse(c.onBreak(false, 10_400))
-            assertFalse(c.onBreak(true, 9_600))
-            assertFalse(c.onBreak(true, 10_299))
-            assertFalse(c.onBreak(true, 10_501))
-            assertEquals(4, ops.breakEvents.size)
+            assertFalse(c.onBreak(true, 2_400))
+            assertFalse(c.onBreak(true, 4_799))
+            assertFalse(c.onBreak(true, 10_601))
+            assertFalse(c.onBreak(true, 115_200))
+            assertEquals(5, ops.breakEvents.size)
 
-            assertTrue(c.onBreak(true, 10_300))
+            assertTrue(c.onBreak(true, 4_800))
             val firstDeadline = c.nextTimerDeadlineNs()
             clock.advanceNs(ms(5))
-            assertTrue(c.onBreak(true, 10_300)) // idempotent duplicate ON
+            assertTrue(c.onBreak(true, 4_800)) // idempotent duplicate ON
             assertEquals(firstDeadline, c.nextTimerDeadlineNs())
 
             clock.advanceNs(ms(15))
-            assertTrue(c.onBreak(false, 10_300))
+            assertTrue(c.onBreak(false, 4_800))
             val awaitingDeadline = c.nextTimerDeadlineNs()
             clock.advanceNs(ms(5))
-            assertTrue(c.onBreak(false, 10_300)) // idempotent duplicate OFF
+            assertTrue(c.onBreak(false, 4_800)) // idempotent duplicate OFF
             assertEquals(awaitingDeadline, c.nextTimerDeadlineNs())
 
             // >64 B frame flushes standalone break-only first, then writes full 65 B frame.
@@ -587,16 +626,16 @@ class KlineFastInitCoalescerTest {
             assertEquals(65, ops.writtenFrames[0].second.size)
             assertArrayEquals(largeFrame, ops.writtenFrames[0].second)
 
-            // 10500 baud upper boundary also coalesces; duplicate OFF in PENDING_SHIFTED_BREAK_OFF is idempotent.
-            assertTrue(c.onBreak(true, 10_500))
+            // 10600 baud upper boundary also coalesces; duplicate OFF in PENDING_SHIFTED_BREAK_OFF is idempotent.
+            assertTrue(c.onBreak(true, 10_600))
             clock.advanceNs(ms(40))
             assertTrue(c.stepTimer())
-            assertTrue(c.onBreak(true, 10_500)) // duplicate ON in PASSTHROUGH_LONG_BREAK
+            assertTrue(c.onBreak(true, 10_600)) // duplicate ON in PASSTHROUGH_LONG_BREAK
             clock.advanceNs(ms(100))
-            assertTrue(c.onBreak(false, 10_500))
+            assertTrue(c.onBreak(false, 10_600))
             val shiftedDeadline = c.nextTimerDeadlineNs()
             clock.advanceNs(ms(5))
-            assertTrue(c.onBreak(false, 10_500)) // duplicate OFF in PENDING_SHIFTED_BREAK_OFF
+            assertTrue(c.onBreak(false, 10_600)) // duplicate OFF in PENDING_SHIFTED_BREAK_OFF
             assertEquals(shiftedDeadline, c.nextTimerDeadlineNs())
         }
 
@@ -620,6 +659,496 @@ class KlineFastInitCoalescerTest {
             assertTrue(ops.purgeTimestamps.isEmpty())
             assertEquals(WriteOutcome.ABORTED, c.interceptWrite(byteArrayOf(1)).outcome)
             assertTrue(ops.writtenFrames.isEmpty())
+        }
+    }
+
+    @Test
+    fun `9600 and 4800 baud fast init coalesce and 9600 5-baud slow init preserves multi-pulse edges`() {
+        for (baud in listOf(4_800, 9_600)) {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            assertTrue(c.onBreak(true, baud))
+            clock.advanceNs(ms(25))
+            assertTrue(c.onBreak(false, baud))
+            val frame = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
+            val res = c.interceptWrite(frame)
+            assertEquals(WriteOutcome.OK, res.outcome)
+            assertArrayEquals(frame, res.sentPacket)
+            assertEquals(
+                listOf(ms(125) + us(24_950), ms(125) + ms(45), ms(125) + us(49_680)),
+                clock.sleepTargets,
+            )
+            assertEquals(ms(125) + us(49_680), ops.writtenFrames[0].first)
+        }
+
+        // 9600 baud 5-baud Slow Init for 0xC8 (start + 0,0,0 = 800 ms LOW; 1 = 200 ms HIGH; 0,0 = 400 ms LOW; 1,1 + stop HIGH).
+        val clock = FakeClock(ms(100))
+        val ops = FakeCoalescerOps(clock)
+        val c = KlineFastInitCoalescer(ops, clock)
+
+        // Pulse 1: 800 ms LOW, promotion jitter = +2 ms (shift1 = 42 ms).
+        assertTrue(c.onBreak(true, 9_600))
+        clock.advanceNs(ms(42))
+        assertTrue(c.stepTimer())
+        clock.advanceNs(ms(758)) // 900 ms
+        assertTrue(c.onBreak(false, 9_600))
+        assertEquals(ms(942), c.nextTimerDeadlineNs())
+        clock.advanceNs(ms(42)) // 942 ms
+        assertTrue(c.stepTimer())
+
+        // HIGH gap (200 ms logical) -> Pulse 2: 400 ms LOW, promotion jitter = +1 ms (shift2 = 41 ms).
+        clock.advanceNs(ms(158)) // 1100 ms
+        assertTrue(c.onBreak(true, 9_600))
+        clock.advanceNs(ms(41)) // 1141 ms
+        assertTrue(c.stepTimer())
+        clock.advanceNs(ms(359)) // 1500 ms
+        assertTrue(c.onBreak(false, 9_600))
+        assertEquals(ms(1541), c.nextTimerDeadlineNs())
+        // Duplicate BREAK=OFF inside PENDING_SHIFTED_BREAK_OFF is absorbed.
+        clock.advanceNs(ms(5)) // 1505 ms
+        assertTrue(c.onBreak(false, 9_600))
+        assertEquals(ms(1541), c.nextTimerDeadlineNs())
+        clock.advanceNs(ms(36)) // 1541 ms
+        assertTrue(c.stepTimer())
+        // Trailing BREAK=OFF in Idle passes through unchanged.
+        assertFalse(c.onBreak(false, 9_600))
+
+        assertEquals(
+            listOf(
+                ms(142) to true,
+                ms(942) to false,
+                ms(1141) to true,
+                ms(1541) to false,
+                ms(1541) to false,
+            ),
+            ops.breakEvents,
+        )
+        assertEquals(ms(800), ops.breakEvents[1].first - ops.breakEvents[0].first)
+        assertEquals(ms(199), ops.breakEvents[2].first - ops.breakEvents[1].first)
+        assertEquals(ms(400), ops.breakEvents[3].first - ops.breakEvents[2].first)
+
+        // Overlapping BREAK=ON at 9600 during PENDING_SHIFTED_BREAK_OFF flushes BREAK=OFF first and re-arms from after OFF.
+        assertTrue(c.onBreak(true, 9_600))
+        clock.advanceNs(ms(40)) // 1581 ms
+        assertTrue(c.stepTimer())
+        clock.advanceNs(ms(160)) // 1741 ms
+        assertTrue(c.onBreak(false, 9_600)) // dueAtNs = 1781 ms
+        clock.advanceNs(ms(10)) // 1751 ms
+        assertTrue(c.onBreak(true, 9_600))
+        assertEquals(ms(1781), ops.breakEvents[6].first)
+        assertEquals(false, ops.breakEvents[6].second)
+        assertEquals(ms(1821), c.nextTimerDeadlineNs())
+    }
+
+    @Test
+    fun `pre-tx drain merges split fast init frame enforces max cap and skips short break drain`() {
+        // 1. Split TX: [0x81] + buffered [0x59, 0xF1] + [0x81, 0x4C] drained at t0 + 45 ms -> single 5-byte writeFrame.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            ops.pendingTxChunks.addLast(byteArrayOf(0x59, 0xF1.toByte()))
+            ops.pendingTxChunks.addLast(byteArrayOf(0x81.toByte(), 0x4C))
+            val logs = mutableListOf<String>()
+            val c = KlineFastInitCoalescer(ops, clock, onLog = { logs += it })
+
+            assertTrue(c.onBreak(true, 10_400))
+            clock.advanceNs(ms(25))
+            assertTrue(c.onBreak(false, 10_400))
+            val res = c.interceptWrite(byteArrayOf(0x81.toByte()))
+            val expected = byteArrayOf(0x81.toByte(), 0x59, 0xF1.toByte(), 0x81.toByte(), 0x4C)
+            assertEquals(WriteOutcome.OK, res.outcome)
+            assertEquals(listOf(ms(125) + ms(45) to 63), ops.drainCalls)
+            assertEquals(1, ops.writtenFrames.size)
+            assertEquals(ms(125) + us(49_680), ops.writtenFrames[0].first)
+            assertArrayEquals(expected, ops.writtenFrames[0].second)
+            assertArrayEquals(expected, res.sentPacket)
+            assertEquals(1, logs.size)
+            assertTrue(logs[0].contains("len=5"))
+            assertTrue(logs[0].contains("drained=4"))
+        }
+
+        // 2. Cap at maxFastInitFrameBytes (64) leaves excess bytes unread in PTY.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            ops.pendingTxChunks.addLast(ByteArray(10) { (100 + it).toByte() })
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            assertTrue(c.onBreak(true, 10_400))
+            clock.advanceNs(ms(25))
+            assertTrue(c.onBreak(false, 10_400))
+            val first = ByteArray(60) { it.toByte() }
+            val res = c.interceptWrite(first)
+            val expected = first + byteArrayOf(100, 101, 102, 103)
+            assertEquals(WriteOutcome.OK, res.outcome)
+            assertEquals(listOf(ms(125) + ms(45) to 4), ops.drainCalls)
+            assertArrayEquals(expected, ops.writtenFrames[0].second)
+            assertArrayEquals(expected, res.sentPacket)
+            assertEquals(1, ops.pendingTxChunks.size)
+            assertArrayEquals(byteArrayOf(104, 105, 106, 107, 108, 109), ops.pendingTxChunks.first())
+        }
+
+        // 3. Exact maxFastInitFrameBytes (64) skips drainPendingTx completely.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            ops.pendingTxChunks.addLast(byteArrayOf(0x7F))
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            assertTrue(c.onBreak(true, 10_400))
+            clock.advanceNs(ms(25))
+            assertTrue(c.onBreak(false, 10_400))
+            val full = ByteArray(64) { it.toByte() }
+            val res = c.interceptWrite(full)
+            assertEquals(WriteOutcome.OK, res.outcome)
+            assertTrue(ops.drainCalls.isEmpty())
+            assertArrayEquals(full, ops.writtenFrames[0].second)
+            assertArrayEquals(full, res.sentPacket)
+            assertEquals(1, ops.pendingTxChunks.size)
+        }
+    }
+
+    @Test
+    fun `t0 anchors at tBeforeOn with 1_4ms breakOnRtt and passes 3_5ms spin threshold`() {
+        val clock = FakeClock(ms(100))
+        val ops = FakeCoalescerOps(clock).apply {
+            breakOnRttNs = us(1_400)
+        }
+        val logs = mutableListOf<String>()
+        val c = KlineFastInitCoalescer(ops, clock, onLog = { logs += it })
+
+        assertTrue(c.onBreak(true, 10_400))
+        clock.advanceNs(ms(25))
+        assertTrue(c.onBreak(false, 10_400))
+        val frame = byteArrayOf(0x81.toByte())
+        val res = c.interceptWrite(frame)
+        assertEquals(WriteOutcome.OK, res.outcome)
+        assertArrayEquals(frame, res.sentPacket)
+
+        // tBeforeOn = 125.0 ms (NOT shifted by breakOnRtt/2 = 0.7 ms).
+        assertEquals(
+            listOf(ms(125) + us(24_950), ms(125) + ms(45), ms(125) + us(49_680)),
+            clock.sleepTargets,
+        )
+        assertEquals(listOf(us(3_500), us(3_500), us(3_500)), clock.sleepSpinThresholds)
+        assertEquals(ms(125) + us(49_680), ops.writtenFrames[0].first)
+        assertEquals(1, logs.size)
+        assertTrue(logs[0].contains("breakOnRttUs=1400"))
+        assertTrue(logs[0].contains("tIniLUs=24950"))
+        assertTrue(logs[0].contains("tWupSubmitUs=49680"))
+    }
+
+    @Test
+    fun `5-baud stop-bit shift preserves exact 200ms stop bit on marker write for 0x33 and 0xC8`() {
+        // 0x33 at 10400 (1-bit stop tail = 200 ms HIGH) with +2 ms promotion jitter (shift = 42 ms).
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            assertTrue(c.onBreak(true, 10_400))
+            clock.advanceNs(ms(42))
+            assertTrue(c.stepTimer()) // t_on = 142 ms, shift = 42 ms
+            clock.advanceNs(ms(1_758)) // 1900 ms (1800 ms logical LOW)
+            assertTrue(c.onBreak(false, 10_400)) // dueAtNs = 1942 ms
+            clock.advanceNs(ms(42)) // 1942 ms
+            assertTrue(c.stepTimer()) // BREAK=OFF at 1942 ms
+
+            // Host writes marker byte 0x55 at unshifted 2100 ms (200 ms after 1900 ms).
+            clock.advanceNs(ms(158)) // 2100 ms
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0x55)).outcome)
+            assertEquals(ms(2_142), ops.writtenFrames[0].first)
+            assertEquals(ms(200), ops.writtenFrames[0].first - ops.breakEvents[1].first)
+
+            // Shift is one-shot: immediate follow-up write has zero added delay.
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0x56)).outcome)
+            assertEquals(ms(2_142), ops.writtenFrames[1].first)
+        }
+
+        // 0xC8 at 9600 (3-bit tail = 600 ms HIGH) with shift1 = 40 ms, shift2 = 41 ms.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            // Pulse 1: 800 ms LOW (100..900 logical -> 140..940 wire).
+            assertTrue(c.onBreak(true, 9_600))
+            clock.advanceNs(ms(40))
+            assertTrue(c.stepTimer())
+            clock.advanceNs(ms(760)) // 900 ms
+            assertTrue(c.onBreak(false, 9_600))
+            clock.advanceNs(ms(40)) // 940 ms
+            assertTrue(c.stepTimer())
+
+            // Pulse 2: 400 ms LOW (1100..1500 logical -> 1141..1541 wire, shift2 = 41 ms).
+            clock.advanceNs(ms(160)) // 1100 ms
+            assertTrue(c.onBreak(true, 9_600))
+            clock.advanceNs(ms(41)) // 1141 ms
+            assertTrue(c.stepTimer())
+            clock.advanceNs(ms(359)) // 1500 ms
+            assertTrue(c.onBreak(false, 9_600))
+            clock.advanceNs(ms(41)) // 1541 ms
+            assertTrue(c.stepTimer())
+
+            // Host writes marker byte 0x7F at unshifted 2100 ms (600 ms after 1500 ms).
+            clock.advanceNs(ms(559)) // 2100 ms
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0x7F)).outcome)
+            assertEquals(ms(2_141), ops.writtenFrames[0].first)
+            assertEquals(ms(600), ops.writtenFrames[0].first - ops.breakEvents[3].first)
+        }
+
+        // Window expiry (>= 2000 ms) and onConfigChange clear pending shift.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+            clock.advanceNs(ms(160)) // 300 ms
+            c.onBreak(false, 10_400) // dueAtNs = 340 ms
+            clock.advanceNs(ms(40)) // 340 ms
+            c.stepTimer()
+
+            clock.advanceNs(ms(2_000)) // 2340 ms (exact window expiry)
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0x55)).outcome)
+            assertEquals(ms(2_340), ops.writtenFrames[0].first)
+
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+            clock.advanceNs(ms(160))
+            c.onBreak(false, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+            val configTime = clock.now
+            c.onConfigChange(applyParams = {})
+            clock.advanceNs(ms(100))
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0x55)).outcome)
+            assertEquals(configTime + ms(100), ops.writtenFrames[1].first)
+        }
+    }
+
+    @Test
+    fun `onRxObserved clears post-slow-init shift only after 40ms grace so ECU W4 has zero delay`() {
+        // RX within < 40 ms grace (e.g. break-off echo/glitch) preserves the shift.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(42))
+            c.stepTimer()
+            clock.advanceNs(ms(1_758)) // 1900 ms
+            c.onBreak(false, 10_400) // dueAtNs = 1942 ms
+            clock.advanceNs(ms(42)) // 1942 ms
+            c.stepTimer()
+
+            clock.advanceNs(ms(39)) // 1981 ms (dueAtNs + 39 ms)
+            c.onRxObserved()
+            clock.advanceNs(ms(119)) // 2100 ms
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0xCC.toByte())).outcome)
+            assertEquals(ms(2_142), ops.writtenFrames[0].first)
+        }
+
+        // RX at >= 40 ms grace (real ECU 0x55/KW1/KW2) clears shift -> zero added delay on W4.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(42))
+            c.stepTimer()
+            clock.advanceNs(ms(1_758)) // 1900 ms
+            c.onBreak(false, 10_400) // dueAtNs = 1942 ms
+            clock.advanceNs(ms(42)) // 1942 ms
+            c.stepTimer()
+
+            clock.advanceNs(ms(40)) // 1982 ms (dueAtNs + 40 ms)
+            c.onRxObserved()
+            clock.advanceNs(ms(118)) // 2100 ms
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0xCC.toByte())).outcome)
+            assertEquals(ms(2_100), ops.writtenFrames[0].first)
+        }
+    }
+
+    @Test
+    fun `G9 mid-break CLRDTR and post-break SETDTR complete exact 25_50ms fast init`() {
+        val clock = FakeClock(ms(100))
+        val ops = FakeCoalescerOps(clock)
+        val c = KlineFastInitCoalescer(ops, clock)
+
+        assertTrue(c.onBreak(true, 10_400))
+        clock.advanceNs(ms(10)) // 110 ms mid-break
+        c.onModemChange(applyModem = { ops.events += "dtr_off" })
+        assertTrue(ops.breakEvents.isEmpty())
+        assertEquals(ms(140), c.nextTimerDeadlineNs())
+
+        clock.advanceNs(ms(15)) // 125 ms
+        assertTrue(c.onBreak(false, 10_400))
+        clock.advanceNs(ms(2)) // 127 ms inside AwaitingFrame
+        c.onModemChange(applyModem = { ops.events += "dtr_on" })
+        assertTrue(ops.breakEvents.isEmpty())
+        assertEquals(ms(190), c.nextTimerDeadlineNs())
+
+        clock.advanceNs(ms(1)) // 128 ms
+        c.onPurge(purgeWrite = false, purgeRead = true, applyImmediatePurge = { _, _ -> })
+        val frame = byteArrayOf(0x81.toByte(), 0x33, 0xF1.toByte(), 0x81.toByte(), 0x26)
+        val res = c.interceptWrite(frame)
+        assertEquals(WriteOutcome.OK, res.outcome)
+        assertEquals(
+            listOf(
+                "activity",
+                "dtr_off",
+                "dtr_on",
+                "flush_pty(false,true)",
+                "begin_rx_gate",
+                "break_on",
+                "break_off",
+                "complete_rx_purge",
+                "end_rx_gate",
+                "write(5)",
+            ),
+            ops.events,
+        )
+        assertEquals(ms(128) to true, ops.breakEvents[0])
+        assertEquals(ms(128) + us(24_950) to false, ops.breakEvents[1])
+        assertEquals(ms(128) + us(49_680), ops.writtenFrames[0].first)
+        assertArrayEquals(frame, res.sentPacket)
+
+        // onModemChange during PendingShiftedBreakOff also applies directly without flushing break.
+        assertTrue(c.onBreak(true, 10_400))
+        clock.advanceNs(ms(40))
+        assertTrue(c.stepTimer())
+        clock.advanceNs(ms(160))
+        assertTrue(c.onBreak(false, 10_400))
+        val breakCountBefore = ops.breakEvents.size
+        c.onModemChange(applyModem = { ops.events += "rts_toggle" })
+        assertEquals(breakCountBefore, ops.breakEvents.size)
+        assertEquals("rts_toggle", ops.events.last())
+    }
+
+    @Test
+    fun `G7 12ms short break is not stretched to 25ms and does not drain pending TX`() {
+        val clock = FakeClock(ms(100))
+        val ops = FakeCoalescerOps(clock)
+        ops.pendingTxChunks.addLast(byteArrayOf(0x59, 0xF1.toByte()))
+        val c = KlineFastInitCoalescer(ops, clock)
+
+        assertTrue(c.onBreak(true, 10_400))
+        clock.advanceNs(ms(12))
+        assertTrue(c.onBreak(false, 10_400))
+        val frame = byteArrayOf(0xAA.toByte(), 0x07)
+        val res = c.interceptWrite(frame)
+        assertEquals(WriteOutcome.OK, res.outcome)
+        assertArrayEquals(frame, res.sentPacket)
+        assertEquals(ms(12), ops.breakEvents[1].first - ops.breakEvents[0].first)
+        assertTrue(ops.drainCalls.isEmpty())
+        assertEquals(1, ops.pendingTxChunks.size)
+    }
+
+    @Test
+    fun `resetForSessionBoundary clears pending shift and releases asserted break safely`() {
+        // 1. PassthroughLongBreak releases hardware break.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(40))
+            assertTrue(c.stepTimer())
+            assertEquals(1, ops.breakEvents.size)
+
+            c.resetForSessionBoundary()
+            assertTrue(c.isIdle())
+            assertNull(c.nextTimerDeadlineNs())
+            assertEquals(listOf(true, false), ops.breakEvents.map { it.second })
+        }
+
+        // 2. PendingShiftedBreakOff releases hardware break and clears shift.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+            clock.advanceNs(ms(160))
+            c.onBreak(false, 10_400)
+
+            c.resetForSessionBoundary()
+            assertTrue(c.isIdle())
+            assertNull(c.nextTimerDeadlineNs())
+            assertEquals(listOf(true, false), ops.breakEvents.map { it.second })
+        }
+
+        // 3. Idle with pending post-slow-init shift clears shift without touching hardware break.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+            clock.advanceNs(ms(160))
+            c.onBreak(false, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+            val breakCountBefore = ops.breakEvents.size
+
+            c.resetForSessionBoundary()
+            assertEquals(breakCountBefore, ops.breakEvents.size)
+            clock.advanceNs(ms(100))
+            val expectedWriteAt = clock.now
+            assertEquals(WriteOutcome.OK, c.interceptWrite(byteArrayOf(0x55)).outcome)
+            assertEquals(expectedWriteAt, ops.writtenFrames[0].first)
+        }
+
+        // 4. Exception on BREAK=OFF logs failure and still resets to Idle without throwing.
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock).apply { throwOnBreakOff = IOException("ep0 err") }
+            val logs = mutableListOf<String>()
+            val c = KlineFastInitCoalescer(ops, clock, onLog = { logs += it })
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+
+            c.resetForSessionBoundary()
+            assertTrue(c.isIdle())
+            assertEquals(1, logs.size)
+            assertTrue(logs[0].contains("ep0 err"))
+        }
+
+        // 5. DeferredBreakOn / AwaitingFrame and detached PassthroughLongBreak skip setBreak(false).
+        run {
+            val clock = FakeClock(ms(100))
+            val ops = FakeCoalescerOps(clock)
+            val c = KlineFastInitCoalescer(ops, clock)
+            c.onBreak(true, 10_400)
+            c.resetForSessionBoundary()
+            assertTrue(c.isIdle())
+            assertTrue(ops.breakEvents.isEmpty())
+
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(25))
+            c.onBreak(false, 10_400)
+            c.resetForSessionBoundary()
+            assertTrue(c.isIdle())
+            assertTrue(ops.breakEvents.isEmpty())
+
+            c.onBreak(true, 10_400)
+            clock.advanceNs(ms(40))
+            c.stepTimer()
+            ops.attached = false
+            c.resetForSessionBoundary()
+            assertTrue(c.isIdle())
+            assertEquals(listOf(true), ops.breakEvents.map { it.second })
         }
     }
 }

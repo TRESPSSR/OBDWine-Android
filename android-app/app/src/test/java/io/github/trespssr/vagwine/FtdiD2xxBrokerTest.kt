@@ -103,14 +103,48 @@ class FtdiD2xxBrokerTest {
             locId = 1002,
             serial = "RT000001",
             description = "Ross-Tech HEX-USB",
+            manufacturer = "Ross-Tech",
         )
-        assertEquals(100, info.size)
+        assertEquals(132, info.size)
         val ib = ByteBuffer.wrap(info).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(1, ib.int)
         assertEquals(0, ib.int)
         assertEquals(FtdiD2xxProtocol.FT_DEVICE_232R, ib.int)
         assertEquals(0x0403FA24, ib.int)
         assertEquals(1002, ib.int)
+        val mfgField = info.copyOfRange(100, 132)
+        val mfgText = mfgField.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.US_ASCII)
+        assertEquals("Ross-Tech", mfgText)
+        assertEquals(0.toByte(), mfgField[31])
+
+        // Default manufacturer is empty and NUL-padded; overly long names truncate at 31 bytes + NUL
+        val defaultInfo = FtdiD2xxProtocol.buildDeviceInfoPayload(
+            count = 0,
+            flags = 0,
+            chipType = FtdiD2xxProtocol.FT_DEVICE_232R,
+            vendorId = 0,
+            productId = 0,
+            locId = 0,
+            serial = "",
+            description = "",
+        )
+        assertEquals(132, defaultInfo.size)
+        assertTrue(defaultInfo.copyOfRange(100, 132).all { it == 0.toByte() })
+
+        val longMfg = "A".repeat(40)
+        val longInfo = FtdiD2xxProtocol.buildDeviceInfoPayload(
+            count = 1,
+            flags = 0,
+            chipType = FtdiD2xxProtocol.FT_DEVICE_232R,
+            vendorId = 0x0403,
+            productId = 0x6001,
+            locId = 1,
+            serial = "FT123456",
+            description = "USB Serial",
+            manufacturer = longMfg,
+        )
+        assertEquals("A".repeat(31), String(longInfo, 100, 31, Charsets.US_ASCII))
+        assertEquals(0.toByte(), longInfo[131])
 
         val frame = FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, byteArrayOf(0x12, 0x34))
         val fb = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
@@ -119,6 +153,39 @@ class FtdiD2xxBrokerTest {
         assertEquals(2, fb.int)
         val tail = ByteArray(2).also { fb.get(it) }
         assertArrayEquals(byteArrayOf(0x12, 0x34), tail)
+    }
+
+    @Test
+    fun decodesBaudFromDivisorEncodesDataWordAndChecksLatencyDefaults() {
+        assertEquals(3_000_000, FtdiD2xxProtocol.decodeBaudFromDivisor(0))
+        assertEquals(2_000_000, FtdiD2xxProtocol.decodeBaudFromDivisor(1))
+        assertEquals(9600, FtdiD2xxProtocol.decodeBaudFromDivisor(0x4138))
+        assertEquals(10399, FtdiD2xxProtocol.decodeBaudFromDivisor(0x4120))
+        assertEquals(4800, FtdiD2xxProtocol.decodeBaudFromDivisor(0x0271))
+        assertEquals(1200, FtdiD2xxProtocol.decodeBaudFromDivisor(0x09C4))
+        assertEquals(38400, FtdiD2xxProtocol.decodeBaudFromDivisor(0xC04E))
+        assertEquals(115385, FtdiD2xxProtocol.decodeBaudFromDivisor(0x001A))
+        assertEquals(0, FtdiD2xxProtocol.decodeBaudFromDivisor(0x20000))
+
+        // Verify 17-bit sub-integer inverse matches encodeBaudDivisor
+        for (baud in listOf(4800, 9600, 10400, 19200, 38400, 115200, 250000, 500000)) {
+            val (wVal, wIdx) = FtdiD2xxProtocol.encodeBaudDivisor(baud)
+            val fullDivisor = (wVal and 0xFFFF) or ((wIdx and 0x01) shl 16)
+            val decoded = FtdiD2xxProtocol.decodeBaudFromDivisor(fullDivisor)
+            assertTrue("baud=$baud decoded=$decoded", kotlin.math.abs(decoded - baud) <= baud / 100 + 2)
+        }
+
+        // Stop bits: 0 -> 1 stop bit (0), 1 -> 1.5 stop bits (1<<11), 2 -> 2 stop bits (2<<11)
+        assertEquals(0x0008, FtdiD2xxProtocol.encodeDataWord(bits = 8, stopBits = 0, parity = 0))
+        assertEquals(0x0808, FtdiD2xxProtocol.encodeDataWord(bits = 8, stopBits = 1, parity = 0))
+        assertEquals(0x1008, FtdiD2xxProtocol.encodeDataWord(bits = 8, stopBits = 2, parity = 0))
+        assertEquals(0x0208, FtdiD2xxProtocol.encodeDataWord(bits = 8, stopBits = 0, parity = 2))
+        assertEquals(0x0907, FtdiD2xxProtocol.encodeDataWord(bits = 7, stopBits = 1, parity = 1))
+        assertEquals(0x1708, FtdiD2xxProtocol.encodeDataWord(bits = 8, stopBits = 2, parity = 0x0F))
+
+        // Default latency target (1ms) clamps to 1ms on FT232R and 2ms on FT232BM
+        assertEquals(1, FtdiD2xxProtocol.clampLatencyMs(1, FtdiD2xxProtocol.FT_DEVICE_232R))
+        assertEquals(2, FtdiD2xxProtocol.clampLatencyMs(1, FtdiD2xxProtocol.FT_DEVICE_BM))
     }
 
     @Test

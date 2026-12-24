@@ -26,6 +26,7 @@ enum class WriteOutcome {
 data class WriteAttemptResult(
     val outcome: WriteOutcome,
     val errorMessage: String? = null,
+    val sentPacket: ByteArray? = null,
 )
 
 interface CoalescerHardwareOps {
@@ -36,6 +37,7 @@ interface CoalescerHardwareOps {
     fun completeRxPurge()
     fun endRxPurgeGate()
     fun flushPtyOnly(flushTx: Boolean, flushRx: Boolean)
+    fun drainPendingTx(maxBytes: Int): ByteArray = ByteArray(0)
     fun writeFrame(packet: ByteArray): WriteAttemptResult
 }
 
@@ -62,6 +64,7 @@ class KlineFastInitCoalescer(
     private val rxPurgeOffsetNs: Long = RX_PURGE_OFFSET_NS,
     private val rxEchoDrainAfterBreakOffNs: Long = RX_ECHO_DRAIN_AFTER_BREAK_OFF_NS,
     private val rxPurgeMaxOffsetNs: Long = RX_PURGE_MAX_OFFSET_NS,
+    private val txDrainOffsetNs: Long = TX_DRAIN_OFFSET_NS,
     private val txOffsetNs: Long = TX_OFFSET_NS,
     private val spinThresholdNs: Long = SPIN_THRESHOLD_NS,
     private val maxShiftNs: Long = MAX_SHIFT_NS,
@@ -74,7 +77,7 @@ class KlineFastInitCoalescer(
         data object Idle : State()
         data class DeferredBreakOn(val armedAtNs: Long) : State()
         data class PassthroughLongBreak(val armedAtNs: Long, val shiftNs: Long) : State()
-        data class PendingShiftedBreakOff(val dueAtNs: Long) : State()
+        data class PendingShiftedBreakOff(val dueAtNs: Long, val shiftNs: Long = 0L) : State()
         data class AwaitingFrame(
             val breakOffAtNs: Long,
             val observedBreakNs: Long,
@@ -85,6 +88,8 @@ class KlineFastInitCoalescer(
     private val coalescerLock = ReentrantLock()
     private val condition = coalescerLock.newCondition()
     private var state: State = State.Idle
+    private var postSlowInitDueAtNs: Long = 0L
+    private var postSlowInitShiftNs: Long = 0L
     private var closed: Boolean = false
     private var timerThread: Thread? = null
     private var fastInitLoggedOnce: Boolean = false
@@ -115,11 +120,63 @@ class KlineFastInitCoalescer(
         val threadToInterrupt = coalescerLock.withLock {
             closed = true
             state = State.Idle
+            postSlowInitDueAtNs = 0L
+            postSlowInitShiftNs = 0L
             condition.signalAll()
             timerThread
         }
         if (threadToInterrupt != null && threadToInterrupt !== Thread.currentThread()) {
             runCatching { threadToInterrupt.interrupt() }
+        }
+    }
+
+    /**
+     * Clears any pending 5-baud post-stop-bit shift once non-dropped RX bytes arrive past
+     * [POST_SLOW_INIT_RX_CLEAR_GRACE_NS], so real ECU W4 replies incur zero added delay.
+     */
+    fun onRxObserved() {
+        val now = clock.nowNs()
+        coalescerLock.withLock {
+            if (postSlowInitShiftNs > 0L &&
+                now - postSlowInitDueAtNs >= POST_SLOW_INIT_RX_CLEAR_GRACE_NS
+            ) {
+                postSlowInitDueAtNs = 0L
+                postSlowInitShiftNs = 0L
+            }
+        }
+    }
+
+    /**
+     * Resets coalescer state at a session boundary, clearing any pending 5-baud shift and
+     * releasing an asserted hardware break best-effort so K-Line cannot remain stuck LOW.
+     */
+    fun resetForSessionBoundary(logs: MutableList<String>? = null) {
+        val localLogs = logs ?: mutableListOf()
+        val ownLogs = logs == null
+        try {
+            synchronized(txSequenceLock) {
+                val prev = coalescerLock.withLock {
+                    val previous = state
+                    state = State.Idle
+                    postSlowInitDueAtNs = 0L
+                    postSlowInitShiftNs = 0L
+                    condition.signalAll()
+                    previous
+                }
+                val hadAssertedBreak =
+                    prev is State.PassthroughLongBreak || prev is State.PendingShiftedBreakOff
+                if (hadAssertedBreak && ops.isAttached()) {
+                    try {
+                        ops.setBreak(false)
+                    } catch (e: Exception) {
+                        localLogs += "K-Line session boundary BREAK=OFF failed: ${e.message}"
+                    }
+                }
+            }
+        } finally {
+            if (ownLogs && localLogs.isNotEmpty()) {
+                localLogs.forEach(onLog)
+            }
         }
     }
 
@@ -159,6 +216,9 @@ class KlineFastInitCoalescer(
                             armDeferredBreakLocked(clock.nowNs())
                             handled = true
                         } else {
+                            if (enabled) {
+                                clearPostSlowInitShiftLocked()
+                            }
                             ops.setBreak(enabled)
                             handled = false
                         }
@@ -166,6 +226,7 @@ class KlineFastInitCoalescer(
 
                     is State.DeferredBreakOn -> {
                         if (enabled) {
+                            clearPostSlowInitShiftLocked()
                             handled = true
                         } else {
                             val now = clock.nowNs()
@@ -186,13 +247,18 @@ class KlineFastInitCoalescer(
 
                     is State.PassthroughLongBreak -> {
                         if (enabled) {
+                            clearPostSlowInitShiftLocked()
                             handled = true
                         } else {
                             val now = clock.nowNs()
-                            val dueAtNs = now + cur.shiftNs.coerceIn(0L, maxShiftNs)
+                            val shiftNs = cur.shiftNs.coerceIn(0L, maxShiftNs)
+                            val dueAtNs = now + shiftNs
                             coalescerLock.withLock {
                                 if (!closed) {
-                                    state = State.PendingShiftedBreakOff(dueAtNs = dueAtNs)
+                                    state = State.PendingShiftedBreakOff(
+                                        dueAtNs = dueAtNs,
+                                        shiftNs = shiftNs,
+                                    )
                                     condition.signalAll()
                                 }
                             }
@@ -204,7 +270,8 @@ class KlineFastInitCoalescer(
                         if (!enabled) {
                             handled = true
                         } else {
-                            flushPendingBreakOffOrThrowLocked(cur.dueAtNs, localLogs)
+                            flushPendingBreakOffOrThrowLocked(cur.dueAtNs, cur.shiftNs, localLogs)
+                            clearPostSlowInitShiftLocked()
                             if (currentBaud in fastInitBaudMin..fastInitBaudMax) {
                                 // Measure the new 40 ms deadline from t_on2 (after BREAK=OFF finishes),
                                 // not dueAtNs, so the HIGH gap width is preserved.
@@ -222,6 +289,7 @@ class KlineFastInitCoalescer(
                             handled = true
                         } else {
                             setIdleUnderLeafLock()
+                            clearPostSlowInitShiftLocked()
                             val flushRes = executeBreakSequence(
                                 observedBreakNs = cur.observedBreakNs,
                                 hadRxPurge = cur.hadRxPurge,
@@ -288,7 +356,7 @@ class KlineFastInitCoalescer(
 
                     is State.PendingShiftedBreakOff -> {
                         if (purgeRead) {
-                            flushPendingBreakOffOrThrowLocked(cur.dueAtNs, localLogs)
+                            flushPendingBreakOffOrThrowLocked(cur.dueAtNs, cur.shiftNs, localLogs)
                             applyImmediatePurge(purgeWrite, true)
                         } else if (purgeWrite) {
                             applyImmediatePurge(true, false)
@@ -329,6 +397,7 @@ class KlineFastInitCoalescer(
                     return
                 }
                 val cur = coalescerLock.withLock { state }
+                clearPostSlowInitShiftLocked()
                 when (cur) {
                     is State.Idle -> applyParams()
 
@@ -362,7 +431,8 @@ class KlineFastInitCoalescer(
                     }
 
                     is State.PendingShiftedBreakOff -> {
-                        flushPendingBreakOffOrThrowLocked(cur.dueAtNs, localLogs)
+                        flushPendingBreakOffOrThrowLocked(cur.dueAtNs, cur.shiftNs, localLogs)
+                        clearPostSlowInitShiftLocked()
                         applyParams()
                     }
 
@@ -396,48 +466,19 @@ class KlineFastInitCoalescer(
         applyModem: () -> Unit,
         logs: MutableList<String>? = null,
     ) {
-        val localLogs = logs ?: mutableListOf()
-        val ownLogs = logs == null
-        try {
-            synchronized(txSequenceLock) {
-                if (isClosed()) {
-                    applyModem()
-                    return
-                }
-                val cur = coalescerLock.withLock { state }
-                when (cur) {
-                    is State.Idle,
-                    is State.PassthroughLongBreak,
-                    -> applyModem()
-
-                    is State.DeferredBreakOn -> {
-                        promoteDeferredBreakLocked(cur.armedAtNs, localLogs)
-                        applyModem()
-                    }
-
-                    is State.PendingShiftedBreakOff -> {
-                        flushPendingBreakOffOrThrowLocked(cur.dueAtNs, localLogs)
-                        applyModem()
-                    }
-
-                    is State.AwaitingFrame -> {
-                        setIdleUnderLeafLock()
-                        val flushRes = executeBreakSequence(
-                            observedBreakNs = cur.observedBreakNs,
-                            hadRxPurge = cur.hadRxPurge,
-                            packet = null,
-                            logs = localLogs,
-                        )
-                        if (flushRes.outcome == WriteOutcome.ABORTED) {
-                            throwAbortException(flushRes.errorMessage ?: "Standalone break failed")
-                        }
-                        applyModem()
-                    }
-                }
+        synchronized(txSequenceLock) {
+            if (isClosed()) {
+                applyModem()
+                return
             }
-        } finally {
-            if (ownLogs && localLogs.isNotEmpty()) {
-                localLogs.forEach(onLog)
+            val cur = coalescerLock.withLock { state }
+            when (cur) {
+                is State.Idle,
+                is State.DeferredBreakOn,
+                is State.PassthroughLongBreak,
+                is State.PendingShiftedBreakOff,
+                is State.AwaitingFrame,
+                -> applyModem()
             }
         }
     }
@@ -448,6 +489,7 @@ class KlineFastInitCoalescer(
      */
     fun interceptWrite(packet: ByteArray): WriteAttemptResult {
         if (packet.isEmpty()) return WriteAttemptResult(WriteOutcome.OK)
+        val writeArrivalNs = clock.nowNs()
         val logs = mutableListOf<String>()
         var disconnectReason: String? = null
         val result: WriteAttemptResult
@@ -457,17 +499,18 @@ class KlineFastInitCoalescer(
             }
             val cur = coalescerLock.withLock { state }
             result = when (cur) {
-                is State.Idle,
+                is State.Idle -> writeWithPostSlowInitShiftLocked(packet, writeArrivalNs)
+
                 is State.DeferredBreakOn,
                 is State.PassthroughLongBreak,
                 -> ops.writeFrame(packet)
 
                 is State.PendingShiftedBreakOff -> {
-                    val flushRes = flushPendingBreakOffLocked(cur.dueAtNs, logs)
+                    val flushRes = flushPendingBreakOffLocked(cur.dueAtNs, cur.shiftNs, logs)
                     if (flushRes.outcome != WriteOutcome.OK) {
                         flushRes
                     } else {
-                        ops.writeFrame(packet)
+                        writeWithPostSlowInitShiftLocked(packet, writeArrivalNs)
                     }
                 }
 
@@ -551,7 +594,7 @@ class KlineFastInitCoalescer(
                     }
                     if (now >= triggerAt) {
                         fired = true
-                        val flushRes = flushPendingBreakOffLocked(cur.dueAtNs, logs)
+                        val flushRes = flushPendingBreakOffLocked(cur.dueAtNs, cur.shiftNs, logs)
                         flushRes.errorMessage?.let { logs += it }
                     }
                 }
@@ -634,8 +677,44 @@ class KlineFastInitCoalescer(
         coalescerLock.withLock {
             if (!closed) {
                 state = State.DeferredBreakOn(armedAtNs = armedAtNs)
+                postSlowInitDueAtNs = 0L
+                postSlowInitShiftNs = 0L
                 condition.signalAll()
             }
+        }
+    }
+
+    private fun writeWithPostSlowInitShiftLocked(
+        packet: ByteArray,
+        writeArrivalNs: Long,
+    ): WriteAttemptResult {
+        val shiftNs = consumePostSlowInitShiftLocked(writeArrivalNs)
+        if (shiftNs > 0L && !sleepUntilSafe(writeArrivalNs + shiftNs)) {
+            return WriteAttemptResult(
+                WriteOutcome.ABORTED,
+                "Post-Slow-Init stop-bit shift sleep aborted (no frame sent)",
+            )
+        }
+        return ops.writeFrame(packet)
+    }
+
+    private fun consumePostSlowInitShiftLocked(writeArrivalNs: Long): Long =
+        coalescerLock.withLock {
+            val shift = postSlowInitShiftNs
+            if (shift <= 0L) {
+                0L
+            } else {
+                val elapsed = writeArrivalNs - postSlowInitDueAtNs
+                postSlowInitDueAtNs = 0L
+                postSlowInitShiftNs = 0L
+                if (elapsed in 0L until POST_SLOW_INIT_WINDOW_NS) shift else 0L
+            }
+        }
+
+    private fun clearPostSlowInitShiftLocked() {
+        coalescerLock.withLock {
+            postSlowInitDueAtNs = 0L
+            postSlowInitShiftNs = 0L
         }
     }
 
@@ -690,10 +769,11 @@ class KlineFastInitCoalescer(
 
     private fun flushPendingBreakOffLocked(
         dueAtNs: Long,
+        shiftNs: Long,
         logs: MutableList<String>,
     ): WriteAttemptResult {
         return try {
-            flushPendingBreakOffOrThrowLocked(dueAtNs, logs)
+            flushPendingBreakOffOrThrowLocked(dueAtNs, shiftNs, logs)
             WriteAttemptResult(WriteOutcome.OK)
         } catch (e: Exception) {
             WriteAttemptResult(
@@ -705,6 +785,7 @@ class KlineFastInitCoalescer(
 
     private fun flushPendingBreakOffOrThrowLocked(
         dueAtNs: Long,
+        shiftNs: Long,
         logs: MutableList<String>,
     ) {
         val sleptOk = sleepUntilSafe(dueAtNs)
@@ -712,17 +793,28 @@ class KlineFastInitCoalescer(
             coalescerLock.withLock {
                 if (state is State.PendingShiftedBreakOff) {
                     state = State.Idle
+                    postSlowInitDueAtNs = 0L
+                    postSlowInitShiftNs = 0L
                     condition.signalAll()
                 }
             }
             throw IllegalStateException("USB serial device detached")
         }
+        var breakOffSucceeded = false
         try {
             ops.setBreak(false)
+            breakOffSucceeded = true
         } finally {
             coalescerLock.withLock {
                 if (state is State.PendingShiftedBreakOff) {
                     state = State.Idle
+                    if (!closed && breakOffSucceeded) {
+                        postSlowInitDueAtNs = dueAtNs
+                        postSlowInitShiftNs = shiftNs.coerceIn(0L, maxShiftNs)
+                    } else {
+                        postSlowInitDueAtNs = 0L
+                        postSlowInitShiftNs = 0L
+                    }
                     condition.signalAll()
                 }
             }
@@ -758,6 +850,8 @@ class KlineFastInitCoalescer(
         var tBreakOffDone = 0L
         var tWupSubmitNs = 0L
         var tWupDoneNs = 0L
+        var effectivePacket: ByteArray? = packet
+        var drainedBytes = 0
         var writeResult = WriteAttemptResult(WriteOutcome.OK)
 
         try {
@@ -782,7 +876,7 @@ class KlineFastInitCoalescer(
                 val tAfterOn = clock.nowNs()
                 breakAsserted = true
                 breakOnRttNs = (tAfterOn - tBeforeOn).coerceAtLeast(0L)
-                t0 = tAfterOn - minOf(breakOnRttNs / 2L, MAX_HALF_RTT_COMP_NS)
+                t0 = tBeforeOn
 
                 val tBreakOff = t0 + breakDurNs
                 if (!sleepUntilSafe(tBreakOff)) {
@@ -858,6 +952,22 @@ class KlineFastInitCoalescer(
 
         if (packet != null) {
             if (isFastInitDuration) {
+                if (packet.size < maxFastInitFrameBytes) {
+                    val tDrain = minOf(t0 + txDrainOffsetNs, t0 + txOffsetNs)
+                    if (!sleepUntilSafe(tDrain)) {
+                        return WriteAttemptResult(
+                            WriteOutcome.ABORTED,
+                            "Fast-Init sleep aborted before TX drain (no frame sent)",
+                        )
+                    }
+                    val remaining = maxFastInitFrameBytes - packet.size
+                    val extra = ops.drainPendingTx(remaining)
+                    if (extra.isNotEmpty()) {
+                        val bounded = if (extra.size > remaining) extra.copyOf(remaining) else extra
+                        effectivePacket = packet + bounded
+                        drainedBytes = bounded.size
+                    }
+                }
                 val tTx = t0 + txOffsetNs
                 if (!sleepUntilSafe(tTx)) {
                     return WriteAttemptResult(
@@ -869,8 +979,9 @@ class KlineFastInitCoalescer(
             if (!isUsable()) {
                 return WriteAttemptResult(WriteOutcome.ABORTED, "Fast-Init aborted before TX frame")
             }
+            val toSend = effectivePacket ?: packet
             tWupSubmitNs = clock.nowNs()
-            writeResult = ops.writeFrame(packet)
+            writeResult = ops.writeFrame(toSend).copy(sentPacket = toSend)
             tWupDoneNs = clock.nowNs()
         }
 
@@ -882,7 +993,7 @@ class KlineFastInitCoalescer(
             val purgeUs = if (purgeRttNs >= 0L) purgeRttNs / 1000L else -1L
             logs += "Fast-Init: breakOnRttUs=${breakOnRttNs / 1000L} breakOffRttUs=${breakOffRttNs / 1000L} " +
                 "purgeRttUs=$purgeUs tIniLUs=$tIniLUs tWupSubmitUs=$tWupSubmitUs tWupDoneUs=$tWupDoneUs " +
-                "len=${packet?.size ?: 0} rxPurge=$hadRxPurge outcome=${writeResult.outcome}"
+                "len=${effectivePacket?.size ?: 0} drained=$drainedBytes rxPurge=$hadRxPurge outcome=${writeResult.outcome}"
         }
         return writeResult
     }
@@ -932,22 +1043,24 @@ class KlineFastInitCoalescer(
     private fun isUsable(): Boolean = !isClosed() && isStillActive() && ops.isAttached()
 
     companion object {
-        const val FAST_INIT_BAUD_MIN = 10_300
-        const val FAST_INIT_BAUD_MAX = 10_500
+        const val FAST_INIT_BAUD_MIN = 4_800
+        const val FAST_INIT_BAUD_MAX = 10_600
         const val DEFER_MAX_NS = 40_000_000L
         const val CAPTURE_WINDOW_NS = 65_000_000L
-        const val MIN_FAST_INIT_BREAK_NS = 10_000_000L
+        const val MIN_FAST_INIT_BREAK_NS = 15_000_000L
         const val MAX_FAST_INIT_FRAME_BYTES = 64
-        const val BREAK_OFF_OFFSET_NS = 24_650_000L
+        const val BREAK_OFF_OFFSET_NS = 24_950_000L
         const val RX_PURGE_OFFSET_NS = 30_000_000L
         const val RX_ECHO_DRAIN_AFTER_BREAK_OFF_NS = 4_000_000L
         const val RX_PURGE_MAX_OFFSET_NS = 45_000_000L
-        const val TX_OFFSET_NS = 49_400_000L
-        const val SPIN_THRESHOLD_NS = 1_500_000L
+        const val TX_DRAIN_OFFSET_NS = 45_000_000L
+        const val TX_OFFSET_NS = 49_680_000L
+        const val SPIN_THRESHOLD_NS = 3_500_000L
         const val MAX_SHIFT_NS = 50_000_000L
+        const val POST_SLOW_INIT_RX_CLEAR_GRACE_NS = 40_000_000L
+        const val POST_SLOW_INIT_WINDOW_NS = 2_000_000_000L
         const val MIN_SHORT_BREAK_NS = 1_000_000L
 
-        private const val MAX_HALF_RTT_COMP_NS = 1_000_000L
         private const val MAX_WAIT_SLICE_NS = 50_000_000L
         private const val ERR_EINTR = -4
     }
