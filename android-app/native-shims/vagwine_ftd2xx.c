@@ -1780,25 +1780,31 @@ FT_STATUS WINAPI FT_EE_ReadEx(FT_HANDLE ftHandle, PVOID pData, char *Manufacture
     DWORD vid = (info.id >> 16) & 0xFFFFu;
     DWORD pid = info.id & 0xFFFFu;
     int is_ross = (vid == 0x0403u && (pid == 0xFA20u || pid == 0xFA24u || pid == 0xFA30u));
-    const char *mfg = (info.manufacturer[0] != '\0') ? info.manufacturer : (is_ross ? "Ross-Tech" : "FTDI");
-    if (Manufacturer) copy_cstr_bounded(Manufacturer, mfg, 32);
+    char mfg_buf[32];
+    memset(mfg_buf, 0, sizeof(mfg_buf));
+    if (info.manufacturer[0] != '\0') {
+        copy_cstr_bounded(mfg_buf, info.manufacturer, sizeof(mfg_buf));
+    } else if (is_ross) {
+        memcpy(mfg_buf, "Ross-Tech", 10);
+    } else {
+        memcpy(mfg_buf, "FTDI", 5);
+    }
+    if (Manufacturer) copy_cstr_bounded(Manufacturer, mfg_buf, sizeof(mfg_buf));
     if (ManufacturerId) {
-        char mfg_id[3];
-        if (is_ross || _strnicmp(mfg, "Ross-Tech", 9) == 0) {
+        char mfg_id[16];
+        memset(mfg_id, 0, sizeof(mfg_id));
+        if (is_ross || _strnicmp(mfg_buf, "Ross-Tech", 9) == 0) {
             mfg_id[0] = 'R';
             mfg_id[1] = 'T';
-            mfg_id[2] = '\0';
         } else if (is_upper_alnum((unsigned char)info.serial[0]) &&
                    is_upper_alnum((unsigned char)info.serial[1])) {
             mfg_id[0] = info.serial[0];
             mfg_id[1] = info.serial[1];
-            mfg_id[2] = '\0';
         } else {
             mfg_id[0] = 'F';
             mfg_id[1] = 'T';
-            mfg_id[2] = '\0';
         }
-        copy_cstr_bounded(ManufacturerId, mfg_id, 16);
+        copy_cstr_bounded(ManufacturerId, mfg_id, sizeof(mfg_id));
     }
     if (Description) copy_cstr_bounded(Description, info.description, 64);
     if (SerialNumber) copy_cstr_bounded(SerialNumber, info.serial, 16);
