@@ -273,7 +273,7 @@ class KlineFastInitCoalescer(
                             flushPendingBreakOffOrThrowLocked(cur.dueAtNs, cur.shiftNs, localLogs)
                             clearPostSlowInitShiftLocked()
                             if (currentBaud in fastInitBaudMin..fastInitBaudMax) {
-                                // Measure the new 40 ms deadline from t_on2 (after BREAK=OFF finishes),
+                                // Measure the new deferMaxNs deadline from t_on2 (after BREAK=OFF finishes),
                                 // not dueAtNs, so the HIGH gap width is preserved.
                                 armDeferredBreakLocked(clock.nowNs())
                                 handled = true
@@ -1045,7 +1045,7 @@ class KlineFastInitCoalescer(
     companion object {
         const val FAST_INIT_BAUD_MIN = 4_800
         const val FAST_INIT_BAUD_MAX = 10_600
-        const val DEFER_MAX_NS = 40_000_000L
+        const val DEFER_MAX_NS = 75_000_000L
         const val CAPTURE_WINDOW_NS = 65_000_000L
         const val MIN_FAST_INIT_BREAK_NS = 15_000_000L
         const val MAX_FAST_INIT_FRAME_BYTES = 64
@@ -1056,7 +1056,7 @@ class KlineFastInitCoalescer(
         const val TX_DRAIN_OFFSET_NS = 45_000_000L
         const val TX_OFFSET_NS = 49_680_000L
         const val SPIN_THRESHOLD_NS = 3_500_000L
-        const val MAX_SHIFT_NS = 50_000_000L
+        const val MAX_SHIFT_NS = 85_000_000L
         const val POST_SLOW_INIT_RX_CLEAR_GRACE_NS = 40_000_000L
         const val POST_SLOW_INIT_WINDOW_NS = 2_000_000_000L
         const val MIN_SHORT_BREAK_NS = 1_000_000L

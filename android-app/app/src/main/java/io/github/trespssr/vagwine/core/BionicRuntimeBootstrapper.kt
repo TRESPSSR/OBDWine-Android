@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.os.StatFs
 import android.system.Os
-import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
@@ -217,10 +216,11 @@ object BionicRuntimeBootstrapper {
     fun extractShims(context: Context, wineDir: File) {
         val shimsBase = File(wineDir, "vagwine-shims")
         val stampFile = File(shimsBase, ".vagwine-shims-ver")
-        val expectedStamp = "${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}"
+        val expectedStamp = WineRuntimeUtils.currentApkAssetStamp(context)
         val rt32 = File(shimsBase, "win32/rt-usb.dll")
         val rt64 = File(shimsBase, "win64/rtus64.dll")
-        val alreadyFresh = stampFile.isFile &&
+        val alreadyFresh = expectedStamp != null &&
+            stampFile.isFile &&
             runCatching { stampFile.readText(Charsets.UTF_8).trim() == expectedStamp }.getOrDefault(false) &&
             rt32.isFile &&
             rt64.isFile
@@ -228,7 +228,11 @@ object BionicRuntimeBootstrapper {
         WineRuntimeUtils.extractShimsToDir(context, shimsBase)
         runCatching {
             shimsBase.mkdirs()
-            stampFile.writeText(expectedStamp, Charsets.UTF_8)
+            if (expectedStamp != null) {
+                stampFile.writeText(expectedStamp, Charsets.UTF_8)
+            } else if (stampFile.exists()) {
+                stampFile.delete()
+            }
         }
     }
 

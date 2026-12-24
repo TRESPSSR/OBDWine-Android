@@ -1,10 +1,12 @@
 package io.github.trespssr.vagwine
 
 import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
+import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,5 +44,37 @@ class BionicRuntimeBootstrapperTest {
         } finally {
             tmpDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `apk asset stamp distinguishes same-version reinstalls by update time and apk size`() {
+        val base = WineRuntimeUtils.buildApkAssetStamp(
+            versionCode = 24,
+            versionName = "0.3.0-beta.6",
+            apkLastUpdateTime = 1_700_000_000_000L,
+            apkFileLength = 32_000_000L,
+        )
+        val same = WineRuntimeUtils.buildApkAssetStamp(
+            versionCode = 24,
+            versionName = "0.3.0-beta.6",
+            apkLastUpdateTime = 1_700_000_000_000L,
+            apkFileLength = 32_000_000L,
+        )
+        val newTime = WineRuntimeUtils.buildApkAssetStamp(
+            versionCode = 24,
+            versionName = "0.3.0-beta.6",
+            apkLastUpdateTime = 1_700_000_001_000L,
+            apkFileLength = 32_000_000L,
+        )
+        val newSize = WineRuntimeUtils.buildApkAssetStamp(
+            versionCode = 24,
+            versionName = "0.3.0-beta.6",
+            apkLastUpdateTime = 1_700_000_000_000L,
+            apkFileLength = 32_448_941L,
+        )
+
+        assertEquals(base, same)
+        assertNotEquals(base, newTime)
+        assertNotEquals(base, newSize)
     }
 }

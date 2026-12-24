@@ -1,7 +1,10 @@
 package io.github.trespssr.vagwine.core
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.system.Os
+import io.github.trespssr.vagwine.BuildConfig
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.File
@@ -426,6 +429,39 @@ object WineRuntimeUtils {
 
         runCatching { readerThread.join(1_500L) }
         return exitCode
+    }
+
+    fun buildApkAssetStamp(
+        versionCode: Int,
+        versionName: String,
+        apkLastUpdateTime: Long,
+        apkFileLength: Long,
+    ): String = "$versionCode:$versionName:$apkLastUpdateTime:$apkFileLength"
+
+    fun currentApkAssetStamp(context: Context): String? {
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+        }.getOrNull()
+        val lastUpdate = pkgInfo?.lastUpdateTime ?: 0L
+        val apkLen = runCatching {
+            val dir = context.applicationInfo?.sourceDir
+            if (dir.isNullOrBlank()) 0L else File(dir).length()
+        }.getOrDefault(0L)
+        if (lastUpdate <= 0L && apkLen <= 0L) return null
+        return buildApkAssetStamp(
+            versionCode = BuildConfig.VERSION_CODE,
+            versionName = BuildConfig.VERSION_NAME,
+            apkLastUpdateTime = lastUpdate,
+            apkFileLength = apkLen,
+        )
     }
 
     fun extractShimsToDir(context: Context, shimsBase: File) {

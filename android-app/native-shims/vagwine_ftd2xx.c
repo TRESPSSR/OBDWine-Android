@@ -1970,14 +1970,33 @@ BOOL WINAPI FT_W32_ReadFile(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD nBufferSi
 }
 BOOL WINAPI FT_W32_WriteFile(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD nBufferSize, LPDWORD lpBytesWritten, LPOVERLAPPED lpOverlapped) {
     (void)lpOverlapped;
-    return FT_Write(ftHandle, lpBuffer, nBufferSize, lpBytesWritten) == FT_OK;
+    FtDeviceCtx *ctx = acquire_handle(ftHandle);
+    if (!ctx) {
+        if (lpBytesWritten) *lpBytesWritten = 0;
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    FT_STATUS st = FT_Write(ftHandle, lpBuffer, nBufferSize, lpBytesWritten);
+    set_w32_err(ctx, ft_status_to_win32_err(st));
+    release_handle(ctx);
+    return st == FT_OK;
 }
 BOOL WINAPI FT_W32_GetOverlappedResult(FT_HANDLE ftHandle, LPOVERLAPPED lpOverlapped, LPDWORD lpdwBytesTransferred, BOOL bWait) {
     (void)ftHandle; (void)lpOverlapped; (void)bWait;
     if (lpdwBytesTransferred) *lpdwBytesTransferred = 0;
     return FALSE;
 }
-BOOL WINAPI FT_W32_ClearCommBreak(FT_HANDLE ftHandle) { return FT_SetBreakOff(ftHandle) == FT_OK; }
+BOOL WINAPI FT_W32_ClearCommBreak(FT_HANDLE ftHandle) {
+    FtDeviceCtx *ctx = acquire_handle(ftHandle);
+    if (!ctx) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    FT_STATUS st = FT_SetBreakOff(ftHandle);
+    set_w32_err(ctx, ft_status_to_win32_err(st));
+    release_handle(ctx);
+    return st == FT_OK;
+}
 
 static BOOL check_handle_valid(FT_HANDLE ftHandle) {
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
@@ -2037,10 +2056,18 @@ BOOL WINAPI FT_W32_EscapeCommFunction(FT_HANDLE ftHandle, DWORD dwFunc) {
     return st == FT_OK;
 }
 BOOL WINAPI FT_W32_GetCommModemStatus(FT_HANDLE ftHandle, LPDWORD lpdwModemStatus) {
+    FtDeviceCtx *ctx = acquire_handle(ftHandle);
+    if (!ctx) {
+        if (lpdwModemStatus) *lpdwModemStatus = 0u;
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
     ULONG ms = 0;
-    if (FT_GetModemStatus(ftHandle, &ms) != FT_OK) return FALSE;
-    if (lpdwModemStatus) *lpdwModemStatus = ms;
-    return TRUE;
+    FT_STATUS st = FT_GetModemStatus(ftHandle, &ms);
+    if (lpdwModemStatus) *lpdwModemStatus = (st == FT_OK) ? ms : 0u;
+    set_w32_err(ctx, ft_status_to_win32_err(st));
+    release_handle(ctx);
+    return st == FT_OK;
 }
 BOOL WINAPI FT_W32_GetCommState(FT_HANDLE ftHandle, PVOID lpftDcb) {
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
@@ -2091,12 +2118,30 @@ DWORD WINAPI FT_W32_GetLastError(FT_HANDLE ftHandle) {
     return err;
 }
 BOOL WINAPI FT_W32_PurgeComm(FT_HANDLE ftHandle, DWORD dwMask) {
+    FtDeviceCtx *ctx = acquire_handle(ftHandle);
+    if (!ctx) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
     ULONG ft_mask = 0;
     if (dwMask & (0x0002u | 0x0008u)) ft_mask |= 1u; /* PURGE_RXABORT | PURGE_RXCLEAR -> FT_PURGE_RX */
     if (dwMask & (0x0001u | 0x0004u)) ft_mask |= 2u; /* PURGE_TXABORT | PURGE_TXCLEAR -> FT_PURGE_TX */
-    return FT_Purge(ftHandle, ft_mask) == FT_OK;
+    FT_STATUS st = FT_Purge(ftHandle, ft_mask);
+    set_w32_err(ctx, ft_status_to_win32_err(st));
+    release_handle(ctx);
+    return st == FT_OK;
 }
-BOOL WINAPI FT_W32_SetCommBreak(FT_HANDLE ftHandle) { return FT_SetBreakOn(ftHandle) == FT_OK; }
+BOOL WINAPI FT_W32_SetCommBreak(FT_HANDLE ftHandle) {
+    FtDeviceCtx *ctx = acquire_handle(ftHandle);
+    if (!ctx) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    FT_STATUS st = FT_SetBreakOn(ftHandle);
+    set_w32_err(ctx, ft_status_to_win32_err(st));
+    release_handle(ctx);
+    return st == FT_OK;
+}
 BOOL WINAPI FT_W32_SetCommMask(FT_HANDLE ftHandle, ULONG ulEventMask) {
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
     if (!ctx) {
@@ -2204,20 +2249,32 @@ BOOL WINAPI FT_W32_SetCommTimeouts(FT_HANDLE ftHandle, PVOID pTimeouts) {
         return FALSE;
     }
     const COMMTIMEOUTS *to = (const COMMTIMEOUTS *)pTimeouts;
-    EnterCriticalSection(&ctx->w32_cs);
-    ctx->w32_timeouts = *to;
-    ctx->w32_timeouts_set = 1;
-    LeaveCriticalSection(&ctx->w32_cs);
     ULONG rt = compute_w32_read_timeout(to, 0u, 0);
     ULONG wt = (to->WriteTotalTimeoutConstant > 0u)
         ? (ULONG)to->WriteTotalTimeoutConstant
         : ((to->WriteTotalTimeoutMultiplier > 0u) ? (ULONG)to->WriteTotalTimeoutMultiplier : 2000u);
     FT_STATUS st = FT_SetTimeouts(ftHandle, rt, wt);
+    if (st == FT_OK) {
+        EnterCriticalSection(&ctx->w32_cs);
+        ctx->w32_timeouts = *to;
+        ctx->w32_timeouts_set = 1;
+        LeaveCriticalSection(&ctx->w32_cs);
+    }
     set_w32_err(ctx, ft_status_to_win32_err(st));
     release_handle(ctx);
     return st == FT_OK;
 }
-BOOL WINAPI FT_W32_SetupComm(FT_HANDLE ftHandle, DWORD dwReadBufferSize, DWORD dwWriteBufferSize) { return FT_SetUSBParameters(ftHandle, dwReadBufferSize, dwWriteBufferSize) == FT_OK; }
+BOOL WINAPI FT_W32_SetupComm(FT_HANDLE ftHandle, DWORD dwReadBufferSize, DWORD dwWriteBufferSize) {
+    FtDeviceCtx *ctx = acquire_handle(ftHandle);
+    if (!ctx) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    FT_STATUS st = FT_SetUSBParameters(ftHandle, dwReadBufferSize, dwWriteBufferSize);
+    set_w32_err(ctx, ft_status_to_win32_err(st));
+    release_handle(ctx);
+    return st == FT_OK;
+}
 BOOL WINAPI FT_W32_WaitCommEvent(FT_HANDLE ftHandle, PULONG pulEvent, LPOVERLAPPED lpOverlapped) {
     if (pulEvent) *pulEvent = 0u;
     FtDeviceCtx *ctx = acquire_handle(ftHandle);
