@@ -158,7 +158,7 @@ class KlineFastInitCoalescerTest {
         assertTrue(coalescer.onBreak(enabled = true, currentBaud = 10_400))
         assertEquals(1, ops.activityCount)
         assertTrue(ops.breakEvents.isEmpty())
-        assertEquals(ms(140), coalescer.nextTimerDeadlineNs())
+        assertEquals(ms(175), coalescer.nextTimerDeadlineNs())
 
         clock.advanceNs(ms(25))
         assertTrue(coalescer.onBreak(enabled = false, currentBaud = 10_400))
@@ -987,7 +987,7 @@ class KlineFastInitCoalescerTest {
         clock.advanceNs(ms(10)) // 110 ms mid-break
         c.onModemChange(applyModem = { ops.events += "dtr_off" })
         assertTrue(ops.breakEvents.isEmpty())
-        assertEquals(ms(140), c.nextTimerDeadlineNs())
+        assertEquals(ms(175), c.nextTimerDeadlineNs())
 
         clock.advanceNs(ms(15)) // 125 ms
         assertTrue(c.onBreak(false, 10_400))
