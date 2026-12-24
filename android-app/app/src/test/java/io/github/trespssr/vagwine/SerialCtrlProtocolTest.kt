@@ -1,12 +1,17 @@
 package io.github.trespssr.vagwine
 
+import io.github.trespssr.vagwine.usb.CoalescerHardwareOps
 import io.github.trespssr.vagwine.usb.FtdiPtyUsbTransport
+import io.github.trespssr.vagwine.usb.KlineFastInitCoalescer
+import io.github.trespssr.vagwine.usb.MonotonicClock
 import io.github.trespssr.vagwine.usb.NativePty
 import io.github.trespssr.vagwine.usb.SerialCtrlDispatcher
 import io.github.trespssr.vagwine.usb.SerialCtrlProtocol
 import io.github.trespssr.vagwine.usb.SerialCtrlRequest
 import io.github.trespssr.vagwine.usb.SerialCtrlResponse
 import io.github.trespssr.vagwine.usb.SerialHardwareOps
+import io.github.trespssr.vagwine.usb.WriteAttemptResult
+import io.github.trespssr.vagwine.usb.WriteOutcome
 import java.io.IOException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -453,5 +458,158 @@ class SerialCtrlProtocolTest {
 
         assertEquals(-1, NativePty.setTimerSlackNs(1L))
         assertEquals(-1L, NativePty.getTimerSlackNs())
+    }
+
+    @Test
+    fun `dispatcher dedups redundant params without aborting coalescer and keeps modem calls`() {
+        var nowNs = 100_000_000L
+        val clock = object : MonotonicClock {
+            override fun nowNs(): Long = nowNs
+            override fun sleepUntilNs(targetNs: Long, spinThresholdNs: Long): Int {
+                if (targetNs > nowNs) nowNs = targetNs
+                return 0
+            }
+        }
+        val order = mutableListOf<String>()
+        var failNextParams = false
+        var paramCalls = 0
+        var rtsCalls = 0
+        var dtrCalls = 0
+
+        val hwOps = object : SerialHardwareOps {
+            override fun isAttached(): Boolean = true
+            override fun setParameters(baudRate: Int, dataBits: Int, stopBitsWin: Int, parityWin: Int) {
+                if (failNextParams) {
+                    failNextParams = false
+                    throw IOException("split param failure")
+                }
+                paramCalls++
+                order += "setParams($baudRate,$dataBits,$stopBitsWin,$parityWin)"
+            }
+            override fun setBreak(enabled: Boolean) {
+                order += if (enabled) "break_on" else "break_off"
+            }
+            override fun setDtr(enabled: Boolean) {
+                dtrCalls++
+                order += "dtr($enabled)"
+            }
+            override fun setRts(enabled: Boolean) {
+                rtsCalls++
+                order += "rts($enabled)"
+            }
+            override fun getControlLineBits(): Int = 0
+            override fun purgeHwBuffers(purgeWrite: Boolean, purgeRead: Boolean) {
+                order += "purge($purgeWrite,$purgeRead)"
+            }
+            override fun flushPtyOnly(flushTx: Boolean, flushRx: Boolean) {
+                order += "flushPty($flushTx,$flushRx)"
+            }
+        }
+        val coalescerOps = object : CoalescerHardwareOps {
+            override fun isAttached(): Boolean = true
+            override fun onActivity() = Unit
+            override fun setBreak(enabled: Boolean) = hwOps.setBreak(enabled)
+            override fun beginRxPurgeGate() { order += "begin_rx_gate" }
+            override fun completeRxPurge() { order += "complete_rx_purge" }
+            override fun endRxPurgeGate() { order += "end_rx_gate" }
+            override fun flushPtyOnly(flushTx: Boolean, flushRx: Boolean) = hwOps.flushPtyOnly(flushTx, flushRx)
+            override fun writeFrame(packet: ByteArray): WriteAttemptResult {
+                order += "write(${packet.size})"
+                return WriteAttemptResult(WriteOutcome.OK)
+            }
+        }
+        val coalescer = KlineFastInitCoalescer(coalescerOps, clock)
+        val dispatcher = SerialCtrlDispatcher(
+            ops = hwOps,
+            usbDebug = false,
+            onLog = {},
+            coalescer = coalescer,
+            initialHwParams = SerialCtrlDispatcher.AppliedParams(
+                9600,
+                8,
+                SerialCtrlProtocol.STOPBITS_1,
+                SerialCtrlProtocol.PARITY_NONE,
+            ),
+        )
+
+        // Initial redundant 9600 skips hardware setParameters but still emits firstBaudLogged.
+        val initBaud = dispatcher.handleDeferred(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 9600))
+        assertEquals(SerialCtrlProtocol.STATUS_OK, initBaud.response.status)
+        assertNotNull(initBaud.logMessage)
+        assertEquals(0, paramCalls)
+
+        // Switch to 10400 -> real hardware call.
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
+        assertEquals(1, paramCalls)
+
+        // Arm DEFERRED_BREAK_ON; redundant SET_BAUD 10400, SET_LINE 8N1, and unchanged RTS=true do NOT abort.
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1)).status)
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
+        assertEquals(
+            SerialCtrlProtocol.STATUS_OK,
+            dispatcher.handle(
+                SerialCtrlRequest(SerialCtrlProtocol.OP_SET_LINE, 8, SerialCtrlProtocol.STOPBITS_1, SerialCtrlProtocol.PARITY_NONE),
+            ).status,
+        )
+        assertEquals(
+            SerialCtrlProtocol.STATUS_OK,
+            dispatcher.handle(
+                SerialCtrlRequest(SerialCtrlProtocol.OP_SET_MODEM, SerialCtrlProtocol.MODEM_RTS, SerialCtrlProtocol.MODEM_RTS),
+            ).status,
+        )
+        assertEquals(1, paramCalls)
+        assertEquals(1, rtsCalls)
+        assertNotNull(coalescer.nextTimerDeadlineNs())
+        assertTrue(order.none { it == "break_on" })
+
+        // Real param change during DEFERRED_BREAK_ON applies setParameters BEFORE promoting break_on.
+        order.clear()
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 9600)).status)
+        assertEquals(listOf("setParams(9600,8,0,0)", "break_on"), order)
+
+        // Real param change during PASSTHROUGH_LONG_BREAK re-asserts break_on after setParameters.
+        order.clear()
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
+        assertEquals(listOf("setParams(10400,8,0,0)", "break_on"), order)
+
+        // Move through PENDING_SHIFTED_BREAK_OFF -> real param change flushes break_off before setParameters.
+        order.clear()
+        nowNs += 100_000_000L
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 0)).status)
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 9600)).status)
+        assertEquals(listOf("break_off", "setParams(9600,8,0,0)"), order)
+
+        // Failed setParameters invalidates hwParamsApplied so retrying 9600 calls setParameters again.
+        failNextParams = true
+        assertEquals(SerialCtrlProtocol.ERR_EIO, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
+        val beforeRetry = paramCalls
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 9600)).status)
+        assertEquals(beforeRetry + 1, paramCalls)
+
+        // AWAITING_FRAME with PURGE_RX: redundant 10400 keeps it armed; real DTR=false flushes standalone break + RX purge first.
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
+        order.clear()
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 1)).status)
+        nowNs += 25_000_000L
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BREAK, 0)).status)
+        assertEquals(
+            SerialCtrlProtocol.STATUS_OK,
+            dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_PURGE, SerialCtrlProtocol.PURGE_RXCLEAR)).status,
+        )
+        assertEquals(SerialCtrlProtocol.STATUS_OK, dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_BAUD, 10400)).status)
+        assertEquals(listOf("flushPty(false,true)"), order)
+        assertNotNull(coalescer.nextTimerDeadlineNs())
+
+        order.clear()
+        assertEquals(
+            SerialCtrlProtocol.STATUS_OK,
+            dispatcher.handle(SerialCtrlRequest(SerialCtrlProtocol.OP_SET_MODEM, SerialCtrlProtocol.MODEM_DTR, 0)).status,
+        )
+        assertEquals(1, dtrCalls)
+        assertEquals(
+            listOf("begin_rx_gate", "break_on", "break_off", "complete_rx_purge", "end_rx_gate", "dtr(false)"),
+            order,
+        )
+        assertTrue(coalescer.isIdle())
     }
 }

@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 class FtdiPtyUsbTransport {
     private val lifecycleLock = Any()
+    private val txSequenceLock = Any()
     private val serialControlLock = Any()
     private val ptyRxLock = Any()
     private val ctrlClientFdLock = Any()
@@ -56,6 +57,8 @@ class FtdiPtyUsbTransport {
     private var lastSyncedTermios: TermiosSnapshot? = null
     @Volatile
     private var threads: List<Thread> = emptyList()
+    @Volatile
+    private var fastInitCoalescer: KlineFastInitCoalescer? = null
     private val ctrlClientFds = CopyOnWriteArrayList<Int>()
     private val ctrlThreads = CopyOnWriteArrayList<Thread>()
     @Volatile
@@ -210,6 +213,10 @@ class FtdiPtyUsbTransport {
     private fun teardownWorkersAndUsbLocked(flushPty: Boolean) {
         attached.set(false)
         workerGen.incrementAndGet()
+        val prevCoalescer = fastInitCoalescer
+        fastInitCoalescer = null
+        // Wake and cancel the coalescer timer before joining baseThreads (which includes it).
+        prevCoalescer?.close()
         val baseThreads = threads
         threads = emptyList()
         val prevCtrlFd = ctrlServerFd
@@ -415,7 +422,7 @@ class FtdiPtyUsbTransport {
                 } finally {
                     // Flush PTY buffers AFTER USB HW purge (even if HW purge throws UnsupportedOperationException)
                     // so stale bytes pumped between Wine's tcflush and HW purge are cleared.
-                    // Lock ordering: lifecycleLock -> stateLock -> serialControlLock -> ptyRxLock.
+                    // Lock ordering: lifecycleLock -> stateLock -> txSequenceLock -> serialControlLock -> ptyRxLock.
                     if (purgeRead) {
                         synchronized(ptyRxLock) {
                             NativePty.flushPty(pty, flushTx = purgeWrite, flushRx = true)
@@ -426,6 +433,106 @@ class FtdiPtyUsbTransport {
                         NativePty.flushPty(pty, flushTx = true, flushRx = false)
                     }
                 }
+            }
+        }
+
+        override fun flushPtyOnly(flushTx: Boolean, flushRx: Boolean) {
+            if (flushRx) {
+                synchronized(ptyRxLock) {
+                    NativePty.flushPty(pty, flushTx = flushTx, flushRx = true)
+                }
+            } else if (flushTx) {
+                NativePty.flushPty(pty, flushTx = true, flushRx = false)
+            }
+        }
+    }
+
+    private fun buildCoalescerOps(
+        serialPort: UsbSerialPort,
+        pty: PtyHandle,
+    ): CoalescerHardwareOps = object : CoalescerHardwareOps {
+        override fun isAttached(): Boolean =
+            running.get() && attached.get() && port === serialPort && connection != null
+
+        override fun onActivity() {
+            lastUsbActivityMs = SystemClock.elapsedRealtime()
+        }
+
+        override fun setBreak(enabled: Boolean) {
+            synchronized(serialControlLock) {
+                check(isAttached()) { "USB serial device detached" }
+                serialPort.setBreak(enabled)
+                if (enabled) {
+                    txDirtySincePurge.set(false)
+                }
+                lastUsbActivityMs = SystemClock.elapsedRealtime()
+            }
+        }
+
+        override fun beginRxPurgeGate() {
+            synchronized(ptyRxLock) {
+                rxPurgeInFlight.set(true)
+            }
+        }
+
+        override fun completeRxPurge() {
+            var shouldFlushAndStamp = false
+            synchronized(serialControlLock) {
+                check(isAttached()) { "USB serial device detached" }
+                try {
+                    serialPort.purgeHwBuffers(false, true)
+                    lastUsbActivityMs = SystemClock.elapsedRealtime()
+                    shouldFlushAndStamp = true
+                } catch (e: UnsupportedOperationException) {
+                    shouldFlushAndStamp = true
+                    throw e
+                } finally {
+                    if (shouldFlushAndStamp) {
+                        synchronized(ptyRxLock) {
+                            NativePty.flushPty(pty, flushTx = false, flushRx = true)
+                            rxPurgeCompletedNs.set(System.nanoTime())
+                            rxPurgeInFlight.set(false)
+                        }
+                    }
+                }
+            }
+        }
+
+        override fun endRxPurgeGate() {
+            synchronized(ptyRxLock) {
+                rxPurgeInFlight.set(false)
+            }
+        }
+
+        override fun flushPtyOnly(flushTx: Boolean, flushRx: Boolean) {
+            if (flushRx) {
+                synchronized(ptyRxLock) {
+                    NativePty.flushPty(pty, flushTx = flushTx, flushRx = true)
+                }
+            } else if (flushTx) {
+                NativePty.flushPty(pty, flushTx = true, flushRx = false)
+            }
+        }
+
+        override fun writeFrame(packet: ByteArray): WriteAttemptResult {
+            if (!isAttached()) {
+                return WriteAttemptResult(WriteOutcome.ABORTED, "USB serial device detached")
+            }
+            lastUsbActivityMs = SystemClock.elapsedRealtime()
+            txDirtySincePurge.set(true)
+            return try {
+                serialPort.write(packet, 2500)
+                WriteAttemptResult(WriteOutcome.OK)
+            } catch (e: SerialTimeoutException) {
+                WriteAttemptResult(
+                    WriteOutcome.TIMEOUT,
+                    "USB serial write timeout (no retry to protect framing): ${e.message}",
+                )
+            } catch (e: Exception) {
+                WriteAttemptResult(
+                    WriteOutcome.FAILED,
+                    "USB serial write error (no retry to protect framing): ${e.message}",
+                )
             }
         }
     }
@@ -467,7 +574,7 @@ class FtdiPtyUsbTransport {
                     }
                     SerialCtrlProtocol.encodeResponseInto(result.response, respBuf)
                     val sent = NativePty.writeAll(clientFd, respBuf, 0, respBuf.size)
-                    result.logMessage?.let(onLog)
+                    result.logMessage?.let { msg -> msg.lineSequence().forEach(onLog) }
                     if (sent != respBuf.size || req == null) break
                 }
             } finally {
@@ -493,6 +600,21 @@ class FtdiPtyUsbTransport {
         txDirtySincePurge.set(false)
         rxPurgeInFlight.set(false)
         rxPurgeCompletedNs.set(System.nanoTime() - 10_000_000_000L)
+        // Gate coalescer arming to FTDI only so CH34x/CDC-ACM retain synchronous ERR_ENOTSUP on BREAK.
+        val coalescer = if (ctrlActive && isFtdiChipset) {
+            KlineFastInitCoalescer(
+                ops = buildCoalescerOps(serialPort, pty),
+                clock = NativeMonotonicClock,
+                txSequenceLock = txSequenceLock,
+                usbDebug = usbDebug,
+                isStillActive = { running.get() && attached.get() && workerGen.get() == gen && port === serialPort },
+                onLog = onLog,
+                onUnexpectedDisconnect = { reason -> onUnexpectedDisconnect?.invoke(reason) },
+            ).also { fastInitCoalescer = it }
+        } else {
+            fastInitCoalescer = null
+            null
+        }
         val usbToPty = Thread({
             boostBridgeThreadPriority()
             val buf = ByteArray(1024)
@@ -591,27 +713,42 @@ class FtdiPtyUsbTransport {
                         if (!ctrlActive) {
                             runCatching { syncTermiosIfChanged(serialPort, pty, isFtdi, usbDebug, onLog) }
                         }
-                        lastUsbActivityMs = SystemClock.elapsedRealtime()
                         val packet = buf.copyOf(n)
-                        txDirtySincePurge.set(true)
-                        try {
-                            serialPort.write(packet, 2500)
-                        } catch (e: SerialTimeoutException) {
-                            if (running.get() && attached.get() && workerGen.get() == gen) {
-                                // Never resend TX bytes from byte 0 (ECU K-Line frame safety), and never lock out on timeout.
-                                onLog("USB serial write timeout (no retry to protect framing): ${e.message}")
+                        if (coalescer != null) {
+                            val result = coalescer.interceptWrite(packet)
+                            when (result.outcome) {
+                                WriteOutcome.OK -> {
+                                    if (usbDebug) {
+                                        onLog(HidBrokerProtocol.formatHexDump("FTDI OUT", packet))
+                                    }
+                                }
+                                WriteOutcome.TIMEOUT,
+                                WriteOutcome.ABORTED,
+                                -> continue
+                                WriteOutcome.FAILED -> break
                             }
-                            continue
-                        } catch (e: Exception) {
-                            if (running.get() && attached.get() && workerGen.get() == gen) {
-                                // Never blindly resend from byte 0 on IO error (ECU K-Line frame safety).
-                                onLog("USB serial write error (no retry to protect framing): ${e.message}")
-                                onUnexpectedDisconnect?.invoke("USB serial write error: ${e.message}")
+                        } else {
+                            lastUsbActivityMs = SystemClock.elapsedRealtime()
+                            txDirtySincePurge.set(true)
+                            try {
+                                serialPort.write(packet, 2500)
+                            } catch (e: SerialTimeoutException) {
+                                if (running.get() && attached.get() && workerGen.get() == gen) {
+                                    // Never resend TX bytes from byte 0 (ECU K-Line frame safety), and never lock out on timeout.
+                                    onLog("USB serial write timeout (no retry to protect framing): ${e.message}")
+                                }
+                                continue
+                            } catch (e: Exception) {
+                                if (running.get() && attached.get() && workerGen.get() == gen) {
+                                    // Never blindly resend from byte 0 on IO error (ECU K-Line frame safety).
+                                    onLog("USB serial write error (no retry to protect framing): ${e.message}")
+                                    onUnexpectedDisconnect?.invoke("USB serial write error: ${e.message}")
+                                }
+                                break
                             }
-                            break
-                        }
-                        if (usbDebug) {
-                            onLog(HidBrokerProtocol.formatHexDump("FTDI OUT", packet))
+                            if (usbDebug) {
+                                onLog(HidBrokerProtocol.formatHexDump("FTDI OUT", packet))
+                            }
                         }
                     } else if (n < 0 && running.get() && attached.get() && workerGen.get() == gen) {
                         onLog("PTY read error errno=$n")
@@ -631,9 +768,25 @@ class FtdiPtyUsbTransport {
         }, "vagwine-ftdi-tx-$gen").apply { isDaemon = true; start() }
 
         val workerList = mutableListOf(usbToPty, ptyToUsb)
+        if (coalescer != null) {
+            workerList += coalescer.startTimerThread("vagwine-kline-timer-$gen") {
+                boostBridgeThreadPriority()
+            }
+        }
 
         if (ctrlActive) {
-            val dispatcher = SerialCtrlDispatcher(buildHardwareOps(serialPort, pty), usbDebug, onLog)
+            val dispatcher = SerialCtrlDispatcher(
+                ops = buildHardwareOps(serialPort, pty),
+                usbDebug = usbDebug,
+                onLog = onLog,
+                coalescer = coalescer,
+                initialHwParams = SerialCtrlDispatcher.AppliedParams(
+                    baudRate = 9600,
+                    dataBits = 8,
+                    stopBitsWin = SerialCtrlProtocol.STOPBITS_1,
+                    parityWin = SerialCtrlProtocol.PARITY_NONE,
+                ),
+            )
             val ctrlAccept = Thread({
                 while (running.get() && attached.get() && workerGen.get() == gen) {
                     val clientFd = NativePty.acceptUnixClient(ctrlFd, 250)

@@ -23,6 +23,18 @@ static uint64_t monotonic_ms(void) {
     return ((uint64_t)ts.tv_sec * 1000u) + ((uint64_t)ts.tv_nsec / 1000000u);
 }
 
+static int64_t monotonic_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -1;
+    int64_t sec = (int64_t)ts.tv_sec;
+    int64_t nsec = (int64_t)ts.tv_nsec;
+    if (sec < 0 || nsec < 0 || nsec >= 1000000000LL ||
+        sec > (INT64_MAX / 1000000000LL) - 1) {
+        return -1;
+    }
+    return (sec * 1000000000LL) + nsec;
+}
+
 /* Matches Linux UAPI struct termios2 / TCGETS2 without colliding with <termios.h>. */
 struct vagwine_termios2 {
     tcflag_t c_iflag;
@@ -285,6 +297,74 @@ Java_io_github_trespssr_vagwine_usb_NativePty_nativeGetTimerSlackNs(
         return -1L;
     }
     return (jlong)slack;
+}
+
+JNIEXPORT jlong JNICALL
+Java_io_github_trespssr_vagwine_usb_NativePty_nativeMonotonicNowNs(
+    JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jlong)monotonic_ns();
+}
+
+JNIEXPORT jint JNICALL
+Java_io_github_trespssr_vagwine_usb_NativePty_nativeSleepUntilMonotonicNs(
+    JNIEnv *env, jclass clazz, jlong target_ns, jlong spin_threshold_ns) {
+    (void)env;
+    (void)clazz;
+    if (target_ns <= 0) {
+        return -EINVAL;
+    }
+    int64_t spin = (int64_t)spin_threshold_ns;
+    if (spin < 0) {
+        spin = 0;
+    } else if (spin > 10000000LL) {
+        spin = 10000000LL;
+    }
+    int64_t target = (int64_t)target_ns;
+    int64_t now = monotonic_ns();
+    if (now < 0) {
+        return -EIO;
+    }
+    if (now >= target) {
+        return 0;
+    }
+    if ((target - now) > 5000000000LL) {
+        return -EINVAL;
+    }
+
+    int eintr_count = 0;
+    while ((target - now) > spin) {
+        int64_t sleep_target = target - spin;
+        struct timespec ts;
+        ts.tv_sec = (time_t)(sleep_target / 1000000000LL);
+        ts.tv_nsec = (long)(sleep_target % 1000000000LL);
+        int rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+        if (rc != 0 && rc != EINTR) {
+            return -rc;
+        }
+        now = monotonic_ns();
+        if (now < 0) {
+            return -EIO;
+        }
+        if (rc == EINTR && now < sleep_target && ++eintr_count >= 16) {
+            return -EINTR;
+        }
+    }
+
+    for (;;) {
+        now = monotonic_ns();
+        if (now < 0) {
+            return -EIO;
+        }
+        if (now >= target) {
+            break;
+        }
+#if defined(__aarch64__) || defined(__arm__)
+        __asm__ __volatile__("yield" ::: "memory");
+#endif
+    }
+    return 0;
 }
 
 JNIEXPORT jint JNICALL

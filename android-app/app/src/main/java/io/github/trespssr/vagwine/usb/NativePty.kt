@@ -1,5 +1,7 @@
 package io.github.trespssr.vagwine.usb
 
+import java.util.concurrent.locks.LockSupport
+
 data class PtyHandle(
     val masterFd: Int,
     val slaveFd: Int,
@@ -42,6 +44,54 @@ object NativePty {
             -1L
         }
     }
+
+    fun monotonicNowNs(): Long {
+        if (!nativeLoaded) return System.nanoTime()
+        return try {
+            val ns = nativeMonotonicNowNs()
+            if (ns >= 0L) ns else System.nanoTime()
+        } catch (_: UnsatisfiedLinkError) {
+            System.nanoTime()
+        }
+    }
+
+    fun sleepUntilMonotonicNs(targetNs: Long, spinThresholdNs: Long = 1_500_000L): Int {
+        if (nativeLoaded) {
+            return try {
+                nativeSleepUntilMonotonicNs(targetNs, spinThresholdNs)
+            } catch (_: UnsatisfiedLinkError) {
+                sleepUntilMonotonicNsJvm(targetNs, spinThresholdNs)
+            }
+        }
+        return sleepUntilMonotonicNsJvm(targetNs, spinThresholdNs)
+    }
+
+    private fun sleepUntilMonotonicNsJvm(targetNs: Long, spinThresholdNs: Long): Int {
+        if (targetNs <= 0L) return -22 // -EINVAL
+        val spin = spinThresholdNs.coerceIn(0L, MAX_SPIN_THRESHOLD_NS)
+        var now = System.nanoTime()
+        if (now >= targetNs) return 0
+        if (targetNs - now > MAX_SLEEP_WINDOW_NS) return -22 // -EINVAL
+        while (targetNs - now > spin) {
+            LockSupport.parkNanos(targetNs - now - spin)
+            if (Thread.currentThread().isInterrupted) {
+                return -4 // -EINTR
+            }
+            now = System.nanoTime()
+        }
+        while (true) {
+            now = System.nanoTime()
+            val rem = targetNs - now
+            if (rem <= 0L) return 0
+            if (rem > YIELD_THRESHOLD_NS) {
+                Thread.yield()
+            }
+        }
+    }
+
+    private const val MAX_SPIN_THRESHOLD_NS = 10_000_000L
+    private const val MAX_SLEEP_WINDOW_NS = 5_000_000_000L
+    private const val YIELD_THRESHOLD_NS = 200_000L
 
     fun openPty(): PtyHandle? {
         val raw = nativeOpenPty() ?: return null
@@ -108,6 +158,15 @@ object NativePty {
 
     @JvmStatic
     private external fun nativeGetTimerSlackNs(): Long
+
+    @JvmStatic
+    private external fun nativeMonotonicNowNs(): Long
+
+    @JvmStatic
+    private external fun nativeSleepUntilMonotonicNs(
+        targetNs: Long,
+        spinThresholdNs: Long,
+    ): Int
 
     @JvmStatic
     private external fun nativeOpenPty(): Array<String>?
