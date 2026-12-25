@@ -59,6 +59,8 @@ object FtdiD2xxProtocol {
     const val CMD_GET_QUEUE_STATUS = 0x1B
     const val CMD_SET_TIMEOUTS = 0x1C
 
+    const val FLAG_RX_PUMP = 0x0001
+
     private val SUB_INT_ENCODE = intArrayOf(0, 3, 2, 4, 1, 5, 6, 7)
     private val SUB_INT_DECODE = intArrayOf(0, 4, 2, 1, 3, 5, 6, 7)
 
@@ -99,6 +101,16 @@ object FtdiD2xxProtocol {
 
     fun clampLatencyMs(latencyMs: Int, chipType: Int): Int =
         if (chipType == FT_DEVICE_BM && latencyMs < 2) 2 else latencyMs.coerceIn(1, 255)
+
+    fun isModemStatusCacheFresh(
+        lastUpdatedNs: Long,
+        nowNs: Long,
+        maxAgeNs: Long = 20_000_000L,
+    ): Boolean {
+        if (lastUpdatedNs == 0L) return false
+        val age = nowNs - lastUpdatedNs
+        return age in 0L..maxAgeNs
+    }
 
     fun shouldDropAfterPurge(
         startPurgeGen: Int,

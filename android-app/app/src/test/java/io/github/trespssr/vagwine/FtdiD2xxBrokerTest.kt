@@ -498,4 +498,14 @@ class FtdiD2xxBrokerTest {
             ring.waitForEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS, timeoutMs = 20),
         )
     }
+
+    @Test
+    fun definesRxPumpFlagAndChecksModemStatusCacheFreshness() {
+        assertEquals(0x0001, FtdiD2xxProtocol.FLAG_RX_PUMP)
+        assertFalse(FtdiD2xxProtocol.isModemStatusCacheFresh(lastUpdatedNs = 0L, nowNs = 10_000_000L))
+        assertTrue(FtdiD2xxProtocol.isModemStatusCacheFresh(lastUpdatedNs = 100_000_000L, nowNs = 100_000_000L))
+        assertTrue(FtdiD2xxProtocol.isModemStatusCacheFresh(lastUpdatedNs = 100_000_000L, nowNs = 120_000_000L))
+        assertFalse(FtdiD2xxProtocol.isModemStatusCacheFresh(lastUpdatedNs = 100_000_000L, nowNs = 120_000_001L))
+        assertFalse(FtdiD2xxProtocol.isModemStatusCacheFresh(lastUpdatedNs = 100_000_000L, nowNs = 99_999_999L))
+    }
 }

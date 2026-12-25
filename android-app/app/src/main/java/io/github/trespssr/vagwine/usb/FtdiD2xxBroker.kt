@@ -108,6 +108,8 @@ class FtdiD2xxBroker(
     @Volatile
     private var lastModemStatus: Int = 0x6000
     @Volatile
+    private var lastModemStatusNs: Long = 0L
+    @Volatile
     private var lastDataWordValue: Int = 8 // 8N1
     @Volatile
     private var currentBaudRate: Int = 9600
@@ -202,6 +204,7 @@ class FtdiD2xxBroker(
         lastDataWordValue = 8
         lastDtr = null
         lastRts = null
+        lastModemStatusNs = 0L
         rxPurgeGateDepth.set(0)
         lastUsbActivityMs = SystemClock.elapsedRealtime()
         val defaultLat = FtdiD2xxProtocol.clampLatencyMs(1, chipType)
@@ -306,6 +309,7 @@ class FtdiD2xxBroker(
         openHandle.set(0)
         lastDtr = null
         lastRts = null
+        lastModemStatusNs = 0L
         readerGen.incrementAndGet()
         keepaliveGen.incrementAndGet()
         purgeGen.incrementAndGet()
@@ -359,6 +363,7 @@ class FtdiD2xxBroker(
         openHandle.set(0)
         lastDtr = null
         lastRts = null
+        lastModemStatusNs = 0L
         ring.purge()
         ring.wakeAll()
         activeClients.forEach { runCatching { it.close() } }
@@ -531,6 +536,7 @@ class FtdiD2xxBroker(
                     val modemPair = (raw[0].toInt() and 0xFF) or ((raw[1].toInt() and 0xFF) shl 8)
                     val prevModem = lastModemStatus
                     lastModemStatus = modemPair
+                    lastModemStatusNs = completedNs
                     if ((modemPair and 0xFF) != (prevModem and 0xFF)) {
                         ring.recordEvent(FtdiD2xxProtocol.FT_EVENT_MODEM_STATUS)
                     }
@@ -540,6 +546,7 @@ class FtdiD2xxBroker(
                     val outLen = packed.toInt()
                     val prevModem = lastModemStatus
                     lastModemStatus = modemPair
+                    lastModemStatusNs = completedNs
                     val modemChanged = (modemPair and 0xFF) != (prevModem and 0xFF)
                     if (outLen > 0) {
                         val dropped = ring.appendIfPurgeGenMatches(
@@ -625,6 +632,7 @@ class FtdiD2xxBroker(
             if (pRc < 2) return@synchronized (pRc to -1)
             lastUsbActivityMs = SystemClock.elapsedRealtime()
             lastModemStatus = (probeBuf[0].toInt() and 0xFF) or ((probeBuf[1].toInt() and 0xFF) shl 8)
+            lastModemStatusNs = System.nanoTime()
             val cRc = conn.controlTransfer(
                 USB_ENDPOINT_OUT_REQTYPE,
                 USB_REQ_CLEAR_FEATURE,
@@ -666,6 +674,7 @@ class FtdiD2xxBroker(
                     if (rc >= 2) {
                         lastUsbActivityMs = SystemClock.elapsedRealtime()
                         lastModemStatus = (buf[0].toInt() and 0xFF) or ((buf[1].toInt() and 0xFF) shl 8)
+                        lastModemStatusNs = System.nanoTime()
                         warnLogged = false
                     } else if (!warnLogged) {
                         warnLogged = true
@@ -817,6 +826,7 @@ class FtdiD2xxBroker(
                 writeTimeoutMs = 2000
                 lastDtr = null
                 lastRts = null
+                lastModemStatusNs = 0L
                 performRxPurgeLocked(curConn, 0)
                 val defaultLat = FtdiD2xxProtocol.clampLatencyMs(1, chipType)
                 val latRc = vendorOut(curConn, SIO_SET_LATENCY_TIMER, defaultLat, ftdiChannelIndex)
@@ -850,6 +860,7 @@ class FtdiD2xxBroker(
                         loggedIdleTimeoutSinceRx = true
                         lastDtr = null
                         lastRts = null
+                        lastModemStatusNs = 0L
                         ring.purge()
                         ring.wakeAll()
                     }
@@ -868,6 +879,7 @@ class FtdiD2xxBroker(
                         val curConn = connection ?: return@synchronized null
                         lastDtr = null
                         lastRts = null
+                        lastModemStatusNs = 0L
                         performRxPurgeLocked(curConn, 0)
                     } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
                     if (usbDebug) logSlot[0] = "D2XX RESET flags=$flags rc=$rc"
@@ -1021,6 +1033,7 @@ class FtdiD2xxBroker(
                                         val r = vendorOut(curConn, SIO_SET_MODEM_CTRL, wVal, ftdiChannelIndex)
                                         if (r >= 0) {
                                             if (op == 1) lastDtr = enabled else lastRts = enabled
+                                            lastModemStatusNs = 0L
                                         }
                                         r
                                     }
@@ -1036,6 +1049,7 @@ class FtdiD2xxBroker(
                             }
                         }
                         3 -> {
+                            lastModemStatusNs = 0L
                             val handled = if (coalescer != null) {
                                 coalescer.onBreak(enabled = enabled, currentBaud = currentBaudRate, logs = extraLogs)
                             } else {
@@ -1108,15 +1122,28 @@ class FtdiD2xxBroker(
                     FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_IO_ERROR)
                 }
             }
-            FtdiD2xxProtocol.CMD_GET_MODEM_STATUS -> synchronized(usbIoLock) {
-                val curConn = connection ?: return@synchronized FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
-                val buf = ByteArray(2)
-                val rc = curConn.controlTransfer(FTDI_IN_REQTYPE, SIO_POLL_MODEM_STATUS, 0, ftdiChannelIndex, buf, 2, 1000)
-                val ms = if (rc >= 2) {
-                    lastUsbActivityMs = SystemClock.elapsedRealtime()
-                    (buf[0].toInt() and 0xFF) or ((buf[1].toInt() and 0xFF) shl 8)
-                } else {
+            FtdiD2xxProtocol.CMD_GET_MODEM_STATUS -> {
+                if (connection == null || openHandle.get() != handle) {
+                    return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
+                }
+                val nowNs = System.nanoTime()
+                val ms = if (FtdiD2xxProtocol.isModemStatusCacheFresh(lastModemStatusNs, nowNs)) {
                     lastModemStatus
+                } else {
+                    synchronized(usbIoLock) {
+                        val curConn = connection ?: return@synchronized null
+                        val buf = ByteArray(2)
+                        val rc = curConn.controlTransfer(FTDI_IN_REQTYPE, SIO_POLL_MODEM_STATUS, 0, ftdiChannelIndex, buf, 2, 1000)
+                        if (rc >= 2) {
+                            val fresh = (buf[0].toInt() and 0xFF) or ((buf[1].toInt() and 0xFF) shl 8)
+                            lastUsbActivityMs = SystemClock.elapsedRealtime()
+                            lastModemStatus = fresh
+                            lastModemStatusNs = System.nanoTime()
+                            fresh
+                        } else {
+                            lastModemStatus
+                        }
+                    } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
                 }
                 val out = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(ms).array()
                 FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, out)
@@ -1163,13 +1190,14 @@ class FtdiD2xxBroker(
                 if (connection == null || openHandle.get() != handle) {
                     return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
                 }
+                val isPump = (flags and FtdiD2xxProtocol.FLAG_RX_PUMP) != 0
                 if (usbDebug) {
                     if (data.isNotEmpty()) {
                         logSlot[0] = HidBrokerProtocol.formatHexDump("D2XX READ", data)
-                        if (data.size < minBytes && timeoutMs > 0) {
+                        if (!isPump && data.size < minBytes && timeoutMs > 0) {
                             logSlot[1] = "D2XX READ partial timeout (got=${data.size} min=$minBytes max=$maxFetchBytes to=${timeoutMs}ms)"
                         }
-                    } else if (timeoutMs > 0) {
+                    } else if (!isPump && timeoutMs > 0) {
                         val nowNs = System.nanoTime()
                         val lastRx = lastRxObservedNs
                         val recentRx = lastRx != 0L && (nowNs - lastRx) in 0L..500_000_000L
