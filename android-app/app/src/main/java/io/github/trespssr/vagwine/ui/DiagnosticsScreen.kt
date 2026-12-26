@@ -57,6 +57,7 @@ import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.QuickFolder
 import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import io.github.trespssr.vagwine.model.BannerSeverity
+import io.github.trespssr.vagwine.model.DiagnosticPreset
 import io.github.trespssr.vagwine.model.SessionState
 import io.github.trespssr.vagwine.model.SessionStatus
 import java.io.File
@@ -68,8 +69,10 @@ import java.util.Locale
 @Composable
 fun DiagnosticsScreen(
     session: SessionState,
+    diagnosticPreset: DiagnosticPreset,
     sandboxRoot: File,
     resolveQuickFolder: (QuickFolder) -> File,
+    onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onRunProbe: () -> Unit,
     onShareLog: () -> Unit,
     onExportLog: () -> Unit,
@@ -108,6 +111,9 @@ fun DiagnosticsScreen(
         if (modeTab == 0) {
             SessionLogView(
                 session = session,
+                diagnosticPreset = diagnosticPreset,
+                isLandscape = isLandscape,
+                onSelectDiagnosticPreset = onSelectDiagnosticPreset,
                 onRunProbe = onRunProbe,
                 onShareLog = onShareLog,
                 onExportLog = onExportLog,
@@ -133,6 +139,9 @@ fun DiagnosticsScreen(
 @Composable
 private fun SessionLogView(
     session: SessionState,
+    diagnosticPreset: DiagnosticPreset,
+    isLandscape: Boolean,
+    onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onRunProbe: () -> Unit,
     onShareLog: () -> Unit,
     onExportLog: () -> Unit,
@@ -194,6 +203,43 @@ private fun SessionLogView(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(stringResource(R.string.diag_clear), maxLines = 1, softWrap = false)
+            }
+        }
+
+        Card(
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = if (isLandscape) 6.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_log_level),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    DiagnosticPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = diagnosticPreset == preset,
+                            enabled = !session.isBusy && !isOperationBusy,
+                            onClick = { onSelectDiagnosticPreset(preset) },
+                            label = { Text(stringResource(preset.labelRes()), maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+                if (!isLandscape) {
+                    Text(
+                        text = stringResource(diagnosticPreset.descriptionRes()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 

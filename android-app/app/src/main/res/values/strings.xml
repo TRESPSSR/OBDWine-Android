@@ -157,7 +157,7 @@
     <string name="settings_runtime_import">Import Wine Archive</string>
 
     <string name="settings_advanced_title">Advanced</string>
-    <string name="settings_advanced_desc">Text encoding override, log detail level, and background battery</string>
+    <string name="settings_advanced_desc">Log detail level, built-in file picker, and background battery</string>
     <string name="settings_app_language">Windows App Encoding</string>
     <string name="settings_log_level">Log Detail Level</string>
     <string name="settings_battery_title">Unrestricted Background Battery</string>
@@ -267,11 +267,13 @@
     <string name="settings_mono_desc">Optional (~43 MB download) for Windows apps requiring .NET Framework.</string>
     <string name="settings_mono_install">Install .NET Runtime</string>
     <string name="settings_mono_remove">Remove .NET Runtime</string>
+    <string name="settings_usb_cable_title">USB &amp; Cable</string>
+    <string name="settings_ftdi_guide">Keep Auto for most cables. Choose D2XX Bridge for FTDI cables using ftd2xx.dll / RT-USB.dll (OP-COM, VCDS, Vasya Diagnost). Choose COM1 Serial for standard K-Line / ELM / VCP apps (Chevrolet Explorer, KKL 409.1, FORScan, INPA).</string>
     <string name="settings_ftdi_mode_title">FTDI USB Mode</string>
     <string name="ftdi_mode_auto_label">Auto</string>
-    <string name="ftdi_mode_auto_desc">Uses D2XX for known direct interfaces and COM1 for standard USB-serial adapters.</string>
+    <string name="ftdi_mode_auto_desc">Recommended: uses D2XX automatically for VCDS, OP-COM (0403:4F50), and OpenPort, and COM1 for standard FT232R/KKL adapters (0403:6001).</string>
     <string name="ftdi_mode_com_label">COM1 Serial</string>
-    <string name="ftdi_mode_com_desc">Always exposes FTDI adapters as COM1 (1 ms latency).</string>
+    <string name="ftdi_mode_com_desc">Forces FTDI cables onto COM1 (1 ms latency). Use for KKL 409.1, Chevrolet Explorer, FORScan, INPA, or apps that ask for a COM port.</string>
     <string name="ftdi_mode_d2xx_label">D2XX Bridge</string>
-    <string name="ftdi_mode_d2xx_desc">Always exposes FTDI adapters via ftd2xx.dll / RT-USB.dll loopback.</string>
+    <string name="ftdi_mode_d2xx_desc">Forces FTDI cables through ftd2xx.dll / RT-USB.dll. Use if a VCDS, Vasya, or OP-COM cable has a generic 0403:6001 ID and needs direct USB.</string>
 </resources>

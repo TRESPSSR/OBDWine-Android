@@ -388,6 +388,71 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_reset_app_files))
                 }
 
+                HorizontalDivider()
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.settings_app_language), style = MaterialTheme.typography.bodyLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        AppLocaleMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.localeMode == mode,
+                                enabled = !session.isBusy && !isOperationBusy,
+                                onClick = { onSelectLocaleMode(mode) },
+                                label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(settings.localeMode.descriptionRes()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+            }
+        }
+
+        // USB & Cable
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_usb_cable_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.settings_ftdi_guide),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.settings_ftdi_mode_title), style = MaterialTheme.typography.bodyLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FtdiBridgeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.ftdiBridgeMode == mode,
+                                enabled = !session.isBusy && !isOperationBusy,
+                                onClick = { onSelectFtdiBridgeMode(mode) },
+                                label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(settings.ftdiBridgeMode.descriptionRes()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -524,29 +589,6 @@ fun SettingsScreen(
                     HorizontalDivider()
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.settings_app_language), style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            AppLocaleMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = settings.localeMode == mode,
-                                    onClick = { onSelectLocaleMode(mode) },
-                                    label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(settings.localeMode.descriptionRes()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    HorizontalDivider()
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.settings_log_level), style = MaterialTheme.typography.bodyLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DiagnosticPreset.entries.forEach { preset ->
@@ -559,29 +601,6 @@ fun SettingsScreen(
                         }
                         Text(
                             text = stringResource(settings.diagnosticPreset.descriptionRes()),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    HorizontalDivider()
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.settings_ftdi_mode_title), style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            FtdiBridgeMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = settings.ftdiBridgeMode == mode,
-                                    onClick = { onSelectFtdiBridgeMode(mode) },
-                                    label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(settings.ftdiBridgeMode.descriptionRes()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

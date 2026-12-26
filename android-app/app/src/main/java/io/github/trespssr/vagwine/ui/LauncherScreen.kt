@@ -58,6 +58,7 @@ import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.OemDeviceHints
 import io.github.trespssr.vagwine.core.OemFamily
 import io.github.trespssr.vagwine.core.UpdateCheckState
+import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.CableInfo
@@ -86,6 +87,7 @@ fun LauncherScreen(
     onGrantUsbPermission: () -> Unit,
     onBootstrapRuntime: () -> Unit,
     onSelectMode: (LaunchMode) -> Unit,
+    onSelectLocaleMode: (AppLocaleMode) -> Unit,
     onPickInstallerExe: () -> Unit,
     onPickLoaderExe: () -> Unit,
     onConvertTo32Bit: () -> Unit,
@@ -216,6 +218,7 @@ fun LauncherScreen(
                 onPickLoaderExe = onPickLoaderExe,
                 onConvertTo32Bit = onConvertTo32Bit,
                 onSelectMode = onSelectMode,
+                onSelectLocaleMode = onSelectLocaleMode,
                 onLaunch = onLaunch,
                 onOpenDisplay = onOpenDisplay,
                 onKill = onKill,
@@ -242,6 +245,7 @@ private fun DailyDashboardView(
     onPickLoaderExe: () -> Unit,
     onConvertTo32Bit: () -> Unit,
     onSelectMode: (LaunchMode) -> Unit,
+    onSelectLocaleMode: (AppLocaleMode) -> Unit,
     onLaunch: () -> Unit,
     onOpenDisplay: () -> Unit,
     onKill: () -> Unit,
@@ -331,11 +335,7 @@ private fun DailyDashboardView(
                 }
             }
 
-            if (missingHelper == null &&
-                !install.hasSerialHelper &&
-                !install.hasHidHelper &&
-                settings.launchMode == LaunchMode.AUTO
-            ) {
+            if (CableDetector.shouldSuggestOptionalHelper(settings.launchMode, cables, install)) {
                 Text(
                     text = stringResource(R.string.helper_optional_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -347,6 +347,27 @@ private fun DailyDashboardView(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(stringResource(R.string.step2_add_helper_optional))
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_app_language),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AppLocaleMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.localeMode == mode,
+                            enabled = !session.isBusy && !isOperationBusy,
+                            onClick = { onSelectLocaleMode(mode) },
+                            label = { Text(stringResource(mode.labelRes()), maxLines = 1, softWrap = false) },
+                        )
+                    }
                 }
             }
 

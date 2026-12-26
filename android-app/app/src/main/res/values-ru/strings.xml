@@ -157,7 +157,7 @@
     <string name="settings_runtime_import">Импортировать архив Wine</string>
 
     <string name="settings_advanced_title">Расширенные настройки</string>
-    <string name="settings_advanced_desc">Кодировка программы, уровень логов и фоновая работа</string>
+    <string name="settings_advanced_desc">Уровень логов, встроенный выбор файлов и фоновая работа</string>
     <string name="settings_app_language">Кодировка Windows-программы</string>
     <string name="settings_log_level">Уровень логов</string>
     <string name="settings_battery_title">Работа в фоне без ограничений</string>
@@ -267,11 +267,13 @@
     <string name="settings_mono_desc">Необязательно (~43 МБ) для программ Windows, которым требуется .NET Framework.</string>
     <string name="settings_mono_install">Установить .NET</string>
     <string name="settings_mono_remove">Удалить .NET</string>
+    <string name="settings_usb_cable_title">USB и кабель</string>
+    <string name="settings_ftdi_guide">Для большинства кабелей оставьте «Авто». Выберите «Мост D2XX» для программ через ftd2xx.dll / RT-USB.dll (OP-COM, VCDS, Вася Диагност). Выберите «COM1 (Serial)» для программ через COM-порт (Chevrolet Explorer, KKL 409.1, FORScan, INPA).</string>
     <string name="settings_ftdi_mode_title">Режим USB FTDI</string>
     <string name="ftdi_mode_auto_label">Авто</string>
-    <string name="ftdi_mode_auto_desc">Использует D2XX для известных прямых адаптеров и COM1 для обычных USB-UART.</string>
+    <string name="ftdi_mode_auto_desc">Рекомендуется: автоматически включает D2XX для VCDS, OP-COM (0403:4F50) и OpenPort, и COM1 для обычных кабелей FT232R/KKL (0403:6001).</string>
     <string name="ftdi_mode_com_label">COM1 (Serial)</string>
-    <string name="ftdi_mode_com_desc">Всегда подключать адаптеры FTDI как COM1 (задержка 1 мс).</string>
+    <string name="ftdi_mode_com_desc">Всегда подключать FTDI-кабель как COM1 (задержка 1 мс). Для KKL 409.1, Chevrolet Explorer, FORScan, INPA и программ с выбором COM-порта.</string>
     <string name="ftdi_mode_d2xx_label">Мост D2XX</string>
-    <string name="ftdi_mode_d2xx_desc">Всегда подключать адаптеры FTDI через ftd2xx.dll / RT-USB.dll.</string>
+    <string name="ftdi_mode_d2xx_desc">Всегда подключать FTDI-кабель через ftd2xx.dll / RT-USB.dll. Используйте, если кабель для VCDS, Васи или OP-COM определяется как обычный 0403:6001.</string>
 </resources>

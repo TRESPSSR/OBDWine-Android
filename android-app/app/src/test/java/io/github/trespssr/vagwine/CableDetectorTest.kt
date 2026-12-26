@@ -381,6 +381,59 @@ class CableDetectorTest {
         }
     }
 
+    @Test
+    fun optionalHelperSuggestionOnlyAppearsForVcdsWithoutDirectCable() {
+        val vcdsInstall = AppInstallSummary(hasPrimaryExe = true, primaryExeName = "VCDS.exe")
+        val opcomInstall = AppInstallSummary(hasPrimaryExe = true, primaryExeName = "op-com.exe")
+        val forscanInstall = AppInstallSummary(hasPrimaryExe = true, primaryExeName = "FORScan.exe")
+        val opcomCable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0x4F50,
+            productName = "OP-COM USB Interface (4F50)",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+        val ftdi6001Cable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0x6001,
+            productName = "FTDI FT232R Serial",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+        val hexV2HidCable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xFA2E,
+            productName = "USB HID Diagnostic Interface (FA2E)",
+            cableType = CableType.STM32_HID,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+        val hexFa24Cable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xFA24,
+            productName = "FTDI Serial Interface (FA24)",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.SERIAL_HELPER,
+        )
+
+        assertTrue(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, emptyList(), vcdsInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, emptyList(), opcomInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(opcomCable), opcomInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(ftdi6001Cable), forscanInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(hexV2HidCable), vcdsInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(hexFa24Cable), vcdsInstall))
+        assertFalse(
+            CableDetector.shouldSuggestOptionalHelper(
+                LaunchMode.AUTO,
+                emptyList(),
+                vcdsInstall.copy(hasSerialHelper = true),
+            ),
+        )
+    }
+
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {
         override val name: String = "fake"
         override suspend fun detectCables(): List<CableInfo> = cables

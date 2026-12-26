@@ -289,6 +289,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onGrantUsbPermission = viewModel::requestUsbPermissions,
                 onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
                 onSelectMode = viewModel::setLaunchMode,
+                onSelectLocaleMode = viewModel::setLocaleMode,
                 onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },
                 onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
                 onConvertTo32Bit = onSwitch32Bit,
@@ -347,8 +348,10 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
             )
             else -> DiagnosticsScreen(
                 session = session,
+                diagnosticPreset = settings.diagnosticPreset,
                 sandboxRoot = remember { viewModel.filesSandboxRoot() },
                 resolveQuickFolder = viewModel::resolveQuickFolder,
+                onSelectDiagnosticPreset = viewModel::setDiagnosticPreset,
                 onRunProbe = viewModel::runProbe,
                 onShareLog = viewModel::shareSessionLog,
                 onExportLog = { launchSaveLog() },

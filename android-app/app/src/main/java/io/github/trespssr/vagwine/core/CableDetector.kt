@@ -6,6 +6,7 @@ import io.github.trespssr.vagwine.model.CableType
 import io.github.trespssr.vagwine.model.FtdiBridgeMode
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.usb.UsbTransport
+import java.util.Locale
 
 data class MissingHelperSuggestion(
     val requiredMode: LaunchMode,
@@ -280,6 +281,22 @@ class CableDetector(
                 }
                 else -> null
             }
+        }
+
+        fun shouldSuggestOptionalHelper(
+            selectedMode: LaunchMode,
+            detectedCables: List<CableInfo>,
+            install: AppInstallSummary,
+        ): Boolean {
+            if (selectedMode != LaunchMode.AUTO) return false
+            if (install.hasSerialHelper || install.hasHidHelper) return false
+            if (detectMissingHelper(selectedMode, detectedCables, install) != null) return false
+            val exeLower = install.primaryExeName.lowercase(Locale.US)
+            if (exeLower.isNotBlank() && !exeLower.startsWith("vcds")) return false
+            if (detectedCables.isNotEmpty() && detectedCables.all { it.recommendedMode == LaunchMode.DIRECT_EXE }) {
+                return false
+            }
+            return true
         }
     }
 }
