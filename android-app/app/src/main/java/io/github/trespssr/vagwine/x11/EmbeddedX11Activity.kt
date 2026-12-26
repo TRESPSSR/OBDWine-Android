@@ -83,6 +83,7 @@ class EmbeddedX11Activity : MainActivity() {
     private var pendingHoldDragRunnable: Runnable? = null
     private var trackpadLeftHeld = false
     private var directButtonDown = 0
+    private var directTapSnapper = DirectTouchDoubleTapSnapper()
     private var lastMoveX = 0f
     private var lastMoveY = 0f
     private val mainSurfaceSlot = SurfaceSlotTracker()
@@ -255,6 +256,7 @@ class EmbeddedX11Activity : MainActivity() {
     private fun releaseActivePointerInteractions() {
         pendingHoldDragRunnable?.let { uiHandler.removeCallbacks(it) }
         pendingHoldDragRunnable = null
+        directTapSnapper.reset()
         if (!::lorieView.isInitialized) {
             trackpadLeftHeld = false
             directButtonDown = 0
@@ -518,6 +520,9 @@ class EmbeddedX11Activity : MainActivity() {
         val touchSlop = viewConfig.scaledTouchSlop.toFloat()
         val doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat()
         val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+        directTapSnapper = DirectTouchDoubleTapSnapper(
+            maxIntervalMs = maxOf(doubleTapTimeout, DirectTouchDoubleTapSnapper.DEFAULT_MAX_INTERVAL_MS),
+        )
 
         var activeDownX = 0f
         var activeDownY = 0f
@@ -546,6 +551,7 @@ class EmbeddedX11Activity : MainActivity() {
                 override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
                     if (twoFingerScrolled) return false
                     cancelPendingHoldDrag()
+                    directTapSnapper.reset()
                     pendingSecondTapDrag = false
                     twoFingerCandidate = false
                     movedSignificantly = true
@@ -582,6 +588,7 @@ class EmbeddedX11Activity : MainActivity() {
                 override fun onLongPress(e: MotionEvent) {
                     if (trackpadMode || scaling || movedSignificantly) return
                     directTapSuppressed = true
+                    directTapSnapper.reset()
                     lorieView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     val pt = lorieView.mapViewToFramebuffer(e.x, e.y)
                     if (directButtonDown != 0) {
@@ -614,7 +621,7 @@ class EmbeddedX11Activity : MainActivity() {
 
                     if (trackpadMode && !scaling) {
                         val now = SystemClock.uptimeMillis()
-                        val tapWindowMs = maxOf(doubleTapTimeout, 400L)
+                        val tapWindowMs = maxOf(doubleTapTimeout, 480L)
                         val isSecondTap = !nextTapRightClick &&
                             (now - lastSingleTapUpTime) <= tapWindowMs &&
                             hypot(event.x - lastSingleTapX, event.y - lastSingleTapY) <= doubleTapSlop * 1.35f
@@ -638,15 +645,21 @@ class EmbeddedX11Activity : MainActivity() {
                     } else if (!trackpadMode && !scaling) {
                         directTapSuppressed = false
                         directButtonDown = 0
-                        val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
+                        val rawPt = lorieView.mapViewToFramebuffer(event.x, event.y)
+                        val hoverPt = if (!nextTapRightClick) {
+                            directTapSnapper.previewHover(rawPt.x, rawPt.y, SystemClock.uptimeMillis())
+                        } else {
+                            DirectTouchDoubleTapSnapper.SnapResult(rawPt.x, rawPt.y, false)
+                        }
                         // Hover first; defer left-button press until drag or tap release so long-press right-click never fires a click.
-                        lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
+                        lorieView.sendPointerEvent(hoverPt.fbX, hoverPt.fbY, LorieView.BUTTON_UNDEFINED, false, false)
                     }
                 }
 
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     twoFingerMaxCount = maxOf(twoFingerMaxCount, event.pointerCount)
                     cancelPendingHoldDrag()
+                    directTapSnapper.reset()
                     pendingSecondTapDrag = false
                     if (event.pointerCount == 2) {
                         twoFingerCandidate = true
@@ -706,7 +719,7 @@ class EmbeddedX11Activity : MainActivity() {
                             val cur = lorieView.cursorPositionPoint
                             lorieView.sendPointerEvent(cur.x, cur.y, LorieView.BUTTON_LEFT, true, false)
                         }
-                        if (trackpadMode) {
+                        if (trackpadMode && !(pendingSecondTapDrag && !trackpadLeftHeld)) {
                             val vp = lorieView.inputViewport
                             val fb = lorieView.framebufferSize
                             val zoomFactor = (lorieView.zoomPercent / 100f).coerceIn(1f, 3.5f)
@@ -729,6 +742,7 @@ class EmbeddedX11Activity : MainActivity() {
                         } else if (!trackpadMode) {
                             if (directButtonDown == 0 && !directTapSuppressed && totalDist > touchSlop * 0.6f) {
                                 movedSignificantly = true
+                                directTapSnapper.reset()
                                 val startPt = lorieView.mapViewToFramebuffer(activeDownX, activeDownY)
                                 val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
                                 nextTapRightClick = false
@@ -787,15 +801,26 @@ class EmbeddedX11Activity : MainActivity() {
                     } else if (!trackpadMode) {
                         val pt = lorieView.mapViewToFramebuffer(event.x, event.y)
                         if (directButtonDown != 0) {
+                            directTapSnapper.reset()
                             lorieView.sendPointerEvent(pt.x, pt.y, directButtonDown, false, false)
                             directButtonDown = 0
                         } else if (!directTapSuppressed && twoFingerMaxCount == 1 && !scaling && event.actionMasked == MotionEvent.ACTION_UP) {
                             val btn = if (nextTapRightClick) LorieView.BUTTON_RIGHT else LorieView.BUTTON_LEFT
                             nextTapRightClick = false
                             updateRightClickBadge()
-                            lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
-                            lorieView.sendPointerEvent(pt.x, pt.y, btn, true, false)
-                            lorieView.sendPointerEvent(pt.x, pt.y, btn, false, false)
+                            if (btn == LorieView.BUTTON_LEFT) {
+                                val clickPt = directTapSnapper.commitTap(pt.x, pt.y, SystemClock.uptimeMillis())
+                                lorieView.sendPointerEvent(clickPt.fbX, clickPt.fbY, LorieView.BUTTON_UNDEFINED, false, false)
+                                lorieView.sendPointerEvent(clickPt.fbX, clickPt.fbY, btn, true, false)
+                                lorieView.sendPointerEvent(clickPt.fbX, clickPt.fbY, btn, false, false)
+                            } else {
+                                directTapSnapper.reset()
+                                lorieView.sendPointerEvent(pt.x, pt.y, LorieView.BUTTON_UNDEFINED, false, false)
+                                lorieView.sendPointerEvent(pt.x, pt.y, btn, true, false)
+                                lorieView.sendPointerEvent(pt.x, pt.y, btn, false, false)
+                            }
+                        } else {
+                            directTapSnapper.reset()
                         }
                         directTapSuppressed = false
                     }
@@ -839,6 +864,7 @@ class EmbeddedX11Activity : MainActivity() {
             getString(if (trackpadMode) R.string.display_trackpad_mode else R.string.display_touch_mode),
         ) {
             trackpadMode = !trackpadMode
+            directTapSnapper.reset()
             nextTapRightClick = false
             updateRightClickBadge()
             modeToggleBtn.text = getString(

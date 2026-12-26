@@ -57,7 +57,7 @@ class ExitCodeClassifierTest {
             exitCode = 53,
             recentLogLines = listOf("Session ended"),
         )
-        val exitBanner = byExitCode.single { it.code == "WINE_PREFIX_53" }
+        val exitBanner = byExitCode.single { it.code == "DLL_NOT_FOUND_53" }
         assertEquals(BannerSeverity.ERROR, exitBanner.severity)
 
         val byLogLine = ExitCodeClassifier.classify(
@@ -66,6 +66,86 @@ class ExitCodeClassifierTest {
         )
         val logBanner = byLogLine.single { it.code == "WINE_PREFIX_53" }
         assertEquals(BannerSeverity.ERROR, logBanner.severity)
+    }
+
+    @Test
+    fun classifiesMissingAppDllsOnExit53() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 53,
+            recentLogLines = listOf(
+                """0024:err:module:import_dll Library opcomrd.dll (which is needed by L"Z:\\tmp\\op-com.exe") not found""",
+                """0024:err:module:import_dll Library opcomusb.dll (which is needed by L"Z:\\tmp\\op-com.exe") not found""",
+                """0024:err:module:loader_init Importing dlls for L"Z:\\tmp\\op-com.exe" failed, status c0000135""",
+            ),
+        )
+        val banner = banners.single { it.code == "MISSING_APP_DLL_53" }
+        assertEquals(BannerSeverity.ERROR, banner.severity)
+        assertTrue(banner.detail.contains("opcomrd.dll, opcomusb.dll"))
+        assertTrue(banners.none { it.code == "WINE_PREFIX_53" })
+    }
+
+    @Test
+    fun deduplicatesAndCapsMissingAppDllList() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 53,
+            recentLogLines = listOf(
+                """0024:err:module:import_dll Library alpha.dll (which is needed by L"app.exe") not found""",
+                """0024:err:module:import_dll Library ALPHA.DLL (which is needed by L"app.exe") not found""",
+                """0024:err:module:import_dll Library beta.dll (which is needed by L"app.exe") not found""",
+                """0024:err:module:import_dll Library gamma.dll (which is needed by L"app.exe") not found""",
+                """0024:err:module:import_dll Library delta.dll (which is needed by L"app.exe") not found""",
+            ),
+        )
+        val banner = banners.single { it.code == "MISSING_APP_DLL_53" }
+        assertTrue(banner.detail.contains("alpha.dll, beta.dll, gamma.dll (+1)"))
+    }
+
+    @Test
+    fun classifiesMissingWineMonoOnExit1AndExit53() {
+        val fromExit1 = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf("0024:err:mscoree:CLRRuntimeInfo_GetRuntimeHost Wine Mono is not installed"),
+        )
+        assertEquals(BannerSeverity.ERROR, fromExit1.single { it.code == "WINE_MONO_MISSING" }.severity)
+
+        val fromMscoree53 = ExitCodeClassifier.classify(
+            exitCode = 53,
+            recentLogLines = listOf(
+                """0024:err:module:import_dll Library mscoree.dll (which is needed by L"app.exe") not found""",
+            ),
+        )
+        assertEquals(BannerSeverity.ERROR, fromMscoree53.single { it.code == "WINE_MONO_MISSING" }.severity)
+
+        val ignoredBootstrapMono = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf(
+                "[bootstrap] Wine Mono is not installed",
+                "[prefix-init] Install Mono for Windows",
+            ),
+        )
+        assertTrue(ignoredBootstrapMono.none { it.code == "WINE_MONO_MISSING" })
+    }
+
+    @Test
+    fun classifiesMissingKernel32ImportAsBrokenPrefix() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 53,
+            recentLogLines = listOf(
+                """0024:err:module:import_dll Library kernel32.dll (which is needed by L"app.exe") not found""",
+            ),
+        )
+        assertEquals(BannerSeverity.ERROR, banners.single { it.code == "WINE_PREFIX_53" }.severity)
+    }
+
+    @Test
+    fun ignoresOptionalImportDllNoiseOnNon53ExitWithoutStatusC0000135() {
+        val banners = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = listOf(
+                """0024:err:module:import_dll Library foo.dll (which is needed by L"app.exe") not found""",
+            ),
+        )
+        assertTrue(banners.none { it.code == "MISSING_APP_DLL_53" })
     }
 
     @Test

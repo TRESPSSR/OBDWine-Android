@@ -229,6 +229,12 @@
     <string name="banner_timeout_detail">The Wine or USB check did not respond in time. Try Repair Wine in Settings.</string>
     <string name="banner_prefix_incomplete_title">Wine prefix is incomplete</string>
     <string name="banner_prefix_incomplete_detail">Core Windows system files (kernel32.dll) are missing from the prefix. Open Settings and tap Repair Wine to reinitialize without deleting your diagnostic files.</string>
+    <string name="banner_mono_missing_title">.NET Runtime (Wine Mono) required</string>
+    <string name="banner_mono_missing_detail">This app requires .NET to start. Open Settings → Advanced → .NET Runtime (Wine Mono), tap Install, then launch again.</string>
+    <string name="banner_missing_app_dll_title">Missing program files (DLL)</string>
+    <string name="banner_missing_app_dll_detail">The app could not load required library files (%1$s). Import the full portable .zip archive or run the installer instead of selecting only a standalone .exe file.</string>
+    <string name="banner_dll_not_found_title">Missing library or system file (code 53)</string>
+    <string name="banner_dll_not_found_detail">The app exited because a required DLL could not be loaded. Check Logs for the missing DLL name: import the full .zip archive or installer instead of a single .exe, or tap Repair Wine in Settings if core Windows files are missing.</string>
     <string name="banner_x11_failed_title">Could not connect to display</string>
     <string name="banner_x11_failed_detail">Restart the built-in display session from Home and try launching again.</string>
 

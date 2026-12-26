@@ -46,7 +46,9 @@
 #define X_EV_CONFIGURE_NOTIFY 22u
 #define X_EV_PROPERTY_NOTIFY 28u
 
-#define MAX_TREE_CHILDREN 128
+#define MAX_TREE_CHILDREN 1024
+#define MAX_VIEWABLE_WINDOWS 128
+#define X11_QUERY_BATCH 64
 #define MAX_DIRTY_CONTAINERS 8
 #define MAX_EXTRA_BYTES 65536u
 #define MAX_CHAIN_DEPTH 8
@@ -492,89 +494,117 @@ static int enforce_transient_stacking(
     if (rc < 0) return -1;
     if (rc == 0 || n_children < 2) return 0;
 
-    ViewableWin viewable[MAX_TREE_CHILDREN];
-    int vc = 0;
+    uint32_t cand_win[MAX_VIEWABLE_WINDOWS];
+    uint8_t cand_or[MAX_VIEWABLE_WINDOWS];
+    int cand_count = 0;
 
-    /* Pipeline GetWindowAttributes + GetGeometry + GetProperty(WM_TRANSIENT_FOR) in one batch. */
-    uint8_t req_buf[MAX_TREE_CHILDREN * 40];
-    uint16_t seq_attr[MAX_TREE_CHILDREN];
-    uint16_t seq_geom[MAX_TREE_CHILDREN];
-    uint16_t seq_trans[MAX_TREE_CHILDREN];
-    size_t req_pos = 0u;
-    for (int i = 0; i < n_children; i++) {
-        uint8_t *pa = req_buf + req_pos;
-        pa[0] = X_OP_GET_WINDOW_ATTRIBUTES;
-        pa[1] = 0u;
-        put_u16_le(pa + 2, 2u);
-        put_u32_le(pa + 4, children[i]);
-        seq_attr[i] = x11_next_seq(q);
-        req_pos += 8u;
+    /* Pass 1: chunked GetWindowAttributes to filter viewable non-InputOnly windows. */
+    uint8_t attr_req[X11_QUERY_BATCH * 8];
+    uint16_t seq_attr[X11_QUERY_BATCH];
+    for (int base = 0; base < n_children && cand_count < MAX_VIEWABLE_WINDOWS; base += X11_QUERY_BATCH) {
+        int batch = n_children - base;
+        if (batch > X11_QUERY_BATCH) batch = X11_QUERY_BATCH;
+        for (int j = 0; j < batch; j++) {
+            uint8_t *pa = attr_req + (size_t)j * 8u;
+            pa[0] = X_OP_GET_WINDOW_ATTRIBUTES;
+            pa[1] = 0u;
+            put_u16_le(pa + 2, 2u);
+            put_u32_le(pa + 4, children[base + j]);
+            seq_attr[j] = x11_next_seq(q);
+        }
 
-        uint8_t *pg = req_buf + req_pos;
-        pg[0] = X_OP_GET_GEOMETRY;
-        pg[1] = 0u;
-        put_u16_le(pg + 2, 2u);
-        put_u32_le(pg + 4, children[i]);
-        seq_geom[i] = x11_next_seq(q);
-        req_pos += 8u;
+        if (stop_requested(stop_fd)) return -1;
+        if (write_all_fd(q->fd, attr_req, (size_t)batch * 8u) != 0) return -1;
 
-        uint8_t *pt = req_buf + req_pos;
-        memset(pt, 0, 24u);
-        pt[0] = X_OP_GET_PROPERTY;
-        pt[1] = 0u; /* delete = False */
-        put_u16_le(pt + 2, 6u);
-        put_u32_le(pt + 4, children[i]);
-        put_u32_le(pt + 8, X_ATOM_WM_TRANSIENT_FOR);
-        put_u32_le(pt + 12, X_ATOM_WINDOW);
-        put_u32_le(pt + 16, 0u);
-        put_u32_le(pt + 20, 1u);
-        seq_trans[i] = x11_next_seq(q);
-        req_pos += 24u;
+        for (int j = 0; j < batch; j++) {
+            if (stop_requested(stop_fd)) return -1;
+            uint8_t hdr_attr[32];
+            int rc_attr = x11_read_reply(q, seq_attr[j], hdr_attr, NULL, NULL);
+            if (rc_attr < 0) return -1;
+            if (rc_attr != 1) continue;
+            uint16_t win_class = get_u16_le(hdr_attr + 12);
+            if (win_class == 2u) continue; /* Ignore InputOnly helper windows. */
+            if (hdr_attr[26] != X_IS_VIEWABLE) continue;
+            if (cand_count < MAX_VIEWABLE_WINDOWS) {
+                cand_win[cand_count] = children[base + j];
+                cand_or[cand_count] = hdr_attr[27];
+                cand_count++;
+            }
+        }
     }
 
-    if (stop_requested(stop_fd)) return -1;
-    if (write_all_fd(q->fd, req_buf, req_pos) != 0) return -1;
+    if (cand_count < 2) return 0;
 
-    for (int i = 0; i < n_children; i++) {
-        if (stop_requested(stop_fd)) return -1;
-        uint8_t hdr_attr[32];
-        uint8_t hdr_geom[32];
-        uint8_t hdr_trans[32];
-        uint8_t *extra = NULL;
-        size_t extra_len = 0u;
+    ViewableWin viewable[MAX_VIEWABLE_WINDOWS];
+    int vc = 0;
 
-        int rc_attr = x11_read_reply(q, seq_attr[i], hdr_attr, NULL, NULL);
-        if (rc_attr < 0) return -1;
+    /* Pass 2: chunked GetGeometry + GetProperty(WM_TRANSIENT_FOR) for viewable candidates only. */
+    uint8_t detail_req[X11_QUERY_BATCH * 32];
+    uint16_t seq_geom[X11_QUERY_BATCH];
+    uint16_t seq_trans[X11_QUERY_BATCH];
+    for (int base = 0; base < cand_count; base += X11_QUERY_BATCH) {
+        int batch = cand_count - base;
+        if (batch > X11_QUERY_BATCH) batch = X11_QUERY_BATCH;
+        size_t req_pos = 0u;
+        for (int j = 0; j < batch; j++) {
+            uint8_t *pg = detail_req + req_pos;
+            pg[0] = X_OP_GET_GEOMETRY;
+            pg[1] = 0u;
+            put_u16_le(pg + 2, 2u);
+            put_u32_le(pg + 4, cand_win[base + j]);
+            seq_geom[j] = x11_next_seq(q);
+            req_pos += 8u;
 
-        int rc_geom = x11_read_reply(q, seq_geom[i], hdr_geom, NULL, NULL);
-        if (rc_geom < 0) return -1;
-
-        int rc_trans = x11_read_reply(q, seq_trans[i], hdr_trans, &extra, &extra_len);
-        if (rc_trans < 0) return -1;
-
-        uint32_t trans = 0u;
-        if (rc_trans == 1 && hdr_trans[1] == 32u && get_u32_le(hdr_trans + 16) >= 1u &&
-            extra != NULL && extra_len >= 4u) {
-            trans = get_u32_le(extra);
+            uint8_t *pt = detail_req + req_pos;
+            memset(pt, 0, 24u);
+            pt[0] = X_OP_GET_PROPERTY;
+            pt[1] = 0u; /* delete = False */
+            put_u16_le(pt + 2, 6u);
+            put_u32_le(pt + 4, cand_win[base + j]);
+            put_u32_le(pt + 8, X_ATOM_WM_TRANSIENT_FOR);
+            put_u32_le(pt + 12, X_ATOM_WINDOW);
+            put_u32_le(pt + 16, 0u);
+            put_u32_le(pt + 20, 1u);
+            seq_trans[j] = x11_next_seq(q);
+            req_pos += 24u;
         }
-        free(extra);
 
-        if (rc_attr != 1 || rc_geom != 1) continue;
-        uint16_t win_class = get_u16_le(hdr_attr + 12);
-        if (win_class == 2u) continue; /* Ignore InputOnly helper windows. */
-        if (hdr_attr[26] != X_IS_VIEWABLE) continue;
-        uint8_t or_flag = hdr_attr[27];
-        uint16_t w = get_u16_le(hdr_geom + 16);
-        uint16_t h = get_u16_le(hdr_geom + 18);
-        if (w <= 1u || h <= 1u) continue;
+        if (stop_requested(stop_fd)) return -1;
+        if (write_all_fd(q->fd, detail_req, req_pos) != 0) return -1;
 
-        viewable[vc].win = children[i];
-        viewable[vc].transient_for = trans;
-        viewable[vc].width = w;
-        viewable[vc].height = h;
-        viewable[vc].override_redirect = or_flag;
-        viewable[vc].depth = 0;
-        vc++;
+        for (int j = 0; j < batch; j++) {
+            if (stop_requested(stop_fd)) return -1;
+            uint8_t hdr_geom[32];
+            uint8_t hdr_trans[32];
+            uint8_t *extra = NULL;
+            size_t extra_len = 0u;
+
+            int rc_geom = x11_read_reply(q, seq_geom[j], hdr_geom, NULL, NULL);
+            if (rc_geom < 0) return -1;
+
+            int rc_trans = x11_read_reply(q, seq_trans[j], hdr_trans, &extra, &extra_len);
+            if (rc_trans < 0) return -1;
+
+            uint32_t trans = 0u;
+            if (rc_trans == 1 && hdr_trans[1] == 32u && get_u32_le(hdr_trans + 16) >= 1u &&
+                extra != NULL && extra_len >= 4u) {
+                trans = get_u32_le(extra);
+            }
+            free(extra);
+
+            if (rc_geom != 1) continue;
+            uint16_t w = get_u16_le(hdr_geom + 16);
+            uint16_t h = get_u16_le(hdr_geom + 18);
+            if (w <= 1u || h <= 1u) continue;
+
+            viewable[vc].win = cand_win[base + j];
+            viewable[vc].transient_for = trans;
+            viewable[vc].width = w;
+            viewable[vc].height = h;
+            viewable[vc].override_redirect = cand_or[base + j];
+            viewable[vc].depth = 0;
+            vc++;
+        }
     }
 
     if (vc < 2) return 0;
@@ -667,11 +697,11 @@ static int enforce_transient_stacking(
 
     if (max_depth > 0 && !suppress_transient) {
         uint32_t last_raised_transient = 0u;
-        uint32_t owner_top_keys[MAX_TREE_CHILDREN];
-        uint32_t owner_top_vals[MAX_TREE_CHILDREN];
+        uint32_t owner_top_keys[MAX_VIEWABLE_WINDOWS];
+        uint32_t owner_top_vals[MAX_VIEWABLE_WINDOWS];
         int owner_top_count = 0;
         for (int d = 1; d <= max_depth; d++) {
-            uint32_t tier[MAX_TREE_CHILDREN];
+            uint32_t tier[MAX_VIEWABLE_WINDOWS];
             int tier_count = 0;
             for (int i = 0; i < vc; i++) {
                 if (viewable[i].depth == d) {
@@ -711,7 +741,7 @@ static int enforce_transient_stacking(
                     last_raised_transient = moved.win;
                     if (owner_top_slot >= 0) {
                         owner_top_vals[owner_top_slot] = moved.win;
-                    } else if (owner_top_count < MAX_TREE_CHILDREN) {
+                    } else if (owner_top_count < MAX_VIEWABLE_WINDOWS) {
                         owner_top_keys[owner_top_count] = owner_win;
                         owner_top_vals[owner_top_count] = moved.win;
                         owner_top_count++;
@@ -722,7 +752,7 @@ static int enforce_transient_stacking(
                     /* Already above sibling: advance top tracker so later siblings stack above it. */
                     if (owner_top_slot >= 0) {
                         owner_top_vals[owner_top_slot] = viewable[idx].win;
-                    } else if (owner_top_count < MAX_TREE_CHILDREN) {
+                    } else if (owner_top_count < MAX_VIEWABLE_WINDOWS) {
                         owner_top_keys[owner_top_count] = owner_win;
                         owner_top_vals[owner_top_count] = viewable[idx].win;
                         owner_top_count++;
@@ -769,13 +799,13 @@ static void add_dirty_container(
 static void subscribe_existing_windows(int ev_fd, X11Conn *q, int stop_fd) {
     (void)x11_select_input_async(ev_fd, q->root_window, X_SUBSTRUCTURE_NOTIFY_MASK);
     uint32_t children[MAX_TREE_CHILDREN];
+    uint32_t grand[MAX_TREE_CHILDREN];
     int n_children = 0;
     if (x11_query_tree(q, q->root_window, NULL, children, MAX_TREE_CHILDREN, &n_children) > 0) {
         for (int i = 0; i < n_children; i++) {
             if (stop_requested(stop_fd)) return;
             (void)x11_select_input_async(
                 ev_fd, children[i], X_SUBSTRUCTURE_NOTIFY_MASK | X_PROPERTY_CHANGE_MASK);
-            uint32_t grand[MAX_TREE_CHILDREN];
             int n_grand = 0;
             if (x11_query_tree(q, children[i], NULL, grand, MAX_TREE_CHILDREN, &n_grand) > 0) {
                 for (int g = 0; g < n_grand; g++) {
@@ -1090,11 +1120,11 @@ Java_io_github_trespssr_vagwine_x11_NativeX11WindowGuard_nativeCycleTopWindow(
     uint32_t container = q.root_window;
     uint32_t root_children[MAX_TREE_CHILDREN];
     int n_root = 0;
-    uint32_t viewable_wins[MAX_TREE_CHILDREN];
+    uint32_t viewable_wins[MAX_VIEWABLE_WINDOWS];
     int vc = 0;
 
     if (x11_query_tree(&q, q.root_window, NULL, root_children, MAX_TREE_CHILDREN, &n_root) > 0) {
-        for (int i = 0; i < n_root; i++) {
+        for (int i = 0; i < n_root && vc < MAX_VIEWABLE_WINDOWS; i++) {
             if (x11_is_viewable_nonzero_ex(&q, root_children[i], 1, NULL, NULL, NULL) > 0) {
                 viewable_wins[vc++] = root_children[i];
             }
@@ -1104,10 +1134,10 @@ Java_io_github_trespssr_vagwine_x11_NativeX11WindowGuard_nativeCycleTopWindow(
             uint32_t desk = viewable_wins[0];
             uint32_t desk_children[MAX_TREE_CHILDREN];
             int n_desk = 0;
-            uint32_t desk_viewable[MAX_TREE_CHILDREN];
+            uint32_t desk_viewable[MAX_VIEWABLE_WINDOWS];
             int dvc = 0;
             if (x11_query_tree(&q, desk, NULL, desk_children, MAX_TREE_CHILDREN, &n_desk) > 0) {
-                for (int i = 0; i < n_desk; i++) {
+                for (int i = 0; i < n_desk && dvc < MAX_VIEWABLE_WINDOWS; i++) {
                     if (x11_is_viewable_nonzero_ex(&q, desk_children[i], 1, NULL, NULL, NULL) > 0) {
                         desk_viewable[dvc++] = desk_children[i];
                     }

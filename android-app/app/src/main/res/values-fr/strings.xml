@@ -229,6 +229,12 @@
     <string name="banner_timeout_detail">La vérification de Wine ou de l’USB n’a pas répondu dans les temps. Essayez Réparer Wine dans les paramètres.</string>
     <string name="banner_prefix_incomplete_title">Préfixe Wine incomplet</string>
     <string name="banner_prefix_incomplete_detail">Des fichiers système Windows essentiels (kernel32.dll) sont absents du préfixe. Dans les paramètres, appuyez sur Réparer Wine pour le réinitialiser sans supprimer vos fichiers de diagnostic.</string>
+    <string name="banner_mono_missing_title">Exécution .NET (Wine Mono) requise</string>
+    <string name="banner_mono_missing_detail">Ce logiciel nécessite .NET pour démarrer. Ouvrez Paramètres → Avancé → Exécution .NET (Wine Mono), appuyez sur Installer puis relancez.</string>
+    <string name="banner_missing_app_dll_title">Fichiers du programme manquants (DLL)</string>
+    <string name="banner_missing_app_dll_detail">Le logiciel n’a pas pu charger des bibliothèques requises (%1$s). Importez l’archive .zip complète ou lancez l’installeur au lieu de sélectionner un seul fichier .exe.</string>
+    <string name="banner_dll_not_found_title">Bibliothèque ou fichier système manquant (code 53)</string>
+    <string name="banner_dll_not_found_detail">Le logiciel s’est arrêté car une DLL requise est introuvable. Vérifiez son nom dans les Journaux : importez l’archive .zip complète ou l’installeur au lieu d’un seul .exe, ou appuyez sur Réparer Wine dans les paramètres si des fichiers Windows manquent.</string>
     <string name="banner_x11_failed_title">Impossible de se connecter à l’affichage</string>
     <string name="banner_x11_failed_detail">Redémarrez la session d’affichage intégrée depuis l’accueil et relancez le logiciel.</string>
 

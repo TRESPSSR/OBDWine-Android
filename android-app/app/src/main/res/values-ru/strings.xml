@@ -229,6 +229,12 @@
     <string name="banner_timeout_detail">Проверка Wine или USB не ответила вовремя. Попробуйте нажать «Восстановить Wine» в Настройках.</string>
     <string name="banner_prefix_incomplete_title">Префикс Wine повреждён</string>
     <string name="banner_prefix_incomplete_detail">В префиксе отсутствуют базовые системные файлы (kernel32.dll). Откройте Настройки и нажмите «Восстановить Wine» без удаления ваших отчётов.</string>
+    <string name="banner_mono_missing_title">Требуется среда .NET (Wine Mono)</string>
+    <string name="banner_mono_missing_detail">Этой программе для запуска нужен .NET. Откройте Настройки → Расширенные → Среда .NET (Wine Mono), нажмите «Установить» и запустите снова.</string>
+    <string name="banner_missing_app_dll_title">Не хватает файлов программы (DLL)</string>
+    <string name="banner_missing_app_dll_detail">Программе не удалось загрузить нужные библиотеки (%1$s). Импортируйте полный .zip-архив программы или запустите установщик вместо выбора одного .exe-файла.</string>
+    <string name="banner_dll_not_found_title">Отсутствует библиотека или системный файл (код 53)</string>
+    <string name="banner_dll_not_found_detail">Программа завершилась, так как не удалось загрузить нужную библиотеку (DLL). Проверьте имя файла в Логах: импортируйте полный .zip-архив или установщик вместо одного .exe, либо нажмите «Восстановить Wine» в Настройках, если повреждены системные файлы Windows.</string>
     <string name="banner_x11_failed_title">Не удалось подключиться к экрану</string>
     <string name="banner_x11_failed_detail">Перезапустите встроенный экран с Главной и повторите запуск.</string>
 
