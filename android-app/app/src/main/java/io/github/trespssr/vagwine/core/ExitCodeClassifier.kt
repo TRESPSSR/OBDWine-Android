@@ -42,6 +42,8 @@ object ExitCodeClassifier {
         recentLogLines: List<String>,
         context: Context? = null,
         userStopped: Boolean = false,
+        primaryExeRequiresDotNet: Boolean = false,
+        hasWineMono: Boolean = true,
     ): List<DiagnosticBanner> {
         if (exitCode == 0 || userStopped) return emptyList()
 
@@ -109,7 +111,9 @@ object ExitCodeClassifier {
             missingDlls.any { it.lowercase() in CORE_PREFIX_DLLS }
         val monoMissing = sessionJoined.contains("Wine Mono is not installed", ignoreCase = true) ||
             sessionJoined.contains("Install Mono for Windows", ignoreCase = true) ||
-            missingDlls.any { it.equals("mscoree.dll", ignoreCase = true) }
+            sessionJoined.contains("err:mscoree:", ignoreCase = true) ||
+            missingDlls.any { it.equals("mscoree.dll", ignoreCase = true) } ||
+            (primaryExeRequiresDotNet && !hasWineMono && exitCode !in setOf(124, 126, 137))
         val appMissingDlls = missingDlls.filterNot {
             it.lowercase() in CORE_PREFIX_DLLS || it.equals("mscoree.dll", ignoreCase = true)
         }

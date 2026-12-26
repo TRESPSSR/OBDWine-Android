@@ -13,12 +13,12 @@ import kotlinx.coroutines.withContext
 
 object BionicRuntimeBootstrapper {
     const val RUNTIME_RELEASE_BASE =
-        "https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18-r3"
+        "https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18-r4"
     const val RUNTIME_TAR_NAME = "vagwine-11.18-bionic-arm64ec.tar.xz"
     const val RUNTIME_TAR_URL = "$RUNTIME_RELEASE_BASE/$RUNTIME_TAR_NAME"
     const val RUNTIME_SHA_URL = "$RUNTIME_TAR_URL.sha256"
     const val RUNTIME_REV_FILE = ".vagwine-runtime-rev"
-    const val REQUIRED_RUNTIME_REVISION = "11.18-r3"
+    const val REQUIRED_RUNTIME_REVISION = "11.18-r4"
 
     fun wineDir(context: Context, settings: AppSettings): File =
         File(settings.effectiveBionicWineDir(context))
@@ -205,6 +205,7 @@ object BionicRuntimeBootstrapper {
             hasSerialHelper = WineRuntimeUtils.findSerialHelperExe(appDirFile) != null,
             hasHidHelper = WineRuntimeUtils.findHidHelperExe(prefixDir, appDirFile) != null,
             primaryExeIs64Bit = parsedExe?.is64Bit ?: false,
+            primaryExeRequiresDotNet = parsedExe?.isDotNet ?: false,
             bundledInstallerPath = installerFile?.absolutePath ?: "",
             primaryExeName = (primaryExeFile ?: backupExeFile)?.name ?: "",
             primaryExePath = (primaryExeFile ?: backupExeFile)?.absolutePath ?: "",

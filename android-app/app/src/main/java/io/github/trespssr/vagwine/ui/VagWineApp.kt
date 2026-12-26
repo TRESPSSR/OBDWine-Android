@@ -288,6 +288,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onRefresh = viewModel::refreshEnvironment,
                 onGrantUsbPermission = viewModel::requestUsbPermissions,
                 onBootstrapRuntime = viewModel::bootstrapNonRootRuntime,
+                onInstallWineMono = viewModel::installWineMono,
                 onSelectMode = viewModel::setLaunchMode,
                 onSelectLocaleMode = viewModel::setLocaleMode,
                 onPickInstallerExe = { launchPicker(LocalPickerKind.INSTALLER_EXE) },

@@ -35,6 +35,38 @@ class PeHeaderParserTest {
         assertNotNull(parsed)
         assertEquals(0x140001234L, parsed!!.entryVa)
         assertEquals("0x140001000-0x140002000", parsed.box64NoDynarecArg)
+        assertFalse(parsed.isDotNet)
+    }
+
+    @Test
+    fun detectsClrDotNetHeaderForPe32AndPe32Plus() {
+        val pe32Clr = buildSyntheticPe(
+            magic = 0x10B,
+            imageBase = 0x00400000L,
+            entryRva = 0x2000L,
+            clrRva = 0x2008L,
+            clrSize = 72L,
+        )
+        val pe64Clr = buildSyntheticPe(
+            magic = 0x20B,
+            imageBase = 0x140000000L,
+            entryRva = 0x2000L,
+            clrRva = 0x2008L,
+            clrSize = 72L,
+        )
+        val pe32Native = buildSyntheticPe(magic = 0x10B, imageBase = 0x00400000L, entryRva = 0x1000L)
+        val pe32ZeroClrSize = buildSyntheticPe(
+            magic = 0x10B,
+            imageBase = 0x00400000L,
+            entryRva = 0x2000L,
+            clrRva = 0x2008L,
+            clrSize = 0L,
+        )
+
+        assertTrue(PeHeaderParser.parseEntryPage(pe32Clr)!!.isDotNet)
+        assertTrue(PeHeaderParser.parseEntryPage(pe64Clr)!!.isDotNet)
+        assertFalse(PeHeaderParser.parseEntryPage(pe32Native)!!.isDotNet)
+        assertFalse(PeHeaderParser.parseEntryPage(pe32ZeroClrSize)!!.isDotNet)
     }
 
     @Test
@@ -208,6 +240,8 @@ class PeHeaderParserTest {
         entryRva: Long,
         machine: Int = if (magic == 0x20B) 0x8664 else 0x014C,
         characteristics: Int = 0x0002,
+        clrRva: Long = 0L,
+        clrSize: Long = 0L,
     ): ByteArray {
         val buf = ByteArray(512)
         // MZ signature
@@ -232,6 +266,15 @@ class PeHeaderParserTest {
             writeU32(buf, optOff + 28, imageBase)
         } else {
             writeU64(buf, optOff + 24, imageBase)
+        }
+        if (clrRva != 0L || clrSize != 0L) {
+            val sizeOfOpt = if (magic == 0x10B) 224 else 240
+            val numRvaOff = if (magic == 0x10B) optOff + 92 else optOff + 108
+            val clrOff = if (magic == 0x10B) optOff + 208 else optOff + 224
+            writeU16(buf, peOff + 20, sizeOfOpt)
+            writeU32(buf, numRvaOff, 16L)
+            writeU32(buf, clrOff, clrRva)
+            writeU32(buf, clrOff + 4, clrSize)
         }
         return buf
     }

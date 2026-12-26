@@ -9,6 +9,7 @@ data class PeEntryPage(
     val pageStart: Long,
     val pageEnd: Long,
     val is64Bit: Boolean = false,
+    val isDotNet: Boolean = false,
 ) {
     val box64NoDynarecArg: String
         get() = "0x%x-0x%x".format(Locale.US, pageStart, pageEnd)
@@ -422,6 +423,29 @@ object PeHeaderParser {
             else -> return null
         }
 
+        val sizeOfOptionalHeader = readU16(headerBytes, peOff + 20)
+        val isDotNet = when (magic) {
+            PE32_MAGIC -> {
+                val numRvaOff = optOff + 92
+                val clrOff = optOff + 208
+                sizeOfOptionalHeader >= 216 &&
+                    clrOff + 8 <= headerBytes.size &&
+                    readU32(headerBytes, numRvaOff) > 14L &&
+                    readU32(headerBytes, clrOff) != 0L &&
+                    readU32(headerBytes, clrOff + 4) != 0L
+            }
+            PE32_PLUS_MAGIC -> {
+                val numRvaOff = optOff + 108
+                val clrOff = optOff + 224
+                sizeOfOptionalHeader >= 232 &&
+                    clrOff + 8 <= headerBytes.size &&
+                    readU32(headerBytes, numRvaOff) > 14L &&
+                    readU32(headerBytes, clrOff) != 0L &&
+                    readU32(headerBytes, clrOff + 4) != 0L
+            }
+            else -> false
+        }
+
         val entryVa = imageBase + entryRva
         val pageStart = entryVa and PAGE_MASK.inv()
         return PeEntryPage(
@@ -429,6 +453,7 @@ object PeHeaderParser {
             pageStart = pageStart,
             pageEnd = pageStart + 4096L,
             is64Bit = (magic == PE32_PLUS_MAGIC),
+            isDotNet = isDotNet,
         )
     }
 

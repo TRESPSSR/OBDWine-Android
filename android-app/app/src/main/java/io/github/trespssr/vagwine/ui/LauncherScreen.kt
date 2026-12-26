@@ -86,6 +86,7 @@ fun LauncherScreen(
     onRefresh: () -> Unit,
     onGrantUsbPermission: () -> Unit,
     onBootstrapRuntime: () -> Unit,
+    onInstallWineMono: () -> Unit,
     onSelectMode: (LaunchMode) -> Unit,
     onSelectLocaleMode: (AppLocaleMode) -> Unit,
     onPickInstallerExe: () -> Unit,
@@ -217,6 +218,7 @@ fun LauncherScreen(
                 onGrantUsbPermission = onGrantUsbPermission,
                 onPickLoaderExe = onPickLoaderExe,
                 onConvertTo32Bit = onConvertTo32Bit,
+                onInstallWineMono = onInstallWineMono,
                 onSelectMode = onSelectMode,
                 onSelectLocaleMode = onSelectLocaleMode,
                 onLaunch = onLaunch,
@@ -244,6 +246,7 @@ private fun DailyDashboardView(
     onGrantUsbPermission: () -> Unit,
     onPickLoaderExe: () -> Unit,
     onConvertTo32Bit: () -> Unit,
+    onInstallWineMono: () -> Unit,
     onSelectMode: (LaunchMode) -> Unit,
     onSelectLocaleMode: (AppLocaleMode) -> Unit,
     onLaunch: () -> Unit,
@@ -251,6 +254,7 @@ private fun DailyDashboardView(
     onKill: () -> Unit,
 ) {
     val install = session.installSummary
+    val needsWineMono = install.primaryExeRequiresDotNet && !install.hasWineMono
     val missingHelper = CableDetector.detectMissingHelper(settings.launchMode, cables, install)
     val statusHeader = when (session.status) {
         SessionStatus.IDLE -> stringResource(R.string.status_ready)
@@ -322,7 +326,7 @@ private fun DailyDashboardView(
             StatusIndicatorRow(
                 label = stringResource(R.string.home_status_software),
                 value = appValue,
-                tone = if (needs32BitWarning) HealthTone.WARN else HealthTone.GOOD,
+                tone = if (needs32BitWarning || needsWineMono) HealthTone.WARN else HealthTone.GOOD,
             )
 
             if (needs32BitWarning && install.bundledInstallerPath.isNotBlank()) {
@@ -333,6 +337,29 @@ private fun DailyDashboardView(
                 ) {
                     Text(stringResource(R.string.step2_switch_32bit))
                 }
+            }
+
+            if (needsWineMono) {
+                Text(
+                    text = stringResource(R.string.home_mono_required_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = onInstallWineMono,
+                    enabled = canEditFiles,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text(stringResource(R.string.settings_mono_install), maxLines = 1, softWrap = false)
+                }
+            }
+
+            session.bootstrapProgress?.let { prog ->
+                Text(
+                    text = stringResource(R.string.status_setting_up, prog),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
 
             if (CableDetector.shouldSuggestOptionalHelper(settings.launchMode, cables, install)) {

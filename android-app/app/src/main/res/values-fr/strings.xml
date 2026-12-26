@@ -266,6 +266,7 @@
     <string name="settings_mono_installed">Installé (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Optionnel (~43 Mo) pour les logiciels Windows nécessitant .NET Framework.</string>
     <string name="settings_mono_install">Installer .NET</string>
+    <string name="home_mono_required_hint">Ce logiciel nécessite .NET (Wine Mono, ~43 Mo) pour démarrer.</string>
     <string name="settings_mono_remove">Supprimer .NET</string>
     <string name="settings_usb_cable_title">USB et câble</string>
     <string name="settings_ftdi_guide">Laissez Auto pour la plupart des câbles. Choisissez Pont D2XX pour les logiciels via ftd2xx.dll / RT-USB.dll (OP-COM, VCDS, Vasya). Choisissez Série COM1 pour les logiciels port série (Chevrolet Explorer, KKL 409.1, FORScan, INPA).</string>

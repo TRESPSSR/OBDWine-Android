@@ -4,6 +4,17 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`.NET` (`Wine Mono`) auto-detection & Home 1-tap install (`PeHeaderParser`, `BionicRuntimeBootstrapper`, `SessionState`, `LauncherScreen`, `ExitCodeClassifier`, `AppSettings`, 3-locale strings):**
+  - Parses PE DataDirectory[14] (CLR Runtime Header) for PE32 and PE32+ executables to detect `.NET` apps (e.g., `VAUX-COM` launcher binaries).
+  - Surfaces a warning status, short explanation, live progress text, and 1-tap **Install .NET Runtime** button directly on Home when the active `.exe` requires `.NET` and Wine Mono is not installed.
+  - Enables `err+mscoree` in `DiagnosticPreset.NORMAL` logs and classifies missing Wine Mono on silent non-zero exits (e.g., `code 255`).
+
+### Fixed
+- **FEX adaptive per-page hot-SMC promotion (`runtime-bionic-11.18-r4`, `fex-patches/03-adaptive-smc-full.patch`):** Fixes upstream `SMCDetectionDisabled != CONFIG_SMC_MTRACK` check and promotes hot RWX self-modifying/decrypting code pages after 4 faults to avoid repeated `NtProtectVirtualMemory` RX↔RWX thrashing (eliminates multi-minute OP-COM `08/2010` UI and AutoScan stalls while keeping `drive_c/` intact after the 1-tap runtime update on Home).
+
 ## [0.3.0-beta.8] - 2026-12-26
 
 ### Added

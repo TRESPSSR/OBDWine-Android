@@ -35,10 +35,12 @@ class BionicRuntimeBootstrapperTest {
             assertFalse(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
             revFile.writeText("11.18-r2\n", Charsets.UTF_8)
             assertFalse(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
+            revFile.writeText("11.18-r3\n", Charsets.UTF_8)
+            assertFalse(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
 
             // Exact matching revision marker passes.
-            assertEquals("11.18-r3", BionicRuntimeBootstrapper.REQUIRED_RUNTIME_REVISION)
-            assertTrue(BionicRuntimeBootstrapper.RUNTIME_RELEASE_BASE.endsWith("runtime-bionic-11.18-r3"))
+            assertEquals("11.18-r4", BionicRuntimeBootstrapper.REQUIRED_RUNTIME_REVISION)
+            assertTrue(BionicRuntimeBootstrapper.RUNTIME_RELEASE_BASE.endsWith("runtime-bionic-11.18-r4"))
             revFile.writeText("${BionicRuntimeBootstrapper.REQUIRED_RUNTIME_REVISION}\n", Charsets.UTF_8)
             assertTrue(BionicRuntimeBootstrapper.areRuntimeBinariesReadyInDir(tmpDir))
         } finally {

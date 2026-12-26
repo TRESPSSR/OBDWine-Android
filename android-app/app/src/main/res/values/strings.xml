@@ -266,6 +266,7 @@
     <string name="settings_mono_installed">Installed (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Optional (~43 MB download) for Windows apps requiring .NET Framework.</string>
     <string name="settings_mono_install">Install .NET Runtime</string>
+    <string name="home_mono_required_hint">This app requires .NET (Wine Mono, ~43 MB download) to start.</string>
     <string name="settings_mono_remove">Remove .NET Runtime</string>
     <string name="settings_usb_cable_title">USB &amp; Cable</string>
     <string name="settings_ftdi_guide">Keep Auto for most cables. Choose D2XX Bridge for FTDI cables using ftd2xx.dll / RT-USB.dll (OP-COM, VCDS, Vasya Diagnost). Choose COM1 Serial for standard K-Line / ELM / VCP apps (Chevrolet Explorer, KKL 409.1, FORScan, INPA).</string>

@@ -74,7 +74,7 @@ class BionicArm64ecEngineTest {
         assertEquals("0", normalEnv["FEX_HALFBARRIERTSOENABLED"])
         assertEquals("1", normalEnv["FEX_SILENTLOG"])
         assertFalse(normalEnv.containsKey("FEX_OUTPUTLOG"))
-        assertEquals("-all,err+winediag,err+module,err+process", normalEnv["WINEDEBUG"])
+        assertEquals("-all,err+winediag,err+module,err+process,err+mscoree", normalEnv["WINEDEBUG"])
         assertEquals("0", normalEnv["VAGWINE_FTDI_DEBUG"])
 
         val usbEnv = BionicArm64ecEngine.buildEnvironmentMap(

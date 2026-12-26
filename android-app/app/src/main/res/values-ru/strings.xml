@@ -266,6 +266,7 @@
     <string name="settings_mono_installed">Установлено (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Необязательно (~43 МБ) для программ Windows, которым требуется .NET Framework.</string>
     <string name="settings_mono_install">Установить .NET</string>
+    <string name="home_mono_required_hint">Этой программе для запуска требуется среда .NET (Wine Mono, ~43 МБ).</string>
     <string name="settings_mono_remove">Удалить .NET</string>
     <string name="settings_usb_cable_title">USB и кабель</string>
     <string name="settings_ftdi_guide">Для большинства кабелей оставьте «Авто». Выберите «Мост D2XX» для программ через ftd2xx.dll / RT-USB.dll (OP-COM, VCDS, Вася Диагност). Выберите «COM1 (Serial)» для программ через COM-порт (Chevrolet Explorer, KKL 409.1, FORScan, INPA).</string>

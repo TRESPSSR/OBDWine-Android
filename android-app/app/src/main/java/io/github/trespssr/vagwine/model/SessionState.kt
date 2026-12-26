@@ -36,6 +36,7 @@ data class AppInstallSummary(
     val hasSerialHelper: Boolean = false,
     val hasHidHelper: Boolean = false,
     val primaryExeIs64Bit: Boolean = false,
+    val primaryExeRequiresDotNet: Boolean = false,
     val bundledInstallerPath: String = "",
     val primaryExeName: String = "",
     val primaryExePath: String = "",

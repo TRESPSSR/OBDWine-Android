@@ -127,6 +127,40 @@ class ExitCodeClassifierTest {
     }
 
     @Test
+    fun classifiesSilentDotNetExit255WhenWineMonoMissing() {
+        val missingMono = ExitCodeClassifier.classify(
+            exitCode = 255,
+            recentLogLines = emptyList(),
+            primaryExeRequiresDotNet = true,
+            hasWineMono = false,
+        )
+        assertEquals(BannerSeverity.ERROR, missingMono.single { it.code == "WINE_MONO_MISSING" }.severity)
+
+        val withMono = ExitCodeClassifier.classify(
+            exitCode = 255,
+            recentLogLines = emptyList(),
+            primaryExeRequiresDotNet = true,
+            hasWineMono = true,
+        )
+        assertTrue(withMono.none { it.code == "WINE_MONO_MISSING" })
+
+        val execBlocked = ExitCodeClassifier.classify(
+            exitCode = 126,
+            recentLogLines = emptyList(),
+            primaryExeRequiresDotNet = true,
+            hasWineMono = false,
+        )
+        assertTrue(execBlocked.any { it.code == "W_XOR_X_126" })
+        assertTrue(execBlocked.none { it.code == "WINE_MONO_MISSING" })
+
+        val fromMscoree255 = ExitCodeClassifier.classify(
+            exitCode = 255,
+            recentLogLines = listOf("0024:err:mscoree:LoadLibraryShim error reading registry key"),
+        )
+        assertEquals(BannerSeverity.ERROR, fromMscoree255.single { it.code == "WINE_MONO_MISSING" }.severity)
+    }
+
+    @Test
     fun classifiesMissingKernel32ImportAsBrokenPrefix() {
         val banners = ExitCodeClassifier.classify(
             exitCode = 53,

@@ -26,10 +26,12 @@ import io.github.trespssr.vagwine.core.ExitCodeClassifier
 import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.NsisExtractOutcome
 import io.github.trespssr.vagwine.core.NsisPackageExtractor
+import io.github.trespssr.vagwine.core.PeHeaderParser
 import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
 import io.github.trespssr.vagwine.core.SixStageProbeRunner
 import io.github.trespssr.vagwine.core.WineLocaleManager
+import io.github.trespssr.vagwine.core.WineMonoManager
 import io.github.trespssr.vagwine.model.AppSettings
 import io.github.trespssr.vagwine.model.BannerSeverity
 import io.github.trespssr.vagwine.model.CableType
@@ -542,11 +544,21 @@ class VagWineSessionService : Service() {
             LogRepository.append("session", "${engine.engineName} session exited with code $rc")
 
             if (sessionGen.get() == gen) {
+                val launchedExeForClassify = if (isInstallerRun) {
+                    installerHostPath?.let(::File)
+                } else {
+                    BionicRuntimeBootstrapper.resolvePrimaryExe(this@VagWineSessionService, settings)
+                }
+                val launchedExeRequiresDotNet =
+                    launchedExeForClassify?.let { PeHeaderParser.parseEntryPage(it)?.isDotNet } == true
+                val hasWineMono = WineMonoManager.isInstalled(this@VagWineSessionService)
                 val banners = ExitCodeClassifier.classify(
                     exitCode = rc,
                     recentLogLines = snapshotSessionLogs(),
                     context = this@VagWineSessionService,
                     userStopped = userRequestedStop.get(),
+                    primaryExeRequiresDotNet = launchedExeRequiresDotNet,
+                    hasWineMono = hasWineMono,
                 )
                 _sessionState.update {
                     it.copy(
@@ -563,11 +575,21 @@ class VagWineSessionService : Service() {
             recordSessionLog("[service] Error: ${t.message}")
             LogRepository.append("service", "Error: ${t.message}")
             if (sessionGen.get() == gen) {
+                val launchedExeForClassify = if (isInstallerRun) {
+                    installerHostPath?.let(::File)
+                } else {
+                    BionicRuntimeBootstrapper.resolvePrimaryExe(this@VagWineSessionService, settings)
+                }
+                val launchedExeRequiresDotNet =
+                    launchedExeForClassify?.let { PeHeaderParser.parseEntryPage(it)?.isDotNet } == true
+                val hasWineMono = WineMonoManager.isInstalled(this@VagWineSessionService)
                 val banners = ExitCodeClassifier.classify(
                     exitCode = rc,
                     recentLogLines = snapshotSessionLogs(),
                     context = this@VagWineSessionService,
                     userStopped = userRequestedStop.get(),
+                    primaryExeRequiresDotNet = launchedExeRequiresDotNet,
+                    hasWineMono = hasWineMono,
                 )
                 _sessionState.update {
                     it.copy(
