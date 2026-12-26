@@ -575,8 +575,8 @@ class VagWineSessionService : Service() {
             recordSessionLog("[service] Error: ${t.message}")
             LogRepository.append("service", "Error: ${t.message}")
             if (sessionGen.get() == gen) {
-                val launchedExeForClassify = if (isInstallerRun) {
-                    installerHostPath?.let(::File)
+                val launchedExeForClassify = if (!installerHostPath.isNullOrBlank()) {
+                    File(installerHostPath)
                 } else {
                     BionicRuntimeBootstrapper.resolvePrimaryExe(this@VagWineSessionService, settings)
                 }
