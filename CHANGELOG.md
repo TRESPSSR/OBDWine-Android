@@ -4,7 +4,7 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0-beta.9] - 2026-12-26
 
 ### Added
 - **`.NET` (`Wine Mono`) auto-detection & Home 1-tap install (`PeHeaderParser`, `BionicRuntimeBootstrapper`, `SessionState`, `LauncherScreen`, `ExitCodeClassifier`, `AppSettings`, 3-locale strings):**
@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **FEX adaptive per-page hot-SMC promotion (`runtime-bionic-11.18-r4`, `fex-patches/03-adaptive-smc-full.patch`):** Fixes upstream `SMCDetectionDisabled != CONFIG_SMC_MTRACK` check and promotes hot RWX self-modifying/decrypting code pages after 4 faults to avoid repeated `NtProtectVirtualMemory` RX↔RWX thrashing (eliminates multi-minute OP-COM `08/2010` UI and AutoScan stalls while keeping `drive_c/` intact after the 1-tap runtime update on Home).
+
+### Changed
+- **Runtime upgrade & version:** Upgrades required Wine runtime to `runtime-bionic-11.18-r4` (prompts a 1-tap runtime update on Home while preserving `drive_c/`); bumped `versionCode = 27` (`0.3.0-beta.9`).
 
 ## [0.3.0-beta.8] - 2026-12-26
 
