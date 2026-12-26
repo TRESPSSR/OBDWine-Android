@@ -11,7 +11,7 @@ on:
       release_tag:
         description: "GitHub release tag to publish runtime archive to"
         required: false
-        default: "runtime-bionic-11.18-r3"
+        default: "runtime-bionic-11.18-r4"
         type: string
   push:
     branches:
@@ -572,7 +572,7 @@ jobs:
           find "$STAGE_DIR/lib" -name '*.a' -delete
 
           # Record runtime revision marker so apps detect updated runtime patches cleanly
-          printf '%s\n' "11.18-r3" > "$STAGE_DIR/.vagwine-runtime-rev"
+          printf '%s\n' "11.18-r4" > "$STAGE_DIR/.vagwine-runtime-rev"
 
           mkdir -p "$HOME/dist"
           XZ_OPT="-T0 -6" tar -C "$STAGE_DIR" -cJf "$HOME/dist/vagwine-11.18-bionic-arm64ec.tar.xz" .
@@ -606,7 +606,7 @@ jobs:
       - name: Publish runtime pre-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.release_tag || 'runtime-bionic-11.18-r3' }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'runtime-bionic-11.18-r4' }}
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^runtime-bionic-[A-Za-z0-9._-]+$ ]]; then
             echo "Invalid release_tag: $RELEASE_TAG" >&2
@@ -620,17 +620,21 @@ jobs:
             echo "Refusing to overwrite immutable runtime tag runtime-bionic-11.18-r2" >&2
             exit 1
           fi
+          if [ "$RELEASE_TAG" = "runtime-bionic-11.18-r3" ]; then
+            echo "Refusing to overwrite immutable runtime tag runtime-bionic-11.18-r3" >&2
+            exit 1
+          fi
           SHA=$(awk '{print $1}' dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
           NOTES=$(printf '%s\n' \
             "Native Android Bionic ARM64EC Wine 11.18 bundle (\`${RELEASE_TAG}\`, commit \`${{ github.sha }}\`)." \
             "" \
             "- Wine source: \`wine-11.18\` (\`7b3fff76fa5178f6ce0141b2c776afa2a822f101\`)" \
-            "- CPU translators: patched \`libwow64fex.dll\` & \`libarm64ecfex.dll\` (\`5c82a4d3ccfdc30db601e32b2abdefe33eb968d5\` with \`#DE\` divide-by-zero & nonfatal config patches)" \
+            "- CPU translators: patched \`libwow64fex.dll\` & \`libarm64ecfex.dll\` (\`5c82a4d3ccfdc30db601e32b2abdefe33eb968d5\` with \`#DE\` divide-by-zero, nonfatal config, and \`03-adaptive-smc-full.patch\` adaptive per-page hot-SMC promotion + \`CONFIG_SMC_MTRACK\` fix)" \
             "- Bundled native Bionic ARM64 \`bin/7zz\` (7-Zip 24.09, \`DISABLE_RAR=1\`) for 32-bit NSIS extraction" \
             "- Built-in \`winebus.so\` Android USB HID broker (\`VCDS_HID_SOCK\`) & \`ws2_32\` DNS filter (\`VCDS_BLOCK_ROSSTECH\`)" \
             "- Built-in \`ntdll/serial.c\` Android serial control bridge (\`VAGWINE_SERIAL_CTRL_SOCK\`) with \`TCGETS2\`/\`TCSETS2\` -> \`TCGETS\`/\`TCSETS\` fallback and K-Line BREAK/modem/purge forwarding" \
             "- Strict 16 KB ELF LOAD alignment across all bundled binaries and libraries (including \`wine-preloader\` and NDK-built \`libXcursor.so\`)" \
-            "- Runtime revision marker: \`.vagwine-runtime-rev\` = \`11.18-r3\`" \
+            "- Runtime revision marker: \`.vagwine-runtime-rev\` = \`11.18-r4\`" \
             "- SHA-256: \`${SHA}\`")
           if gh release view "$RELEASE_TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
