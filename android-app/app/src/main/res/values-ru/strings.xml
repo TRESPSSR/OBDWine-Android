@@ -46,7 +46,7 @@
     <!-- Step 2: Diagnostic Software -->
     <string name="step2_title">2. Диагностическая программа</string>
     <string name="step2_locked_hint">Сначала выполните шаг 1 (установите движок запуска), затем установите программу.</string>
-    <string name="step2_empty_hint">Файлы программы не найдены. Выберите установщик .exe.</string>
+    <string name="step2_empty_hint">Файлы программы не найдены. Выберите установщик (.exe / .msi) или архив (.zip / .7z).</string>
     <string name="step2_installed_summary">Установлено: %1$s</string>
     <string name="step2_bin_primary_exe">Основной EXE (%1$s)</string>
     <string name="step2_bin_backup_exe">Резервный EXE (%1$s)</string>
@@ -55,7 +55,7 @@
     <string name="step2_arch_32">32-бит</string>
     <string name="step2_arch_64">64-бит</string>
     <string name="step2_switch_32bit">Переключить на 32-бит</string>
-    <string name="step2_install_exe">Установить (.exe)</string>
+    <string name="step2_install_exe">Установить (.exe / .zip / .7z)</string>
     <string name="step2_add_helper">Добавить загрузчик (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
@@ -78,7 +78,7 @@
     <!-- Guided Instructions -->
     <string name="guide_title">Пошаговая инструкция</string>
     <string name="guide_step1">1. Нажмите «Установить движок» на шаге 1.</string>
-    <string name="guide_step2">2. На шаге 2 выберите установщик .exe.</string>
+    <string name="guide_step2">2. На шаге 2 выберите установщик (.exe / .msi) или архив программы (.zip / .7z).</string>
     <string name="guide_step3">3. Добавьте совместимый загрузчик (.exe), только если он требуется вашему интерфейсу.</string>
     <string name="guide_step4">4. Сначала подключите кабель к телефону и разрешите доступ, затем подключите к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
     <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить в Настройки -&gt; Расширенные.</string>
@@ -232,16 +232,16 @@
     <string name="banner_mono_missing_title">Требуется среда .NET (Wine Mono)</string>
     <string name="banner_mono_missing_detail">Этой программе для запуска нужен .NET. Откройте Настройки → Расширенные → Среда .NET (Wine Mono), нажмите «Установить» и запустите снова.</string>
     <string name="banner_missing_app_dll_title">Не хватает файлов программы (DLL)</string>
-    <string name="banner_missing_app_dll_detail">Программе не удалось загрузить нужные библиотеки (%1$s). Импортируйте полный .zip-архив программы или запустите установщик вместо выбора одного .exe-файла.</string>
+    <string name="banner_missing_app_dll_detail">Программе не удалось загрузить нужные библиотеки (%1$s). Импортируйте полный .zip / .7z-архив программы или запустите установщик вместо выбора одного .exe-файла.</string>
     <string name="banner_dll_not_found_title">Отсутствует библиотека или системный файл (код 53)</string>
-    <string name="banner_dll_not_found_detail">Программа завершилась, так как не удалось загрузить нужную библиотеку (DLL). Проверьте имя файла в Логах: импортируйте полный .zip-архив или установщик вместо одного .exe, либо нажмите «Восстановить Wine» в Настройках, если повреждены системные файлы Windows.</string>
+    <string name="banner_dll_not_found_detail">Программа завершилась, так как не удалось загрузить нужную библиотеку (DLL). Проверьте имя файла в Логах: импортируйте полный .zip / .7z-архив или установщик вместо одного .exe, либо нажмите «Восстановить Wine» в Настройках, если повреждены системные файлы Windows.</string>
     <string name="banner_x11_failed_title">Не удалось подключиться к экрану</string>
     <string name="banner_x11_failed_detail">Перезапустите встроенный экран с Главной и повторите запуск.</string>
 
     <!-- Built-in File & Folder Browser -->
     <string name="settings_builtin_picker_title">Встроенный выбор файлов</string>
     <string name="settings_builtin_picker_desc">Для магнитол Android, где системный выбор файлов не работает или сразу закрывается.</string>
-    <string name="picker_title_installer">Выберите установщик (.exe)</string>
+    <string name="picker_title_installer">Выберите программу (.exe / .msi / .zip / .7z)</string>
     <string name="picker_title_helper">Выберите загрузчик (.exe / архив)</string>
     <string name="picker_title_archive">Выберите архив движка</string>
     <string name="picker_title_wallpaper">Выберите фон</string>
@@ -260,8 +260,8 @@
     <string name="step2_add_helper_optional">Добавить загрузчик (.exe) — необязательно</string>
     <string name="settings_active_exe_title">Запускаемый файл (.exe)</string>
     <string name="files_set_launch_app">Выбрать</string>
-    <string name="settings_run_extra_installer">Запустить драйвер / доп. установщик (.exe / .msi)</string>
-    <string name="picker_title_extra_installer">Выберите драйвер / установщик (.exe / .msi)</string>
+    <string name="settings_run_extra_installer">Драйвер / доп. программа (.exe / .msi / .zip / .7z)</string>
+    <string name="picker_title_extra_installer">Выберите драйвер / доп. файл (.exe / .msi / .zip / .7z)</string>
     <string name="settings_mono_title">Среда .NET (Wine Mono)</string>
     <string name="settings_mono_installed">Установлено (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Необязательно (~43 МБ) для программ Windows, которым требуется .NET Framework.</string>

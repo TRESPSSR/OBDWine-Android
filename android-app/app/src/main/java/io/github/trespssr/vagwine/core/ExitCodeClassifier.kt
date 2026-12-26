@@ -157,7 +157,7 @@ object ExitCodeClassifier {
                         detail = str(
                             context,
                             R.string.banner_missing_app_dll_detail,
-                            "The app could not load required library files ($dllSummary). Import the full portable .zip archive or run the installer instead of selecting only a standalone .exe file.",
+                            "The app could not load required library files ($dllSummary). Import the full portable .zip / .7z archive or run the installer instead of selecting only a standalone .exe file.",
                             dllSummary,
                         ),
                         severity = BannerSeverity.ERROR,
@@ -175,7 +175,7 @@ object ExitCodeClassifier {
                         detail = str(
                             context,
                             R.string.banner_dll_not_found_detail,
-                            "The app exited because a required DLL could not be loaded. Check Logs for the missing DLL name: import the full .zip archive or installer instead of a single .exe, or tap Repair Wine in Settings if core Windows files are missing.",
+                            "The app exited because a required DLL could not be loaded. Check Logs for the missing DLL name: import the full .zip / .7z archive or installer instead of a single .exe, or tap Repair Wine in Settings if core Windows files are missing.",
                         ),
                         severity = BannerSeverity.ERROR,
                     )

@@ -1,6 +1,8 @@
 package io.github.trespssr.vagwine
 
 import io.github.trespssr.vagwine.core.AppFileImporter
+import io.github.trespssr.vagwine.core.ArchiveKind
+import io.github.trespssr.vagwine.ui.LocalPickerKind
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.Charset
@@ -96,6 +98,64 @@ class AppFileImporterTest {
         File(nestedDir, "FORScan.exe").writeBytes(pe32)
 
         assertEquals(shallowRoot.canonicalPath, importer.findPrimaryAppRootDir(shallowRoot)?.canonicalPath)
+    }
+
+    @Test
+    fun detectArchiveKindUsesMagicBytesAndExtensionSafely() {
+        val importer = AppFileImporter()
+        val dir = tempFolder.newFolder("magic-test")
+
+        val extlessZip = File(dir, "bundle")
+        writeZip(extlessZip, Charsets.UTF_8, listOf("app.txt" to "hi"))
+        assertEquals(ArchiveKind.ZIP, importer.detectArchiveKind(extlessZip, extlessZip.name))
+
+        val sevenZip = File(dir, "archive.7zip")
+        sevenZip.writeBytes(byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C, 0x00, 0x04))
+        assertEquals(ArchiveKind.SEVEN_ZIP, importer.detectArchiveKind(sevenZip, sevenZip.name))
+
+        val extless7z = File(dir, "packed")
+        extless7z.writeBytes(byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C, 0x00, 0x04))
+        assertEquals(ArchiveKind.SEVEN_ZIP, importer.detectArchiveKind(extless7z, extless7z.name))
+
+        val peNamed7z = File(dir, "fake.7z")
+        peNamed7z.writeBytes(buildMinimalPe32Bytes())
+        assertEquals(null, importer.detectArchiveKind(peNamed7z, peNamed7z.name))
+
+        val peNamedZip = File(dir, "fake.zip")
+        peNamedZip.writeBytes(buildMinimalPe32Bytes())
+        assertEquals(null, importer.detectArchiveKind(peNamedZip, peNamedZip.name))
+
+        val msiFile = File(dir, "setup.msi")
+        msiFile.writeBytes(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(), 0x00, 0x00))
+        assertEquals(null, importer.detectArchiveKind(msiFile, msiFile.name))
+    }
+
+    @Test
+    fun findInstallerInExtractedDirPrefersSetupAndShallowerDepth() {
+        val importer = AppFileImporter()
+        val pe32 = buildMinimalPe32Bytes()
+        val extractRoot = tempFolder.newFolder("installer-extract")
+
+        File(extractRoot, "unins000.exe").writeBytes(pe32)
+        File(extractRoot, "DPInst.exe").writeBytes(pe32)
+        val nested = File(extractRoot, "nested").apply { mkdirs() }
+        File(nested, "FORScanSetup.exe").writeBytes(pe32)
+        val rootSetup = File(extractRoot, "FORScanSetup.exe")
+        rootSetup.writeBytes(pe32)
+        assertEquals(rootSetup.canonicalPath, importer.findInstallerInExtractedDir(extractRoot)?.canonicalPath)
+
+        val msiRoot = tempFolder.newFolder("msi-extract")
+        val msi = File(msiRoot, "driver.msi")
+        msi.writeBytes(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte()))
+        File(msiRoot, "readme.exe").writeBytes(pe32)
+        assertEquals(msi.canonicalPath, importer.findInstallerInExtractedDir(msiRoot)?.canonicalPath)
+    }
+
+    @Test
+    fun installerPickersAcceptZipAnd7zArchives() {
+        val expected = setOf("exe", "msi", "zip", "7z")
+        assertEquals(expected, LocalPickerKind.INSTALLER_EXE.extensions)
+        assertEquals(expected, LocalPickerKind.EXTRA_INSTALLER.extensions)
     }
 
     private fun writeZip(target: File, charset: Charset, entries: List<Pair<String, String>>) {

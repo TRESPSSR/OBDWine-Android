@@ -46,7 +46,7 @@
     <!-- Step 2: Diagnostic Software -->
     <string name="step2_title">2. Logiciel de diagnostic</string>
     <string name="step2_locked_hint">Terminez l’étape 1 (moteur Wine) avant d’installer le logiciel.</string>
-    <string name="step2_empty_hint">Aucun logiciel de diagnostic installé. Sélectionnez un programme d’installation .exe.</string>
+    <string name="step2_empty_hint">Aucun logiciel de diagnostic installé. Sélectionnez un installeur (.exe / .msi) ou une archive (.zip / .7z).</string>
     <string name="step2_installed_summary">Installé : %1$s</string>
     <string name="step2_bin_primary_exe">EXE principal (%1$s)</string>
     <string name="step2_bin_backup_exe">EXE de secours (%1$s)</string>
@@ -55,7 +55,7 @@
     <string name="step2_arch_32">32 bits</string>
     <string name="step2_arch_64">64 bits</string>
     <string name="step2_switch_32bit">Passer à l’exécutable 32 bits</string>
-    <string name="step2_install_exe">Installer le logiciel (.exe)</string>
+    <string name="step2_install_exe">Installer le logiciel (.exe / .zip / .7z)</string>
     <string name="step2_add_helper">Ajouter un lanceur (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
@@ -78,7 +78,7 @@
     <!-- Guided Instructions -->
     <string name="guide_title">Guide pas à pas</string>
     <string name="guide_step1">1. Appuyez sur Installer le moteur Wine à l’étape 1.</string>
-    <string name="guide_step2">2. À l’étape 2, sélectionnez votre programme d’installation .exe.</string>
+    <string name="guide_step2">2. À l’étape 2, sélectionnez votre installeur (.exe / .msi) ou archive (.zip / .7z).</string>
     <string name="guide_step3">3. Ajoutez un lanceur compatible (.exe) uniquement si votre interface en nécessite un.</string>
     <string name="guide_step4">4. Branchez d’abord le câble USB au téléphone et autorisez l’accès, puis connectez-le au véhicule (contact mis) et appuyez sur Lancer.</string>
     <string name="guide_step5">5. Les versions russes (RUS) sont détectées automatiquement. Vous pouvez modifier l’encodage du texte dans Paramètres → Avancé.</string>
@@ -232,16 +232,16 @@
     <string name="banner_mono_missing_title">Exécution .NET (Wine Mono) requise</string>
     <string name="banner_mono_missing_detail">Ce logiciel nécessite .NET pour démarrer. Ouvrez Paramètres → Avancé → Exécution .NET (Wine Mono), appuyez sur Installer puis relancez.</string>
     <string name="banner_missing_app_dll_title">Fichiers du programme manquants (DLL)</string>
-    <string name="banner_missing_app_dll_detail">Le logiciel n’a pas pu charger des bibliothèques requises (%1$s). Importez l’archive .zip complète ou lancez l’installeur au lieu de sélectionner un seul fichier .exe.</string>
+    <string name="banner_missing_app_dll_detail">Le logiciel n’a pas pu charger des bibliothèques requises (%1$s). Importez l’archive .zip / .7z complète ou lancez l’installeur au lieu de sélectionner un seul fichier .exe.</string>
     <string name="banner_dll_not_found_title">Bibliothèque ou fichier système manquant (code 53)</string>
-    <string name="banner_dll_not_found_detail">Le logiciel s’est arrêté car une DLL requise est introuvable. Vérifiez son nom dans les Journaux : importez l’archive .zip complète ou l’installeur au lieu d’un seul .exe, ou appuyez sur Réparer Wine dans les paramètres si des fichiers Windows manquent.</string>
+    <string name="banner_dll_not_found_detail">Le logiciel s’est arrêté car une DLL requise est introuvable. Vérifiez son nom dans les Journaux : importez l’archive .zip / .7z complète ou l’installeur au lieu d’un seul .exe, ou appuyez sur Réparer Wine dans les paramètres si des fichiers Windows manquent.</string>
     <string name="banner_x11_failed_title">Impossible de se connecter à l’affichage</string>
     <string name="banner_x11_failed_detail">Redémarrez la session d’affichage intégrée depuis l’accueil et relancez le logiciel.</string>
 
     <!-- Built-in File & Folder Browser -->
     <string name="settings_builtin_picker_title">Utiliser le navigateur de fichiers intégré</string>
     <string name="settings_builtin_picker_desc">À utiliser sur les autoradios Android si le sélecteur de fichiers système est absent ou se ferme immédiatement.</string>
-    <string name="picker_title_installer">Choisir le programme d’installation (.exe)</string>
+    <string name="picker_title_installer">Choisir le logiciel (.exe / .msi / .zip / .7z)</string>
     <string name="picker_title_helper">Choisir un lanceur (.exe / archive)</string>
     <string name="picker_title_archive">Choisir l’archive du moteur</string>
     <string name="picker_title_wallpaper">Choisir le fond d’écran</string>
@@ -260,8 +260,8 @@
     <string name="step2_add_helper_optional">Ajouter un lanceur (.exe) – facultatif</string>
     <string name="settings_active_exe_title">Exécutable à lancer</string>
     <string name="files_set_launch_app">Utiliser</string>
-    <string name="settings_run_extra_installer">Exécuter un pilote / module (.exe / .msi)</string>
-    <string name="picker_title_extra_installer">Choisir un pilote / module (.exe / .msi)</string>
+    <string name="settings_run_extra_installer">Pilote / module (.exe / .msi / .zip / .7z)</string>
+    <string name="picker_title_extra_installer">Choisir un pilote / module (.exe / .msi / .zip / .7z)</string>
     <string name="settings_mono_title">Exécution .NET (Wine Mono)</string>
     <string name="settings_mono_installed">Installé (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Optionnel (~43 Mo) pour les logiciels Windows nécessitant .NET Framework.</string>

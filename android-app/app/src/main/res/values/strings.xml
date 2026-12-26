@@ -46,7 +46,7 @@
     <!-- Step 2: Diagnostic Software -->
     <string name="step2_title">2. Diagnostic Software</string>
     <string name="step2_locked_hint">Complete Step 1 (Runtime Engine) before installing software.</string>
-    <string name="step2_empty_hint">No diagnostic software installed yet. Pick an installer .exe to install.</string>
+    <string name="step2_empty_hint">No diagnostic software installed yet. Pick an installer (.exe / .msi) or portable archive (.zip / .7z).</string>
     <string name="step2_installed_summary">Installed: %1$s</string>
     <string name="step2_bin_primary_exe">Main EXE (%1$s)</string>
     <string name="step2_bin_backup_exe">Backup EXE (%1$s)</string>
@@ -55,7 +55,7 @@
     <string name="step2_arch_32">32-bit</string>
     <string name="step2_arch_64">64-bit</string>
     <string name="step2_switch_32bit">Switch to 32-bit Binary</string>
-    <string name="step2_install_exe">Install App (.exe)</string>
+    <string name="step2_install_exe">Install App (.exe / .zip / .7z)</string>
     <string name="step2_add_helper">Add launcher (.exe)</string>
 
     <!-- USB Cable & Launch Mode -->
@@ -78,7 +78,7 @@
     <!-- Guided Instructions -->
     <string name="guide_title">Step-by-Step Guide</string>
     <string name="guide_step1">1. Tap Install Runtime Engine in Step 1.</string>
-    <string name="guide_step2">2. In Step 2, pick your installer .exe.</string>
+    <string name="guide_step2">2. In Step 2, pick your installer (.exe / .msi) or portable archive (.zip / .7z).</string>
     <string name="guide_step3">3. Add a compatible launcher (.exe) only if your interface requires one.</string>
     <string name="guide_step4">4. Plug the USB cable into your phone first and allow access, then connect to the car (ignition ON) and tap Launch.</string>
     <string name="guide_step5">5. Russian (RUS) builds are detected automatically. You can override text encoding in Settings -&gt; Advanced.</string>
@@ -232,16 +232,16 @@
     <string name="banner_mono_missing_title">.NET Runtime (Wine Mono) required</string>
     <string name="banner_mono_missing_detail">This app requires .NET to start. Open Settings → Advanced → .NET Runtime (Wine Mono), tap Install, then launch again.</string>
     <string name="banner_missing_app_dll_title">Missing program files (DLL)</string>
-    <string name="banner_missing_app_dll_detail">The app could not load required library files (%1$s). Import the full portable .zip archive or run the installer instead of selecting only a standalone .exe file.</string>
+    <string name="banner_missing_app_dll_detail">The app could not load required library files (%1$s). Import the full portable .zip / .7z archive or run the installer instead of selecting only a standalone .exe file.</string>
     <string name="banner_dll_not_found_title">Missing library or system file (code 53)</string>
-    <string name="banner_dll_not_found_detail">The app exited because a required DLL could not be loaded. Check Logs for the missing DLL name: import the full .zip archive or installer instead of a single .exe, or tap Repair Wine in Settings if core Windows files are missing.</string>
+    <string name="banner_dll_not_found_detail">The app exited because a required DLL could not be loaded. Check Logs for the missing DLL name: import the full .zip / .7z archive or installer instead of a single .exe, or tap Repair Wine in Settings if core Windows files are missing.</string>
     <string name="banner_x11_failed_title">Could not connect to display</string>
     <string name="banner_x11_failed_detail">Restart the built-in display session from Home and try launching again.</string>
 
     <!-- Built-in File & Folder Browser -->
     <string name="settings_builtin_picker_title">Use built-in file browser</string>
     <string name="settings_builtin_picker_desc">Use on Android head units where the system file picker is missing or closes right away.</string>
-    <string name="picker_title_installer">Choose Installer (.exe)</string>
+    <string name="picker_title_installer">Choose App (.exe / .msi / .zip / .7z)</string>
     <string name="picker_title_helper">Choose Launcher (.exe / archive)</string>
     <string name="picker_title_archive">Choose Runtime Archive</string>
     <string name="picker_title_wallpaper">Choose Background Image</string>
@@ -260,8 +260,8 @@
     <string name="step2_add_helper_optional">Add launcher (.exe) – optional</string>
     <string name="settings_active_exe_title">Launch executable</string>
     <string name="files_set_launch_app">Use as app</string>
-    <string name="settings_run_extra_installer">Run driver / add-on (.exe / .msi)</string>
-    <string name="picker_title_extra_installer">Choose Driver / Add-on (.exe / .msi)</string>
+    <string name="settings_run_extra_installer">Run driver / add-on (.exe / .msi / .zip / .7z)</string>
+    <string name="picker_title_extra_installer">Choose Driver / Add-on (.exe / .msi / .zip / .7z)</string>
     <string name="settings_mono_title">.NET Runtime (Wine Mono)</string>
     <string name="settings_mono_installed">Installed (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Optional (~43 MB download) for Windows apps requiring .NET Framework.</string>

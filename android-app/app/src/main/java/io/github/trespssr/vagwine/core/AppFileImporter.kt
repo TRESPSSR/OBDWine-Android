@@ -17,6 +17,17 @@ import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+enum class ArchiveKind {
+    ZIP,
+    SEVEN_ZIP,
+}
+
+sealed class AppPackageStageResult {
+    data class LaunchInstaller(val installerFile: File) : AppPackageStageResult()
+    data class ImportedPortableApp(val exeFile: File) : AppPackageStageResult()
+    data class ImportedHelper(val exeFile: File) : AppPackageStageResult()
+}
+
 class AppFileImporter {
     private fun isValidEntryName(rawName: String): Boolean =
         rawName.isNotBlank() &&
@@ -83,6 +94,119 @@ class AppFileImporter {
         return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") fallback else cleaned
     }
 
+    internal fun detectArchiveKind(file: File, fileName: String): ArchiveKind? {
+        if (file.isFile && file.length() >= 2L) {
+            val header = ByteArray(6)
+            val read = runCatching {
+                FileInputStream(file).use { it.read(header) }
+            }.getOrDefault(0)
+            if (read >= 2 && header[0] == 0x4D.toByte() && header[1] == 0x5A.toByte()) {
+                return null
+            }
+            if (read >= 4 &&
+                header[0] == 0xD0.toByte() &&
+                header[1] == 0xCF.toByte() &&
+                header[2] == 0x11.toByte() &&
+                header[3] == 0xE0.toByte()
+            ) {
+                return null
+            }
+            if (read >= 6 &&
+                header[0] == 0x37.toByte() &&
+                header[1] == 0x7A.toByte() &&
+                header[2] == 0xBC.toByte() &&
+                header[3] == 0xAF.toByte() &&
+                header[4] == 0x27.toByte() &&
+                header[5] == 0x1C.toByte()
+            ) {
+                return ArchiveKind.SEVEN_ZIP
+            }
+            if (read >= 4 &&
+                header[0] == 0x50.toByte() &&
+                header[1] == 0x4B.toByte() &&
+                (
+                    (header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) ||
+                        (header[2] == 0x05.toByte() && header[3] == 0x06.toByte()) ||
+                        (header[2] == 0x07.toByte() && header[3] == 0x08.toByte())
+                    )
+            ) {
+                return ArchiveKind.ZIP
+            }
+        }
+        val lower = fileName.lowercase(Locale.US)
+        return when {
+            lower.endsWith(".zip") -> ArchiveKind.ZIP
+            lower.endsWith(".7z") || lower.endsWith(".7zip") -> ArchiveKind.SEVEN_ZIP
+            else -> null
+        }
+    }
+
+    suspend fun stageOrImportAppPackage(
+        context: Context,
+        fileUri: Uri,
+        settings: AppSettings,
+        onLog: (String) -> Unit,
+    ): AppPackageStageResult? = withContext(Dispatchers.IO) {
+        val displayName = queryDisplayName(context, fileUri) ?: "App-Installer.exe"
+        val isMsi = displayName.lowercase(Locale.US).endsWith(".msi")
+        val fallbackName = if (isMsi) "Installer.msi" else "App-Installer.exe"
+        val safeName = sanitizeFileName(displayName, fallbackName)
+        val archiveStage = File(context.cacheDir, "vagwine-archive-stage").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val stagedFile = File(archiveStage, safeName)
+        return@withContext try {
+            val stream = openUriInputStream(context, fileUri)
+            if (stream == null) {
+                onLog("Failed to read selected file: $displayName")
+                null
+            } else {
+                stream.use { input ->
+                    stagedFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (stagedFile.length() == 0L) {
+                    onLog("Selected file is empty: $displayName")
+                    null
+                } else {
+                    val archiveKind = detectArchiveKind(stagedFile, safeName)
+                    if (archiveKind == null) {
+                        val stageDir = File(context.cacheDir, "vcds-installer").apply {
+                            deleteRecursively()
+                            mkdirs()
+                        }
+                        val dstFile = File(stageDir, safeName)
+                        if (!stagedFile.renameTo(dstFile)) {
+                            stagedFile.copyTo(dstFile, overwrite = true)
+                            stagedFile.delete()
+                        }
+                        if (dstFile.name.lowercase(Locale.US).endsWith(".exe")) {
+                            runCatching { Os.chmod(dstFile.absolutePath, 0b111_101_101) }
+                        }
+                        onLog("Staged installer executable: ${dstFile.name} (${dstFile.length()} bytes)")
+                        AppPackageStageResult.LaunchInstaller(dstFile)
+                    } else {
+                        extractAndImportArchive(
+                            context = context,
+                            settings = settings,
+                            stagedArchive = stagedFile,
+                            displayName = displayName,
+                            safeName = safeName,
+                            archiveKind = archiveKind,
+                            allowInstaller = true,
+                            onLog = onLog,
+                        )
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            onLog("Failed preparing package ($displayName): ${t.message}")
+            null
+        } finally {
+            archiveStage.deleteRecursively()
+        }
+    }
+
     suspend fun stageInstallerExe(
         context: Context,
         fileUri: Uri,
@@ -123,6 +247,87 @@ class AppFileImporter {
         }
     }
 
+    private fun extractAndImportArchive(
+        context: Context,
+        settings: AppSettings,
+        stagedArchive: File,
+        displayName: String,
+        safeName: String,
+        archiveKind: ArchiveKind,
+        allowInstaller: Boolean,
+        onLog: (String) -> Unit,
+    ): AppPackageStageResult? {
+        val engine = RuntimeEngineRegistry.forSettings(settings)
+        val prefixDir = engine.winePrefixDir(context, settings)
+        val targetDir = engine.appDir(context, settings).apply { mkdirs() }
+        val extractRoot = File(stagedArchive.parentFile, "extracted").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val extractedOk = when (archiveKind) {
+            ArchiveKind.ZIP -> extractZipSafely(stagedArchive, extractRoot, onLog)
+            ArchiveKind.SEVEN_ZIP -> extract7zSafely(context, settings, stagedArchive, extractRoot, onLog)
+        }
+        if (!extractedOk) return null
+
+        val appSourceDir = findPrimaryAppRootDir(extractRoot)
+        if (appSourceDir != null) {
+            val stem = sanitizeDirStem(safeName)
+            val portableDir = File(prefixDir, "drive_c/Apps/$stem").apply { mkdirs() }
+            val copied = copyLocalTree(appSourceDir, portableDir)
+            val resolvedApp = WineRuntimeUtils.findPrimaryExeInDir(portableDir)
+            if (copied > 0 && resolvedApp != null) {
+                onLog("Extracted $copied app file(s) from $displayName -> ${resolvedApp.absolutePath}")
+                return AppPackageStageResult.ImportedPortableApp(resolvedApp)
+            }
+        }
+
+        val helperSourceDir = findHelperRootDir(extractRoot)
+        if (helperSourceDir != null) {
+            val rossDir = resolveHelperTargetDir(context, settings, prefixDir, targetDir)
+            val copied = copyLocalTree(helperSourceDir, rossDir)
+            val resolved = WineRuntimeUtils.findSerialHelperExe(rossDir)
+                ?: WineRuntimeUtils.findHidHelperExe(prefixDir, rossDir)
+                ?: rossDir.listFiles()?.firstOrNull {
+                    it.isFile && WineRuntimeUtils.isHelperExeName(it.name)
+                }
+            if (copied == 0 || resolved == null) {
+                onLog("No helper executable found inside $displayName")
+                return null
+            }
+            onLog("Extracted $copied helper file(s) from $displayName -> ${resolved.name}")
+            return AppPackageStageResult.ImportedHelper(resolved)
+        }
+
+        if (allowInstaller) {
+            val installer = findInstallerInExtractedDir(extractRoot)
+            if (installer != null) {
+                val fallback = if (installer.name.lowercase(Locale.US).endsWith(".msi")) "Installer.msi" else "Installer.exe"
+                val installerName = sanitizeFileName(installer.name, fallback)
+                val stageDir = File(context.cacheDir, "vcds-installer").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+                val stagedInstaller = File(stageDir, installerName)
+                installer.copyTo(stagedInstaller, overwrite = true)
+                if (stagedInstaller.name.lowercase(Locale.US).endsWith(".exe")) {
+                    runCatching { Os.chmod(stagedInstaller.absolutePath, 0b111_101_101) }
+                }
+                onLog("Extracted installer ${stagedInstaller.name} from $displayName")
+                return AppPackageStageResult.LaunchInstaller(stagedInstaller)
+            }
+        }
+
+        onLog(
+            if (allowInstaller) {
+                "No installer, helper, or diagnostic executable found inside $displayName"
+            } else {
+                "No helper or diagnostic executable found inside $displayName"
+            },
+        )
+        return null
+    }
+
     suspend fun importSingleFileToAppDir(
         context: Context,
         fileUri: Uri,
@@ -132,6 +337,11 @@ class AppFileImporter {
         val displayName = queryDisplayName(context, fileUri) ?: "Helper.exe"
         val safeName = sanitizeFileName(displayName, "Helper.exe")
         val lower = safeName.lowercase(Locale.US)
+        val archiveStage = File(context.cacheDir, "vagwine-helper-stage").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val stagedFile = File(archiveStage, safeName)
         var tmpFile: File? = null
         try {
             val engine = RuntimeEngineRegistry.forSettings(settings)
@@ -139,63 +349,35 @@ class AppFileImporter {
             val targetDir = engine.appDir(context, settings).apply { mkdirs() }
             WineRuntimeUtils.restoreOrphanedFtdiBackups(targetDir, onLog)
 
-            if (lower.endsWith(".zip") || lower.endsWith(".7z")) {
-                val archiveStage = File(context.cacheDir, "vagwine-helper-stage").apply {
-                    deleteRecursively()
-                    mkdirs()
-                }
-                val stagedArchive = File(archiveStage, safeName).also { tmpFile = it }
-                try {
-                    openUriInputStream(context, fileUri)?.use { input ->
-                        stagedArchive.outputStream().use { output -> input.copyTo(output) }
-                    } ?: run {
-                        onLog("Failed to read selected helper archive: $displayName")
-                        return@withContext null
-                    }
-                    if (stagedArchive.length() == 0L) {
-                        onLog("Selected helper archive is empty: $displayName")
-                        return@withContext null
-                    }
-                    val extractRoot = File(archiveStage, "extracted").apply { mkdirs() }
-                    val extractedOk = if (lower.endsWith(".zip")) {
-                        extractZipSafely(stagedArchive, extractRoot, onLog)
-                    } else {
-                        extract7zSafely(context, settings, stagedArchive, extractRoot, onLog)
-                    }
-                    if (!extractedOk) return@withContext null
-                    val appSourceDir = findPrimaryAppRootDir(extractRoot)
-                    if (appSourceDir != null) {
-                        val stem = sanitizeDirStem(safeName)
-                        val portableDir = File(prefixDir, "drive_c/Apps/$stem").apply { mkdirs() }
-                        val copied = copyLocalTree(appSourceDir, portableDir)
-                        val resolvedApp = WineRuntimeUtils.findPrimaryExeInDir(portableDir)
-                        if (copied > 0 && resolvedApp != null) {
-                            onLog("Extracted $copied app file(s) from $displayName -> ${resolvedApp.absolutePath}")
-                            return@withContext resolvedApp
-                        }
-                    }
+            openUriInputStream(context, fileUri)?.use { input ->
+                stagedFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: run {
+                onLog("Failed to read selected file: $displayName")
+                return@withContext null
+            }
+            if (stagedFile.length() == 0L) {
+                onLog("Selected file is empty: $displayName")
+                return@withContext null
+            }
 
-                    val helperSourceDir = findHelperRootDir(extractRoot)
-                    if (helperSourceDir != null) {
-                        val rossDir = resolveHelperTargetDir(context, settings, prefixDir, targetDir)
-                        val copied = copyLocalTree(helperSourceDir, rossDir)
-                        val resolved = WineRuntimeUtils.findSerialHelperExe(rossDir)
-                            ?: WineRuntimeUtils.findHidHelperExe(prefixDir, rossDir)
-                            ?: rossDir.listFiles()?.firstOrNull {
-                                it.isFile && WineRuntimeUtils.isHelperExeName(it.name)
-                            }
-                        if (copied == 0 || resolved == null) {
-                            onLog("No helper executable found inside $displayName")
-                            return@withContext null
-                        }
-                        onLog("Extracted $copied helper file(s) from $displayName -> ${resolved.name}")
-                        return@withContext resolved
-                    }
-
-                    onLog("No helper or diagnostic executable found inside $displayName")
-                    return@withContext null
-                } finally {
-                    archiveStage.deleteRecursively()
+            val archiveKind = detectArchiveKind(stagedFile, safeName)
+            if (archiveKind != null) {
+                return@withContext when (
+                    val res = extractAndImportArchive(
+                        context = context,
+                        settings = settings,
+                        stagedArchive = stagedFile,
+                        displayName = displayName,
+                        safeName = safeName,
+                        archiveKind = archiveKind,
+                        allowInstaller = false,
+                        onLog = onLog,
+                    )
+                ) {
+                    is AppPackageStageResult.ImportedPortableApp -> res.exeFile
+                    is AppPackageStageResult.ImportedHelper -> res.exeFile
+                    is AppPackageStageResult.LaunchInstaller -> null
+                    null -> null
                 }
             }
 
@@ -211,15 +393,8 @@ class AppFileImporter {
             }
             val dstFile = File(destDir, safeName)
             val staging = File(destDir, ".$safeName.vagtmp").also { tmpFile = it }
-            openUriInputStream(context, fileUri)?.use { input ->
+            stagedFile.inputStream().use { input ->
                 staging.outputStream().use { output -> input.copyTo(output) }
-            } ?: run {
-                onLog("Failed to read selected file: $displayName")
-                return@withContext null
-            }
-            if (staging.length() == 0L) {
-                onLog("Selected file is empty: $displayName")
-                return@withContext null
             }
             if (!staging.renameTo(dstFile)) {
                 staging.copyTo(dstFile, overwrite = true)
@@ -235,6 +410,7 @@ class AppFileImporter {
             null
         } finally {
             tmpFile?.let { if (it.exists()) it.delete() }
+            archiveStage.deleteRecursively()
         }
     }
 
@@ -430,10 +606,13 @@ class AppFileImporter {
         var listLines = 0
         var listedBytes = 0L
         var oversized = false
+        var unsafePath = false
         val listPb = ProcessBuilder(listOf(sevenZipBin.absolutePath, "l", "-ba", archive.absolutePath)).apply {
             directory(destDir)
             val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
             environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
+            environment()["LANG"] = "C.UTF-8"
+            environment()["LC_ALL"] = "C.UTF-8"
         }
         val listRc = try {
             WineRuntimeUtils.executeProcess(
@@ -455,6 +634,14 @@ class AppFileImporter {
                             }
                         }
                     }
+                    if (line.length > 53) {
+                        val rel = line.substring(53).trim()
+                        if (rel.startsWith("/") || rel.startsWith("\\") ||
+                            rel.replace('\\', '/').split('/').any { it == ".." }
+                        ) {
+                            unsafePath = true
+                        }
+                    }
                 }
             }
         } finally {
@@ -462,6 +649,10 @@ class AppFileImporter {
         }
         if (listRc != 0) {
             onLog("7zz archive listing failed with code $listRc")
+            return false
+        }
+        if (unsafePath) {
+            onLog("Blocked 7z archive with unsafe path")
             return false
         }
         if (listLines > maxEntries) {
@@ -478,6 +669,8 @@ class AppFileImporter {
             directory(destDir)
             val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
             environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
+            environment()["LANG"] = "C.UTF-8"
+            environment()["LC_ALL"] = "C.UTF-8"
         }
         val rc = try {
             WineRuntimeUtils.executeProcess(
@@ -493,6 +686,7 @@ class AppFileImporter {
             onLog("7zz helper extraction exited with code $rc")
             return false
         }
+        val destCanon = destDir.canonicalPath
         var extractedFiles = 0
         var extractedBytes = 0L
         for (entry in destDir.walkTopDown()) {
@@ -501,6 +695,15 @@ class AppFileImporter {
                 destDir.mkdirs()
                 onLog("Blocked symbolic link inside helper archive")
                 return false
+            }
+            if (entry != destDir) {
+                val entryCanon = runCatching { entry.canonicalPath }.getOrNull()
+                if (entryCanon == null || !entryCanon.startsWith(destCanon + File.separator)) {
+                    destDir.deleteRecursively()
+                    destDir.mkdirs()
+                    onLog("Blocked archive path traversal inside 7z archive")
+                    return false
+                }
             }
             if (entry.isFile) {
                 extractedFiles++
@@ -514,6 +717,34 @@ class AppFileImporter {
             }
         }
         return true
+    }
+
+    internal fun findInstallerInExtractedDir(extractRoot: File): File? {
+        val rootPath = extractRoot.toPath().normalize()
+        val excludedTokens = listOf("uninst", "unins0", "dpinst", "vcredist", "vc_redist", "dxsetup", "crash")
+        return extractRoot.walkTopDown().maxDepth(3).mapNotNull { file ->
+            if (!file.isFile) return@mapNotNull null
+            val lower = file.name.lowercase(Locale.US)
+            val isMsi = lower.endsWith(".msi")
+            val isExe = lower.endsWith(".exe")
+            if (!isMsi && !isExe) return@mapNotNull null
+            if (excludedTokens.any { lower.contains(it) }) return@mapNotNull null
+            if (isExe && PeHeaderParser.parseEntryPage(file) == null) return@mapNotNull null
+            val score = when {
+                isMsi || lower.contains("setup") || lower.contains("install") -> 2
+                WineRuntimeUtils.primaryExeRank(file, extractRoot) > 50 -> 1
+                else -> 0
+            }
+            val depth = runCatching {
+                val rel = rootPath.relativize(file.toPath().normalize())
+                if (rel.toString().isEmpty()) 0 else rel.nameCount
+            }.getOrDefault(Int.MAX_VALUE)
+            Triple(file, score, depth)
+        }.maxWithOrNull(
+            compareBy<Triple<File, Int, Int>> { it.second }
+                .thenBy { -it.third }
+                .thenBy { it.first.length() },
+        )?.first
     }
 
     internal fun findHelperRootDir(extractRoot: File): File? =

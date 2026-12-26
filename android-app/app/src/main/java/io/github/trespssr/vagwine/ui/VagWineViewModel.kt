@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.core.AppFileImporter
+import io.github.trespssr.vagwine.core.AppPackageStageResult
 import io.github.trespssr.vagwine.core.AppFilesBrowser
 import io.github.trespssr.vagwine.core.AppUpdateChecker
 import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
@@ -418,30 +419,58 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
 
     private fun stageAndLaunchInstaller(fileUri: Uri, preservePrimary: Boolean) {
         if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Preparing app package...")
         viewModelScope.launch(Dispatchers.IO) {
+            val currentSettings = _settings.value
             try {
                 runCatching {
-                    importer.stageInstallerExe(appContext, fileUri) {
+                    importer.stageOrImportAppPackage(appContext, fileUri, currentSettings) {
                         LogRepository.append("installer", it)
                     }
-                }.onSuccess { staged ->
-                    if (staged != null) {
-                        VagWineSessionService.clearErrorIfIdle()
-                        VagWineSessionService.startAction(
-                            context = appContext,
-                            action = VagWineSessionService.ACTION_LAUNCH_INSTALLER,
-                            installerPath = staged.absolutePath,
-                            preservePrimary = preservePrimary,
-                        )
-                    } else {
-                        VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
+                }.onSuccess { result ->
+                    when (result) {
+                        is AppPackageStageResult.LaunchInstaller -> {
+                            VagWineSessionService.updateBootstrapProgress(null)
+                            VagWineSessionService.clearErrorIfIdle()
+                            VagWineSessionService.startAction(
+                                context = appContext,
+                                action = VagWineSessionService.ACTION_LAUNCH_INSTALLER,
+                                installerPath = result.installerFile.absolutePath,
+                                preservePrimary = preservePrimary,
+                            )
+                        }
+
+                        is AppPackageStageResult.ImportedPortableApp -> {
+                            val hasExisting = BionicRuntimeBootstrapper.resolvePrimaryExe(appContext, currentSettings) != null
+                            if (!preservePrimary || !hasExisting) {
+                                updateSettings { it.copy(customTargetExePath = result.exeFile.absolutePath) }
+                            }
+                            VagWineSessionService.clearErrorIfIdle()
+                            refreshStatusNowTracked(includeStorageScan = true)
+                            val msg = "Imported ${result.exeFile.name}"
+                            VagWineSessionService.updateStatusMessage(msg)
+                            _uiNotices.tryEmit(msg)
+                        }
+
+                        is AppPackageStageResult.ImportedHelper -> {
+                            VagWineSessionService.clearErrorIfIdle()
+                            refreshStatusNowTracked(includeStorageScan = true)
+                            val msg = "Imported ${result.exeFile.name}"
+                            VagWineSessionService.updateStatusMessage(msg)
+                            _uiNotices.tryEmit(msg)
+                        }
+
+                        null -> {
+                            VagWineSessionService.updateStatusError("Import or install failed — check Logs")
+                        }
                     }
                 }.onFailure { err ->
                     LogRepository.append("installer", "Installer stage error: ${err.message}")
-                    VagWineSessionService.updateStatusError("Installer stage failed — check Logs")
+                    VagWineSessionService.updateStatusError("Import or install failed — check Logs")
                 }
             } finally {
                 releaseBusy()
+                VagWineSessionService.updateBootstrapProgress(null)
             }
         }
     }
