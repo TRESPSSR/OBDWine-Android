@@ -4,6 +4,25 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.8] - 2026-12-26
+
+### Added
+- **Direct `.zip` and `.7z` archive import (`AppFileImporter`, `LocalFilePickerDialog`, `VagWineViewModel`, `ExitCodeClassifier`):** Install App and Extra Installer now accept `.zip` and `.7z` packages directly alongside `.exe`/`.msi`, using magic-byte detection (`MZ`/`OLE`/`7z`/`ZIP`), safe listing + post-extract `canonicalPath` traversal checks, and `C.UTF-8` extraction via `7zz`.
+- **Actionable exit-53 / missing-DLL / Wine Mono diagnostics (`ExitCodeClassifier`, 3-locale strings):** Distinguishes corrupted Wine prefix (`kernel32.dll`/core DLLs), missing `.NET` (`Wine Mono`), missing app DLLs (deduplicated, capped at 3 + `(+N)`), and generic `DLL_NOT_FOUND_53`.
+- **Dedicated USB & Cable card & inline controls (`LauncherScreen`, `SettingsScreen`, `DiagnosticsScreen`, `CableDetector`):**
+  - Hides the optional VCDS cable-loader prompt on Home for non-VCDS apps (e.g., OP-COM) and when only direct (`DIRECT_EXE`) cables are attached.
+  - Surfaces **Windows App Encoding** (`Auto` / `CP1252` / `CP1251`) on Home and inside **Settings → Diagnostic software**.
+  - Moves **FTDI USB Mode** (`Auto` / `COM1 Serial` / `D2XX Bridge`) into a dedicated **USB & Cable** card in Settings with clear guidance on when to pick `D2XX` vs `COM1` vs `Auto`.
+  - Duplicates **Log Detail Level** on the **Logs** tab alongside **Settings → Advanced**.
+
+### Fixed
+- **OP-COM D2XX AutoScan freeze & 53 ms mid-packet stalls (`8ddd0af`):** Resolved D2XX AutoScan stall/freeze behavior on OP-COM interfaces.
+- **Direct-touch double-tap snapping & `>128` X11 window guard (`DirectTouchDoubleTapSnapper`, `EmbeddedX11Activity`, `vagwine_x11_zorder.c`):** Added direct-touch double-tap snapping (`maxOf(doubleTapTimeout, 480ms)`, `±16×±10` fb px), suppressed trackpad drift during second-tap drag, and raised X11 tree limits (`MAX_TREE_CHILDREN 1024`, `MAX_VIEWABLE_WINDOWS 128`, batched two-pass `X11_QUERY_BATCH 64`) for apps like OP-COM that pre-create hundreds of windows.
+
+### Changed
+- **GPLv3 license (`bf52738`):** Relicensed the project under GNU GPLv3 or later (`GPL-3.0-or-later`).
+- **Runtime reuse & version:** Reuses `runtime-bionic-11.18-r3` (no Wine runtime re-download needed when updating from `v0.3.0-beta.5`/`beta.6`/`beta.7`). Added unit tests in `CableDetectorTest`, `ExitCodeClassifierTest`, `DirectTouchDoubleTapSnapperTest`, and `AppFileImporterTest`; bumped `versionCode = 26` (`0.3.0-beta.8`).
+
 ## [0.3.0-beta.7] - 2026-12-24
 
 ### Fixed
