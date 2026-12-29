@@ -40,12 +40,22 @@ enum class AppLocaleMode(
     }
 }
 
+enum class FtdiBridgeMode(val id: String) {
+    AUTO("auto"),
+    COM_PORT("com_port"),
+    D2XX("d2xx");
+
+    companion object {
+        fun fromId(id: String?): FtdiBridgeMode = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 enum class DiagnosticPreset(
     val id: String,
     val label: String,
     val wineDebug: String,
 ) {
-    NORMAL("normal", "Normal", "err+all,fixme-all"),
+    NORMAL("normal", "Normal", "-all,err+winediag,err+module,err+process,err+mscoree"),
     LOADER_CRASH("loader", "Crash Details", "+process,+seh,err+all"),
     USB_HID_SERIAL("usb", "USB Traffic", "+hid,+comm,err+all");
 
@@ -64,6 +74,7 @@ data class AppSettings(
     val useBuiltInFilePicker: Boolean = false,
     val checkUpdatesOnStartup: Boolean = true,
     val customTargetExePath: String = "",
+    val ftdiBridgeMode: FtdiBridgeMode = FtdiBridgeMode.AUTO,
 ) {
     fun effectiveBionicWineDir(context: Context): String = File(context.filesDir, "wine").absolutePath
     fun effectiveBionicPrefixDir(context: Context): String = File(context.filesDir, "wine-prefix").absolutePath

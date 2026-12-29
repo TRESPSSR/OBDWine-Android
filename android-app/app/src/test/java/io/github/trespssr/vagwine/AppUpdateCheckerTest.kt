@@ -11,6 +11,9 @@ class AppUpdateCheckerTest {
     @Test
     fun comparesSemVerCorrectlyAndRejectsNonSemVerTags() {
         assertNull(AppUpdateChecker.parseSemVer("runtime-bionic-11.18"))
+        assertNull(AppUpdateChecker.parseSemVer("runtime-bionic-11.18-r2"))
+        assertNull(AppUpdateChecker.parseSemVer("runtime-bionic-11.18-r3"))
+        assertNull(AppUpdateChecker.parseSemVer("runtime-bionic-11.18-r4"))
         assertNotNull(AppUpdateChecker.parseSemVer("v0.2.0-alpha.9"))
 
         assertTrue(AppUpdateChecker.compareVersions("0.2.0", "0.2.0-alpha.9") > 0)

@@ -68,19 +68,38 @@ object HidBrokerProtocol {
             .put(payload)
             .array()
 
-    fun decodeRpcRequestHeader(header5: ByteArray): Pair<Int, Int> {
+    fun decodeRpcRequestOp(header5: ByteArray): Int {
         require(header5.size >= 5)
-        val op = header5[0].toInt() and 0xFF
-        val arg = ByteBuffer.wrap(header5, 1, 4).order(ByteOrder.LITTLE_ENDIAN).int
-        return op to arg
+        return header5[0].toInt() and 0xFF
+    }
+
+    fun decodeRpcRequestArg(header5: ByteArray): Int {
+        require(header5.size >= 5)
+        return (header5[1].toInt() and 0xFF) or
+            ((header5[2].toInt() and 0xFF) shl 8) or
+            ((header5[3].toInt() and 0xFF) shl 16) or
+            ((header5[4].toInt() and 0xFF) shl 24)
+    }
+
+    fun decodeRpcRequestHeader(header5: ByteArray): Pair<Int, Int> =
+        decodeRpcRequestOp(header5) to decodeRpcRequestArg(header5)
+
+    fun encodeDataFrameInto(payload: ByteArray, length: Int, out: ByteArray): Int {
+        val len = length.coerceIn(0, minOf(payload.size, 65535))
+        require(out.size >= 2 + len)
+        out[0] = (len and 0xFF).toByte()
+        out[1] = ((len ushr 8) and 0xFF).toByte()
+        if (len > 0) {
+            System.arraycopy(payload, 0, out, 2, len)
+        }
+        return 2 + len
     }
 
     fun encodeDataFrame(payload: ByteArray): ByteArray {
         val len = payload.size.coerceAtMost(65535)
-        return ByteBuffer.allocate(2 + len).order(ByteOrder.LITTLE_ENDIAN)
-            .putShort(len.toShort())
-            .put(payload, 0, len)
-            .array()
+        val out = ByteArray(2 + len)
+        encodeDataFrameInto(payload, len, out)
+        return out
     }
 
     fun decodeDataFrameLength(header2: ByteArray): Int {
@@ -88,11 +107,23 @@ object HidBrokerProtocol {
         return (header2[0].toInt() and 0xFF) or ((header2[1].toInt() and 0xFF) shl 8)
     }
 
-    fun formatHexDump(direction: String, data: ByteArray, maxBytes: Int = 64): String {
-        val shown = data.size.coerceAtMost(maxBytes)
-        val hex = (0 until shown).joinToString(" ") { idx -> "%02x".format(data[idx].toInt() and 0xFF) }
-        val suffix = if (data.size > shown) " ..." else ""
-        val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
-        return "[$ts][$direction len=${data.size}] $hex$suffix"
+    private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+    private val DUMP_TIME_FORMAT = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+
+    fun formatHexDump(direction: String, data: ByteArray, maxBytes: Int = 80): String {
+        val shown = data.size.coerceAtMost(maxBytes.coerceAtLeast(0))
+        val ts = DUMP_TIME_FORMAT.get()!!.format(Date())
+        val sb = StringBuilder(24 + direction.length + shown * 3)
+        sb.append('[').append(ts).append("][").append(direction).append(" len=").append(data.size).append("] ")
+        for (i in 0 until shown) {
+            if (i > 0) sb.append(' ')
+            val b = data[i].toInt() and 0xFF
+            sb.append(HEX_DIGITS[b ushr 4])
+            sb.append(HEX_DIGITS[b and 0x0F])
+        }
+        if (data.size > shown) {
+            sb.append(" ...")
+        }
+        return sb.toString()
     }
 }

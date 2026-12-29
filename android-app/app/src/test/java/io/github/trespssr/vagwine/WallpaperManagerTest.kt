@@ -82,4 +82,14 @@ class WallpaperManagerTest {
         assertEquals(WallpaperMode.CUSTOM, WallpaperMode.fromId("custom"))
         assertEquals(WallpaperMode.BLACK, WallpaperMode.fromId("black"))
     }
+
+    @Test
+    fun `bmpCacheStamp tracks inputs and expectedBmpFileSize includes row padding`() {
+        assertEquals(54L + 12L * 2L, WallpaperManager.expectedBmpFileSize(3, 2))
+        val base = WallpaperManager.bmpCacheStamp(WallpaperMode.CUSTOM, 1024, 768, 100L, 200L, appVersionCode = 7)
+        assertEquals(base, WallpaperManager.bmpCacheStamp(WallpaperMode.CUSTOM, 1024, 768, 100L, 200L, appVersionCode = 7))
+        assertFalse(base == WallpaperManager.bmpCacheStamp(WallpaperMode.CUSTOM, 1024, 768, 101L, 200L, appVersionCode = 7))
+        assertFalse(base == WallpaperManager.bmpCacheStamp(WallpaperMode.CUSTOM, 1280, 720, 100L, 200L, appVersionCode = 7))
+        assertFalse(base == WallpaperManager.bmpCacheStamp(WallpaperMode.GARAGE, 1024, 768, 100L, 200L, appVersionCode = 7))
+    }
 }

@@ -149,6 +149,37 @@ class NsisPackageExtractorTest {
         }
     }
 
+    @Test
+    fun mergeDirectoryContentsMovesFilesPreservesProtectedUserDataAndSkipsSymlinks() {
+        val root = Files.createTempDirectory("vagwine-nsis-merge").toFile()
+        try {
+            val src = File(root, "stage").apply { mkdirs() }
+            val dst = File(root, "app").apply { mkdirs() }
+
+            File(src, "VCDS.exe").writeText("new-exe")
+            File(src, "VCDS.CFG").writeText("default-cfg")
+            File(src, "Logs").apply { mkdirs() }
+            File(src, "Logs/old.txt").writeText("new-log")
+            val symTarget = File(root, "outside.txt").apply { writeText("secret") }
+            Files.createSymbolicLink(File(src, "evil-link").toPath(), symTarget.toPath())
+
+            File(dst, "VCDS.exe").writeText("old-exe")
+            File(dst, "VCDS.CFG").writeText("user-cfg")
+            File(dst, "Logs").apply { mkdirs() }
+            File(dst, "Logs/old.txt").writeText("user-log")
+
+            NsisPackageExtractor.mergeDirectoryContents(src, dst)
+
+            assertEquals("new-exe", File(dst, "VCDS.exe").readText())
+            assertFalse(File(src, "VCDS.exe").exists())
+            assertEquals("user-cfg", File(dst, "VCDS.CFG").readText())
+            assertEquals("user-log", File(dst, "Logs/old.txt").readText())
+            assertFalse(File(dst, "evil-link").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun buildSyntheticPe(magic: Int, imageBase: Long, entryRva: Long): ByteArray {
         val buf = ByteArray(512)
         buf[0] = 0x4D

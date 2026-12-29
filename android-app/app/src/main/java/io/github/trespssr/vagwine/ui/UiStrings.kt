@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import io.github.trespssr.vagwine.R
 import io.github.trespssr.vagwine.model.AppLocaleMode
 import io.github.trespssr.vagwine.model.DiagnosticPreset
+import io.github.trespssr.vagwine.model.FtdiBridgeMode
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.WallpaperMode
 
@@ -57,4 +58,18 @@ fun DiagnosticPreset.descriptionRes(): Int = when (this) {
     DiagnosticPreset.NORMAL -> R.string.diag_normal_desc
     DiagnosticPreset.LOADER_CRASH -> R.string.diag_loader_desc
     DiagnosticPreset.USB_HID_SERIAL -> R.string.diag_usb_desc
+}
+
+@StringRes
+fun FtdiBridgeMode.labelRes(): Int = when (this) {
+    FtdiBridgeMode.AUTO -> R.string.ftdi_mode_auto_label
+    FtdiBridgeMode.COM_PORT -> R.string.ftdi_mode_com_label
+    FtdiBridgeMode.D2XX -> R.string.ftdi_mode_d2xx_label
+}
+
+@StringRes
+fun FtdiBridgeMode.descriptionRes(): Int = when (this) {
+    FtdiBridgeMode.AUTO -> R.string.ftdi_mode_auto_desc
+    FtdiBridgeMode.COM_PORT -> R.string.ftdi_mode_com_desc
+    FtdiBridgeMode.D2XX -> R.string.ftdi_mode_d2xx_desc
 }

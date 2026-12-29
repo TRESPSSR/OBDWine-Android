@@ -6,6 +6,7 @@ import io.github.trespssr.vagwine.core.SixStageProbeRunner
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.CableInfo
 import io.github.trespssr.vagwine.model.CableType
+import io.github.trespssr.vagwine.model.FtdiBridgeMode
 import io.github.trespssr.vagwine.model.LaunchMode
 import io.github.trespssr.vagwine.model.TransportSource
 import io.github.trespssr.vagwine.usb.UsbTransport
@@ -270,6 +271,167 @@ class CableDetectorTest {
         assertFalse(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x1234, 0x5678, hidMode = false))
         assertTrue(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x1234, 0x5678, hidMode = true))
         assertTrue(io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(0x0403, 0xFA24, hidMode = false))
+    }
+
+    @Test
+    fun routesFtdiPidsAcrossAutoComAndD2xxModes() {
+        for (pid in listOf(0x4F50, 0xCC4D, 0xCC48)) {
+            assertNotNull(CableCatalog.lookup(0x0403, pid))
+            assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.AUTO))
+            assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.COM_PORT))
+            assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.D2XX))
+        }
+        // Standard FT232R defaults to COM1 in AUTO, but honors overrides.
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, 0x6001, FtdiBridgeMode.AUTO))
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, 0x6001, FtdiBridgeMode.COM_PORT))
+        assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, 0x6001, FtdiBridgeMode.D2XX))
+        // Non-FTDI serial chipsets always stay on COM1 PTY even in D2XX mode.
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x1A86, 0x7523, FtdiBridgeMode.D2XX))
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x10C4, 0xEA60, FtdiBridgeMode.D2XX))
+    }
+
+    @Test
+    fun supportsCar2diagAdditionalFtdiAndWideFa20ToFa3fD2xxRange() {
+        for (pid in listOf(0xFA21, 0xFA22, 0xFA26, 0xFA3E, 0xFA3F)) {
+            val spec = CableCatalog.lookup(0x0403, pid)
+            assertNotNull("Expected CableCatalog entry for 0403:%04x".format(pid), spec)
+            assertEquals(CableType.FTDI_SERIAL, spec!!.type)
+            assertEquals(LaunchMode.DIRECT_EXE, spec.mode)
+            assertTrue(CableCatalog.isDirectFtdiD2xx(0x0403, pid))
+            assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.AUTO))
+            assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.COM_PORT))
+            assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, pid, FtdiBridgeMode.D2XX))
+        }
+
+        // Unlisted FTDI PIDs inside 0xFA20..0xFA3F auto-route to D2XX; others default to COM1.
+        assertTrue(CableCatalog.isDirectFtdiD2xx(0x0403, 0xFA3D))
+        assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, 0xFA3D, FtdiBridgeMode.AUTO))
+        assertFalse(CableCatalog.isDirectFtdiD2xx(0x0403, 0xB810))
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, 0xB810, FtdiBridgeMode.AUTO))
+        assertTrue(CableCatalog.shouldUseFtdiD2xx(0x0403, 0xB810, FtdiBridgeMode.D2XX))
+
+        // HID-only FTDI interfaces never route through the D2XX TCP broker even in D2XX mode.
+        assertFalse(CableCatalog.isDirectFtdiD2xx(0x0403, 0xFA2E))
+        assertFalse(CableCatalog.isDirectFtdiD2xx(0x0403, 0xFA2F))
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, 0xFA2E, FtdiBridgeMode.D2XX))
+        assertFalse(CableCatalog.shouldUseFtdiD2xx(0x0403, 0xFA2F, FtdiBridgeMode.D2XX))
+    }
+
+    @Test
+    fun supportsGenericFtdiInclusionAndPrioritizesItOverUnknownHid() {
+        assertTrue(
+            io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(
+                0x0403,
+                0xB810,
+                hidMode = false,
+                genericFtdi = true,
+            ),
+        )
+        assertFalse(
+            io.github.trespssr.vagwine.usb.AndroidUsbManagerTransport.shouldIncludeUsbDevice(
+                0x0403,
+                0xB810,
+                hidMode = false,
+                genericFtdi = false,
+            ),
+        )
+        val unknownHid = CableInfo(
+            vendorId = 0x1234,
+            productId = 0x5678,
+            productName = "Unknown HID Device",
+            cableType = CableType.STM32_HID,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.HID_HELPER,
+        )
+        val unknownFtdi = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xB810,
+            productName = "FTDI USB Interface (B810)",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+        assertEquals(
+            LaunchMode.DIRECT_EXE,
+            CableDetector.resolveEffectiveMode(LaunchMode.AUTO, listOf(unknownHid, unknownFtdi)),
+        )
+    }
+
+    @Test
+    fun catalogsExtendedNonFtdiSerialChipsetsWithoutD2xxRouting() {
+        val extraSerialIds = listOf(
+            0x1A86 to 0x7522, // CH340K
+            0x1A86 to 0x55D3, // CH343
+            0x10C4 to 0xEA71, // CP2108
+            0x067B to 0x2303, // PL2303
+            0x067B to 0x23A3, // PL2303GC
+            0x067B to 0x23B3, // PL2303GB
+            0x067B to 0x23C3, // PL2303GT
+            0x067B to 0x23D3, // PL2303GL
+            0x067B to 0x23E3, // PL2303GE
+            0x067B to 0x23F3, // PL2303GS
+            0x0483 to 0x5740, // STM32 VCP
+        )
+        for ((vid, pid) in extraSerialIds) {
+            val spec = CableCatalog.lookup(vid, pid)
+            assertNotNull("Expected CableCatalog entry for %04x:%04x".format(vid, pid), spec)
+            assertEquals(CableType.FTDI_SERIAL, spec!!.type)
+            assertEquals(LaunchMode.DIRECT_EXE, spec.mode)
+            assertFalse(CableCatalog.shouldUseFtdiD2xx(vid, pid, FtdiBridgeMode.D2XX))
+        }
+    }
+
+    @Test
+    fun optionalHelperSuggestionOnlyAppearsForVcdsWithoutDirectCable() {
+        val vcdsInstall = AppInstallSummary(hasPrimaryExe = true, primaryExeName = "VCDS.exe")
+        val opcomInstall = AppInstallSummary(hasPrimaryExe = true, primaryExeName = "op-com.exe")
+        val forscanInstall = AppInstallSummary(hasPrimaryExe = true, primaryExeName = "FORScan.exe")
+        val opcomCable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0x4F50,
+            productName = "OP-COM USB Interface (4F50)",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+        val ftdi6001Cable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0x6001,
+            productName = "FTDI FT232R Serial",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+        val hexV2HidCable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xFA2E,
+            productName = "USB HID Diagnostic Interface (FA2E)",
+            cableType = CableType.STM32_HID,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.DIRECT_EXE,
+        )
+        val hexFa24Cable = CableInfo(
+            vendorId = 0x0403,
+            productId = 0xFA24,
+            productName = "FTDI Serial Interface (FA24)",
+            cableType = CableType.FTDI_SERIAL,
+            transportSource = TransportSource.USB_MANAGER,
+            recommendedMode = LaunchMode.SERIAL_HELPER,
+        )
+
+        assertTrue(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, emptyList(), vcdsInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, emptyList(), opcomInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(opcomCable), opcomInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(ftdi6001Cable), forscanInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(hexV2HidCable), vcdsInstall))
+        assertFalse(CableDetector.shouldSuggestOptionalHelper(LaunchMode.AUTO, listOf(hexFa24Cable), vcdsInstall))
+        assertFalse(
+            CableDetector.shouldSuggestOptionalHelper(
+                LaunchMode.AUTO,
+                emptyList(),
+                vcdsInstall.copy(hasSerialHelper = true),
+            ),
+        )
     }
 
     private fun fakeTransport(cables: List<CableInfo>) = object : UsbTransport {

@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.os.StatFs
 import android.system.Os
-import io.github.trespssr.vagwine.BuildConfig
 import io.github.trespssr.vagwine.model.AppInstallSummary
 import io.github.trespssr.vagwine.model.AppSettings
 import java.io.File
@@ -14,10 +13,12 @@ import kotlinx.coroutines.withContext
 
 object BionicRuntimeBootstrapper {
     const val RUNTIME_RELEASE_BASE =
-        "https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18"
+        "https://github.com/TRESPSSR/OBDWine-Android/releases/download/runtime-bionic-11.18-r4"
     const val RUNTIME_TAR_NAME = "vagwine-11.18-bionic-arm64ec.tar.xz"
     const val RUNTIME_TAR_URL = "$RUNTIME_RELEASE_BASE/$RUNTIME_TAR_NAME"
     const val RUNTIME_SHA_URL = "$RUNTIME_TAR_URL.sha256"
+    const val RUNTIME_REV_FILE = ".vagwine-runtime-rev"
+    const val REQUIRED_RUNTIME_REVISION = "11.18-r4"
 
     fun wineDir(context: Context, settings: AppSettings): File =
         File(settings.effectiveBionicWineDir(context))
@@ -109,6 +110,12 @@ object BionicRuntimeBootstrapper {
         return if (parent.name.lowercase(Locale.US) in PROTECTED_TOP_DIR_NAMES) defaultDir else parent
     }
 
+    internal fun hasMatchingRuntimeRevision(wDir: File): Boolean {
+        val revFile = File(wDir, RUNTIME_REV_FILE)
+        return revFile.isFile &&
+            runCatching { revFile.readText(Charsets.UTF_8).trim() == REQUIRED_RUNTIME_REVISION }.getOrDefault(false)
+    }
+
     internal fun areRuntimeBinariesReadyInDir(wDir: File): Boolean {
         val wineBin = resolveWineBinary(wDir)
         val serverBin = resolveWineserverBinary(wDir)
@@ -123,7 +130,8 @@ object BionicRuntimeBootstrapper {
             sevenZipBin.isFile &&
             sevenZipBin.canExecute() &&
             fex32Dll.isFile &&
-            fex64Dll.isFile
+            fex64Dll.isFile &&
+            hasMatchingRuntimeRevision(wDir)
     }
 
     fun areRuntimeBinariesReady(context: Context, settings: AppSettings): Boolean =
@@ -197,20 +205,23 @@ object BionicRuntimeBootstrapper {
             hasSerialHelper = WineRuntimeUtils.findSerialHelperExe(appDirFile) != null,
             hasHidHelper = WineRuntimeUtils.findHidHelperExe(prefixDir, appDirFile) != null,
             primaryExeIs64Bit = parsedExe?.is64Bit ?: false,
+            primaryExeRequiresDotNet = parsedExe?.isDotNet ?: false,
             bundledInstallerPath = installerFile?.absolutePath ?: "",
             primaryExeName = (primaryExeFile ?: backupExeFile)?.name ?: "",
             primaryExePath = (primaryExeFile ?: backupExeFile)?.absolutePath ?: "",
             installedExePaths = discoveredApps,
+            hasWineMono = WineMonoManager.isInstalled(context),
         )
     }
 
     fun extractShims(context: Context, wineDir: File) {
         val shimsBase = File(wineDir, "vagwine-shims")
         val stampFile = File(shimsBase, ".vagwine-shims-ver")
-        val expectedStamp = "${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}"
+        val expectedStamp = WineRuntimeUtils.currentApkAssetStamp(context)
         val rt32 = File(shimsBase, "win32/rt-usb.dll")
         val rt64 = File(shimsBase, "win64/rtus64.dll")
-        val alreadyFresh = stampFile.isFile &&
+        val alreadyFresh = expectedStamp != null &&
+            stampFile.isFile &&
             runCatching { stampFile.readText(Charsets.UTF_8).trim() == expectedStamp }.getOrDefault(false) &&
             rt32.isFile &&
             rt64.isFile
@@ -218,8 +229,34 @@ object BionicRuntimeBootstrapper {
         WineRuntimeUtils.extractShimsToDir(context, shimsBase)
         runCatching {
             shimsBase.mkdirs()
-            stampFile.writeText(expectedStamp, Charsets.UTF_8)
+            if (expectedStamp != null) {
+                stampFile.writeText(expectedStamp, Charsets.UTF_8)
+            } else if (stampFile.exists()) {
+                stampFile.delete()
+            }
         }
+    }
+
+    private fun checkDeviceAndStorage(
+        context: Context,
+        onProgress: ((String) -> Unit)?,
+        onLog: (String) -> Unit,
+    ): Boolean {
+        if (!Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }) {
+            val abis = Build.SUPPORTED_ABIS.joinToString(",")
+            onLog("[bionic] ERROR: Requires an arm64-v8a device (found: $abis)")
+            onProgress?.invoke("Failed: arm64-v8a CPU required")
+            return false
+        }
+        val freeBytes = runCatching { StatFs(context.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        val minRequiredBytes = 380L * 1024 * 1024
+        if (freeBytes < minRequiredBytes) {
+            val freeMb = freeBytes / (1024 * 1024)
+            onLog("[bionic] ERROR: Low internal storage (${freeMb} MB free, need at least 380 MB)")
+            onProgress?.invoke("Failed: Not enough free storage (${freeMb} MB)")
+            return false
+        }
+        return true
     }
 
     suspend fun bootstrapFromNetwork(
@@ -228,10 +265,7 @@ object BionicRuntimeBootstrapper {
         onProgress: (String) -> Unit,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }) {
-            val abis = Build.SUPPORTED_ABIS.joinToString(",")
-            onLog("[bionic] ERROR: Requires an arm64-v8a device (found: $abis)")
-            onProgress("Failed: arm64-v8a CPU required")
+        if (!checkDeviceAndStorage(context, onProgress, onLog)) {
             return@withContext false
         }
         val dlCache = File(context.filesDir, "dl-cache").apply { mkdirs() }
@@ -241,15 +275,6 @@ object BionicRuntimeBootstrapper {
         val stagingDir = File(parentDir, "${wDir.name}.staging")
         val tarFile = File(dlCache, RUNTIME_TAR_NAME)
         val tmpPart = File(dlCache, "$RUNTIME_TAR_NAME.part")
-
-        val freeBytes = runCatching { StatFs(context.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
-        val minRequiredBytes = 380L * 1024 * 1024
-        if (freeBytes < minRequiredBytes) {
-            val freeMb = freeBytes / (1024 * 1024)
-            onLog("[bionic] ERROR: Low internal storage (${freeMb} MB free, need at least 380 MB)")
-            onProgress("Failed: Not enough free storage (${freeMb} MB)")
-            return@withContext false
-        }
 
         try {
             stagingDir.deleteRecursively()
@@ -306,11 +331,12 @@ object BionicRuntimeBootstrapper {
             extractShims(context, stagingDir)
 
             if (!areRuntimeBinariesReadyInDir(stagingDir)) {
-                error("Extracted Bionic bundle is missing bin/wine, bin/7zz, or FEXCore DLLs")
+                error("Extracted Bionic bundle is missing bin/wine, bin/7zz, FEXCore DLLs, or revision $REQUIRED_RUNTIME_REVISION")
             }
 
             BionicArm64ecEngine.stopAllProcesses(context, settings)
             atomicSwapRuntimeDir(stagingDir, wDir, onLog)
+            WineMonoManager.linkIntoWineDir(context, wDir, onLog)
 
             onProgress("Preparing Wine prefix...")
             initializeWinePrefix(context, settings, onLog)
@@ -334,6 +360,9 @@ object BionicRuntimeBootstrapper {
         settings: AppSettings,
         onLog: (String) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
+        if (!checkDeviceAndStorage(context, onProgress = null, onLog = onLog)) {
+            return@withContext false
+        }
         val wDir = wineDir(context, settings)
         val parentDir = wDir.parentFile ?: context.filesDir
         parentDir.mkdirs()
@@ -349,11 +378,12 @@ object BionicRuntimeBootstrapper {
             )
             extractShims(context, stagingDir)
             if (!areRuntimeBinariesReadyInDir(stagingDir)) {
-                onLog("[bionic] ERROR: Archive does not contain bin/wine, bin/7zz, and FEXCore DLLs")
+                onLog("[bionic] ERROR: Archive does not contain bin/wine, bin/7zz, FEXCore DLLs, and required revision $REQUIRED_RUNTIME_REVISION")
                 return@withContext false
             }
             BionicArm64ecEngine.stopAllProcesses(context, settings)
             atomicSwapRuntimeDir(stagingDir, wDir, onLog)
+            WineMonoManager.linkIntoWineDir(context, wDir, onLog)
             initializeWinePrefix(context, settings, onLog)
             onLog("[bionic] Imported Bionic Wine 11.18 runtime from archive")
             true
@@ -406,11 +436,12 @@ object BionicRuntimeBootstrapper {
             val initLog: (String) -> Unit = { line -> onLog("[prefix-init] $line") }
             val bootFlag = if (wasPrefixReady) "-u" else "-i"
             onLog("[bionic] Running wineboot $bootFlag...")
-            bootRc = BionicArm64ecEngine.runWineCommand(
+            bootRc = BionicArm64ecEngine.runWineCommandWithDebug(
                 context = context,
                 settings = settings,
                 wineArgs = listOf("wineboot", bootFlag),
                 extraOverrides = "mscoree,mshtml=;winemenubuilder.exe=d",
+                wineDebugOverride = "-all",
                 timeoutMs = 120_000L,
                 onLog = initLog,
             )
@@ -444,10 +475,11 @@ object BionicRuntimeBootstrapper {
             """.trimIndent() + "\n"
             val regRc = try {
                 regFile.writeText(regContent, Charsets.UTF_8)
-                BionicArm64ecEngine.runWineCommand(
+                BionicArm64ecEngine.runWineCommandWithDebug(
                     context = context,
                     settings = settings,
                     wineArgs = listOf("regedit", "/S", regFile.absolutePath),
+                    wineDebugOverride = "-all",
                     timeoutMs = 30_000L,
                     onLog = { line -> onLog("[prefix-init] $line") },
                 )

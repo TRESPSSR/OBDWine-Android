@@ -72,6 +72,31 @@ class WineRuntimeUtilsTest {
         val updated = byteArrayOf(5, 6, 7, 8, 9)
         assertTrue(WineRuntimeUtils.writeBytesAtomicallyIfChanged(target, updated, executable = false))
         assertArrayEquals(updated, target.readBytes())
+
+        val ephemeral = File(dir, "shim.dll")
+        assertTrue(WineRuntimeUtils.writeBytesAtomicallyIfChanged(ephemeral, initial, executable = true, sync = false))
+        assertArrayEquals(initial, ephemeral.readBytes())
+        assertFalse(WineRuntimeUtils.writeBytesAtomicallyIfChanged(ephemeral, initial, executable = true, sync = false))
+    }
+
+    @Test
+    fun executeProcessCapturesOutputAndEnforcesTimeout() {
+        val out = mutableListOf<String>()
+        val okRc = WineRuntimeUtils.executeProcess(
+            pb = ProcessBuilder("sh", "-c", "echo hello; echo err >&2"),
+            timeoutMs = 5_000L,
+            onLog = { out += it },
+        )
+        assertEquals(0, okRc)
+        assertTrue(out.contains("hello"))
+        assertTrue(out.contains("err"))
+
+        val timeoutRc = WineRuntimeUtils.executeProcess(
+            pb = ProcessBuilder("sh", "-c", "sleep 5"),
+            timeoutMs = 150L,
+            onLog = {},
+        )
+        assertEquals(124, timeoutRc)
     }
 
     @Test
@@ -470,6 +495,52 @@ class WineRuntimeUtilsTest {
         assertEquals("1.5 KB", WineRuntimeUtils.formatFileSize(1536L))
         assertEquals("2.0 MB", WineRuntimeUtils.formatFileSize(2L * 1024L * 1024L))
         assertEquals("1.25 GB", WineRuntimeUtils.formatFileSize((1.25 * 1024.0 * 1024.0 * 1024.0).toLong()))
+    }
+
+    @Test
+    fun discoversDepth4TechstreamAndRanksMultiBrandExecutables() {
+        val prefix = Files.createTempDirectory("vagwine-multibrand-apps").toFile()
+        try {
+            val pe32 = buildMinimalPe32Bytes()
+            val techstreamDir = File(prefix, "drive_c/Program Files (x86)/Toyota Diagnostics/Techstream/bin").apply { mkdirs() }
+            val mainMenu = File(techstreamDir, "MainMenu.exe").apply { writeBytes(pe32) }
+            val helper = File(techstreamDir, "helper.exe").apply { writeBytes(pe32) }
+
+            val discovered = WineRuntimeUtils.discoverInstalledApps(prefix)
+            assertTrue("Expected depth-4 MainMenu.exe to be discovered", discovered.any { it.canonicalPath == mainMenu.canonicalPath })
+            assertEquals("MainMenu.exe should rank above generic exe", mainMenu.canonicalPath, discovered.first().canonicalPath)
+            assertTrue(WineRuntimeUtils.primaryExeRank(File("FORScan.exe")) == 90)
+            assertTrue(WineRuntimeUtils.primaryExeRank(File("INPALOAD.exe")) == 90)
+            assertTrue(WineRuntimeUtils.primaryExeRank(File("OP-COM.exe")) == 90)
+            assertTrue(WineRuntimeUtils.primaryExeRank(File("MultiECUScan.exe")) == 90)
+            assertTrue(WineRuntimeUtils.primaryExeRank(helper) == 50)
+        } finally {
+            prefix.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stageAndRestoreFtd2xxHandlesFreshAndPreExistingDlls() {
+        val tmpRoot = Files.createTempDirectory("vagwine-ftd2xx-stage").toFile()
+        try {
+            val shim = File(tmpRoot, "rt-usb.dll").apply { writeText("shim-bytes") }
+            val freshDir = File(tmpRoot, "syswow64").apply { mkdirs() }
+            val existingDir = File(tmpRoot, "appdir").apply { mkdirs() }
+            val origFtd = File(existingDir, "ftd2xx.dll").apply { writeText("orig-ftd2xx") }
+            val backups = mutableListOf<Pair<File, File>>()
+
+            WineRuntimeUtils.stageFtdiDllOverride(freshDir, shim, "ftd2xx.dll", backups, {}, ownerToken = "tok1")
+            WineRuntimeUtils.stageFtdiDllOverride(existingDir, shim, "ftd2xx.dll", backups, {}, ownerToken = "tok1")
+            assertEquals("shim-bytes", File(freshDir, "ftd2xx.dll").readText())
+            assertEquals("shim-bytes", origFtd.readText())
+
+            WineRuntimeUtils.restoreOrphanedFtdiBackups(freshDir, {}, isCleanTeardown = true, ownerToken = "tok1")
+            WineRuntimeUtils.restoreOrphanedFtdiBackups(existingDir, {}, isCleanTeardown = true, ownerToken = "tok1")
+            assertFalse("Staged ftd2xx.dll in fresh dir should be removed", File(freshDir, "ftd2xx.dll").exists())
+            assertEquals("orig-ftd2xx", origFtd.readText())
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
     }
 
     private fun buildMinimalPe32Bytes(): ByteArray {

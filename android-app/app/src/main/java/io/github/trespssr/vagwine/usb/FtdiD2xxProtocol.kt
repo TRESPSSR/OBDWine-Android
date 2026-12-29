@@ -26,6 +26,11 @@ object FtdiD2xxProtocol {
 
     const val FT_PURGE_RX = 1
     const val FT_PURGE_TX = 2
+    // FTDI SIO_RESET wValue is chip-centric (USB-side): 1 clears USB-RX (host TX / UART OUT),
+    // 2 clears USB-TX (host RX / UART IN) — matches libftdi SIO_TCOFLUSH/SIO_TCIFLUSH
+    // and usb-serial-for-android FtdiSerialDriver.purgeHwBuffers().
+    const val SIO_PURGE_HOST_TX = 1
+    const val SIO_PURGE_HOST_RX = 2
     const val FT_EVENT_RXCHAR = 1
     const val FT_EVENT_MODEM_STATUS = 2
 
@@ -54,7 +59,10 @@ object FtdiD2xxProtocol {
     const val CMD_GET_QUEUE_STATUS = 0x1B
     const val CMD_SET_TIMEOUTS = 0x1C
 
+    const val FLAG_RX_PUMP = 0x0001
+
     private val SUB_INT_ENCODE = intArrayOf(0, 3, 2, 4, 1, 5, 6, 7)
+    private val SUB_INT_DECODE = intArrayOf(0, 4, 2, 1, 3, 5, 6, 7)
 
     fun chipTypeFromBcdDevice(bcdDevice: Int): Int = when (bcdDevice and 0xFF00) {
         0x0200 -> FT_DEVICE_AM
@@ -66,6 +74,59 @@ object FtdiD2xxProtocol {
         0x0900 -> FT_DEVICE_232H
         0x1000 -> FT_DEVICE_X_SERIES
         else -> FT_DEVICE_232R
+    }
+
+    fun isMultiChannelChip(chipType: Int): Boolean =
+        chipType == FT_DEVICE_2232C || chipType == FT_DEVICE_2232H || chipType == FT_DEVICE_4232H
+
+    fun purgeResetValuesForMask(mask: Int): List<Int> {
+        val values = ArrayList<Int>(2)
+        if ((mask and FT_PURGE_RX) != 0) values.add(SIO_PURGE_HOST_RX)
+        if ((mask and FT_PURGE_TX) != 0) values.add(SIO_PURGE_HOST_TX)
+        return values
+    }
+
+    fun encodeBaudIndex(wIdxRaw: Int, chipType: Int, channelIndex: Int): Int =
+        if (isMultiChannelChip(chipType) || channelIndex > 1) {
+            ((wIdxRaw and 0x01) shl 8) or (channelIndex and 0xFF)
+        } else {
+            wIdxRaw and 0xFFFF
+        }
+
+    fun encodeDivisorIndex(chipType: Int, channelIndex: Int): Int =
+        if (isMultiChannelChip(chipType) || channelIndex > 1) (channelIndex and 0xFF) else 0
+
+    fun encodeFlowIndex(flow: Int, chipType: Int, channelIndex: Int): Int =
+        (flow and 0xFF00) or (if (isMultiChannelChip(chipType) || channelIndex > 1) (channelIndex and 0xFF) else 0)
+
+    fun clampLatencyMs(latencyMs: Int, chipType: Int): Int =
+        if (chipType == FT_DEVICE_BM && latencyMs < 2) 2 else latencyMs.coerceIn(1, 255)
+
+    fun isModemStatusCacheFresh(
+        lastUpdatedNs: Long,
+        nowNs: Long,
+        maxAgeNs: Long = 20_000_000L,
+    ): Boolean {
+        if (lastUpdatedNs == 0L) return false
+        val age = nowNs - lastUpdatedNs
+        return age in 0L..maxAgeNs
+    }
+
+    fun shouldDropAfterPurge(
+        startPurgeGen: Int,
+        currentPurgeGen: Int,
+        purgeInFlight: Boolean,
+        completedNs: Long,
+        purgeCompletedNs: Long,
+        txSeqBefore: Long,
+        txSeqCurrent: Long,
+        drainWindowNs: Long = 2_000_000L,
+    ): Boolean {
+        if (purgeInFlight) return true
+        if (currentPurgeGen == startPurgeGen) return false
+        val elapsedSincePurgeNs = completedNs - purgeCompletedNs
+        if (elapsedSincePurgeNs < 0L) return true
+        return txSeqCurrent == txSeqBefore && elapsedSincePurgeNs < drainWindowNs
     }
 
     /**
@@ -88,15 +149,39 @@ object FtdiD2xxProtocol {
     }
 
     /**
-     * Strips the leading 2-byte FTDI status header from each USB bulk-IN chunk (up to [maxPacketSize] bytes)
-     * and returns `(modemStatusPair, payloadBytes)`.
+     * Decodes a classic FTDI AM/BM/232R baud divisor (`wValue` plus optional bit 16 from `wIndex`)
+     * back to the closest baud rate.
      */
-    fun stripBulkInPackets(raw: ByteArray, length: Int, maxPacketSize: Int): Pair<Int, ByteArray> {
-        val pktSize = maxPacketSize.coerceAtLeast(3)
-        val limit = length.coerceAtMost(raw.size)
-        if (limit <= 0) return 0 to ByteArray(0)
+    fun decodeBaudFromDivisor(divisor: Int): Int {
+        if (divisor == 0) return 3_000_000
+        if (divisor == 1) return 2_000_000
+        val intDiv = divisor and 0x3FFF
+        val subBits = (divisor ushr 14) and 0x07
+        val fracIdx = SUB_INT_DECODE[subBits]
+        val div24 = (intDiv.toLong() shl 3) or fracIdx.toLong()
+        if (div24 <= 0L) return 0
+        return ((24_000_000L + div24 / 2L) / div24).toInt()
+    }
 
-        val out = ByteArray(limit)
+    fun encodeDataWord(bits: Int, stopBits: Int, parity: Int): Int =
+        (bits and 0xFF) or
+            ((parity and 0x07) shl 8) or
+            when (stopBits) {
+                1 -> 1 shl 11
+                2 -> 2 shl 11
+                else -> 0
+            }
+
+    /**
+     * Zero-allocation variant of [stripBulkInPackets] that writes stripped payload bytes into [out]
+     * (must have `out.size >= minOf(length, raw.size)`) and returns
+     * `(lastModemStatus.toLong() shl 32) or (outLen.toLong() and 0xFFFFFFFFL)`.
+     */
+    fun stripBulkInPacketsInto(raw: ByteArray, length: Int, maxPacketSize: Int, out: ByteArray): Long {
+        val pktSize = maxPacketSize.coerceAtLeast(3)
+        val limit = minOf(length, raw.size, out.size)
+        if (limit <= 0) return 0L
+
         var outLen = 0
         var lastModemStatus = 0
         var off = 0
@@ -114,7 +199,22 @@ object FtdiD2xxProtocol {
             }
             off += pktSize
         }
-        return lastModemStatus to out.copyOf(outLen)
+        return (lastModemStatus.toLong() shl 32) or (outLen.toLong() and 0xFFFFFFFFL)
+    }
+
+    /**
+     * Strips the leading 2-byte FTDI status header from each USB bulk-IN chunk (up to [maxPacketSize] bytes)
+     * and returns `(modemStatusPair, payloadBytes)`.
+     */
+    fun stripBulkInPackets(raw: ByteArray, length: Int, maxPacketSize: Int): Pair<Int, ByteArray> {
+        val limit = length.coerceAtMost(raw.size)
+        if (limit <= 0) return 0 to ByteArray(0)
+
+        val out = ByteArray(limit)
+        val packed = stripBulkInPacketsInto(raw, limit, maxPacketSize, out)
+        val lastModemStatus = (packed ushr 32).toInt()
+        val outLen = packed.toInt()
+        return lastModemStatus to if (outLen == 0) ByteArray(0) else out.copyOf(outLen)
     }
 
     fun buildDeviceInfoPayload(
@@ -126,8 +226,9 @@ object FtdiD2xxProtocol {
         locId: Int,
         serial: String,
         description: String,
+        manufacturer: String = "",
     ): ByteArray {
-        val buf = ByteBuffer.allocate(20 + 16 + 64).order(ByteOrder.LITTLE_ENDIAN)
+        val buf = ByteBuffer.allocate(20 + 16 + 64 + 32).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(count)
         buf.putInt(flags)
         buf.putInt(chipType)
@@ -143,6 +244,11 @@ object FtdiD2xxProtocol {
             System.arraycopy(it, 0, descBytes, 0, minOf(it.size, 63))
         }
         buf.put(descBytes)
+        val mfgBytes = ByteArray(32)
+        manufacturer.toByteArray(Charsets.US_ASCII).let {
+            System.arraycopy(it, 0, mfgBytes, 0, minOf(it.size, 31))
+        }
+        buf.put(mfgBytes)
         return buf.array()
     }
 

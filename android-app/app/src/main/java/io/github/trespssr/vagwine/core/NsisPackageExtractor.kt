@@ -29,6 +29,14 @@ object NsisPackageExtractor {
         }
     }
 
+    internal fun registerActiveExtractProcess(proc: Process) {
+        activeExtractProc.set(proc)
+    }
+
+    internal fun clearActiveExtractProcess() {
+        activeExtractProc.set(null)
+    }
+
     val EXCLUDED_NSIS_PATTERNS: List<String> = listOf(
         "VCDS-64.exe",
         "VCDS-*-64.exe",
@@ -205,11 +213,16 @@ object NsisPackageExtractor {
             val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
             environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
         }
-        val listRc = WineRuntimeUtils.executeProcess(
-            pb = listPb,
-            timeoutMs = 60_000L,
-            onLog = { listingLines.add(it) },
-        )
+        val listRc = try {
+            WineRuntimeUtils.executeProcess(
+                pb = listPb,
+                timeoutMs = 60_000L,
+                onProcessStarted = { activeExtractProc.set(it) },
+                onLog = { listingLines.add(it) },
+            )
+        } finally {
+            activeExtractProc.set(null)
+        }
         if (listRc != 0 || !hasWin32TargetInSevenZipListing(listingLines.joinToString("\n"))) {
             onLog("[installer] ${installerFile.name} does not match 32-bit NSIS layout (rc=$listRc); running via Wine")
             return NsisExtractOutcome.NOT_NSIS_32BIT_APP
@@ -225,6 +238,8 @@ object NsisPackageExtractor {
             val extractArgs = buildList {
                 add("x")
                 add("-y")
+                add("-bb0")
+                add("-bso0")
                 add("-o${stageDir.absolutePath}")
                 EXCLUDED_NSIS_PATTERNS.forEach { add("-xr!$it") }
                 add(installerFile.absolutePath)
@@ -331,7 +346,7 @@ object NsisPackageExtractor {
             lower.startsWith("labels/user/")
     }
 
-    private fun mergeDirectoryContents(srcDir: File, dstDir: File, relPrefix: String = "") {
+    internal fun mergeDirectoryContents(srcDir: File, dstDir: File, relPrefix: String = "") {
         dstDir.mkdirs()
         srcDir.listFiles()?.forEach { child ->
             if (runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)) {
@@ -345,16 +360,18 @@ object NsisPackageExtractor {
                 if (target.exists() && isProtectedUserRelPath(relPath)) {
                     return@forEach
                 }
-                val tmp = File(dstDir, ".${child.name}.vagtmp")
-                try {
-                    child.copyTo(tmp, overwrite = true)
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
-                        tmp.delete()
+                if (!child.renameTo(target)) {
+                    val tmp = File(dstDir, ".${child.name}.vagtmp")
+                    try {
+                        child.copyTo(tmp, overwrite = true)
+                        if (!tmp.renameTo(target)) {
+                            tmp.copyTo(target, overwrite = true)
+                            tmp.delete()
+                        }
+                        child.delete()
+                    } finally {
+                        if (tmp.exists()) tmp.delete()
                     }
-                    child.delete()
-                } finally {
-                    if (tmp.exists()) tmp.delete()
                 }
             }
         }

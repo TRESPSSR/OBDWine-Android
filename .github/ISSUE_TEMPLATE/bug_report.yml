@@ -7,7 +7,7 @@ body:
     attributes:
       label: OBDWine Version & Flavor
       description: Version shown in Settings and APK flavor (lean or full)
-      placeholder: "v0.2.0 lean"
+      placeholder: "v0.3.0 lean"
     validations:
       required: true
 
@@ -25,15 +25,15 @@ body:
     attributes:
       label: USB Adapter (VID:PID & Chipset)
       description: Copy the VID:PID shown on Home, plus chipset/type (or write None)
-      placeholder: "0403:FA24 ATmega / 0483:A0CB STM32 / CH340 / CP210x / genuine HEX-V2"
+      placeholder: "0403:6001 FTDI K-Line / 0403:4F50 OP-COM / 0403:FA24 D2XX / 0483:A0CB STM32 HID / CH340 / CP210x"
     validations:
       required: true
 
   - type: input
     id: software
     attributes:
-      label: Windows Software Version & Helper
-      placeholder: "23.3.1 ENG + VCDSLoader / 25.3.2 RUS"
+      label: Windows Software, Version & Encoding
+      placeholder: "e.g. OP-COM 08/2010 / Chevrolet Explorer 1.7 / FORScan / INPA / VCDS (Auto / CP1252 / CP1251)"
     validations:
       required: false
 
@@ -49,7 +49,7 @@ body:
     id: logs
     attributes:
       label: Session Log
-      description: "Set Settings -> Advanced -> Log Detail Level to USB Traffic (adapter issues) or Crash Details (startup/exit failures), reproduce, then paste or attach obdwine-session-latest.log from Logs -> Share. Remove VIN or serial numbers before posting if you want."
+      description: "Set Log Detail Level (on the Logs tab or Settings -> Advanced) to USB Traffic (adapter issues) or Crash Details (startup/exit failures), reproduce, then paste or attach obdwine-session-latest.log from Logs -> Share. Remove VIN or serial numbers before posting if you want."
       placeholder: "Paste log excerpt or attach obdwine-session-latest.log here..."
       render: text
     validations:
@@ -62,5 +62,5 @@ body:
       options:
         - label: Android battery usage is set to Unrestricted (and OTG Connection is enabled on OnePlus/OPPO).
           required: true
-        - label: No proprietary Windows executables, installers, or label files (.lbl/.clb/.rod) are attached.
+        - label: No proprietary Windows executables, installers, label files, or ODX/ROD data are attached.
           required: true

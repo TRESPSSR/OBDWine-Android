@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.AssetManager
 import com.termux.x11.CmdEntryPoint
 import io.github.trespssr.vagwine.BuildConfig
+import io.github.trespssr.vagwine.core.WineRuntimeUtils
 import io.github.trespssr.vagwine.model.WallpaperMode
 import java.io.File
 import java.io.FileOutputStream
@@ -159,7 +160,8 @@ object EmbeddedX11Runtime {
     }.getOrDefault(WallpaperMode.DEFAULT)
 
     fun resolveOrExtractXkbDir(context: Context, onLog: (String) -> Unit): File? {
-        val expectedStamp = BuildConfig.VERSION_CODE.toString()
+        val expectedStamp = WineRuntimeUtils.currentApkAssetStamp(context)
+            ?: "${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}"
         val target = File(context.filesDir, "xkb")
         val stampFile = File(target, XKB_STAMP_FILE)
         val hasValidTarget = File(target, "rules/evdev").isFile &&

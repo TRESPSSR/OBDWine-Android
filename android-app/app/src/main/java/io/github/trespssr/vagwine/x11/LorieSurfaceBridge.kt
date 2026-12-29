@@ -41,12 +41,13 @@ class SurfaceSlotTracker {
         if (cmdToken == null) {
             return Decision(Action.SKIP)
         }
-        val normW = if (width > 0) width else 0
-        val normH = if (height > 0) height else 0
+        if (width <= 0 || height <= 0) {
+            return Decision(Action.SKIP)
+        }
         if (attachedCmdToken === cmdToken &&
             attachedSurfaceToken === surfaceToken &&
-            attachedWidth == normW &&
-            attachedHeight == normH
+            attachedWidth == width &&
+            attachedHeight == height
         ) {
             return Decision(Action.SKIP)
         }

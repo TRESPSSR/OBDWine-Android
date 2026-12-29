@@ -1,7 +1,10 @@
 package io.github.trespssr.vagwine.core
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.system.Os
+import io.github.trespssr.vagwine.BuildConfig
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.File
@@ -16,7 +19,6 @@ import java.nio.file.Paths
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlin.io.DEFAULT_BUFFER_SIZE
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
@@ -87,7 +89,22 @@ object WineRuntimeUtils {
                 lower.startsWith("vagcom") ||
                 lower.startsWith("vag-com") ||
                 lower.startsWith("forscan") ||
-                lower.startsWith("carport") -> 90
+                lower.startsWith("carport") ||
+                lower == "mainmenu.exe" ||
+                lower == "inpaload.exe" ||
+                lower == "inpa.exe" ||
+                lower == "ncsexper.exe" ||
+                lower == "tool32.exe" ||
+                lower == "op-com.exe" ||
+                lower == "opcom.exe" ||
+                lower == "multiecuscan.exe" ||
+                lower == "freessm.exe" ||
+                lower == "bmwscan140.exe" ||
+                lower == "bmwscanner.exe" ||
+                lower == "ndsii.exe" ||
+                lower == "ndsiii.exe" ||
+                lower == "hds.exe" ||
+                lower == "ecuflash.exe" -> 90
             else -> {
                 if (prefixDriveC != null) {
                     val parentName = file.parentFile?.name?.lowercase(Locale.US).orEmpty()
@@ -119,7 +136,7 @@ object WineRuntimeUtils {
         val found = mutableListOf<File>()
 
         fun walk(dir: File, depth: Int, inProgramFiles: Boolean) {
-            if (depth > 3) return
+            if (depth > 4) return
             val children = dir.listFiles() ?: return
             for (child in children) {
                 if (runCatching { Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)) continue
@@ -225,6 +242,7 @@ object WineRuntimeUtils {
         backups: MutableList<Pair<File, File>>,
         onLog: (String) -> Unit,
         ownerToken: String? = null,
+        sync: Boolean = true,
     ) = synchronized(ftdiBackupLock) {
         if (!shimDll.isFile) {
             onLog("[usb] Missing FTDI shim asset at ${shimDll.absolutePath}")
@@ -255,7 +273,7 @@ object WineRuntimeUtils {
             }
         }
         runCatching { markerFile.writeText("1", Charsets.UTF_8) }
-        writeBytesAtomicallyIfChanged(targetFile, shimDll.readBytes(), executable = true)
+        writeBytesAtomicallyIfChanged(targetFile, shimDll.readBytes(), executable = true, sync = sync)
         backups += targetFile to backupFile
         onLog("[usb] Active FTDI D2XX shim -> ${targetFile.name}")
     }
@@ -351,9 +369,23 @@ object WineRuntimeUtils {
         timeoutMs: Long,
         onProcessStarted: ((Process) -> Unit)? = null,
         onLog: (String) -> Unit,
+    ): Int = executeProcess(
+        pb = pb,
+        timeoutMs = timeoutMs,
+        onProcessStarted = onProcessStarted,
+        startProcess = { it.start() },
+        onLog = onLog,
+    )
+
+    fun executeProcess(
+        pb: ProcessBuilder,
+        timeoutMs: Long,
+        onProcessStarted: ((Process) -> Unit)?,
+        startProcess: (ProcessBuilder) -> Process,
+        onLog: (String) -> Unit,
     ): Int {
         pb.redirectErrorStream(true)
-        val proc = pb.start()
+        val proc = startProcess(pb)
         onProcessStarted?.invoke(proc)
 
         val readerThread = Thread({
@@ -375,21 +407,61 @@ object WineRuntimeUtils {
             start()
         }
 
-        val exitCode = if (timeoutMs > 0L) {
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                proc.destroyForcibly()
-                proc.waitFor(2_000L, TimeUnit.MILLISECONDS)
-                124
+        val exitCode = try {
+            if (timeoutMs > 0L) {
+                val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+                if (!finished) {
+                    proc.destroyForcibly()
+                    proc.waitFor(2_000L, TimeUnit.MILLISECONDS)
+                    124
+                } else {
+                    proc.exitValue()
+                }
             } else {
-                proc.exitValue()
+                proc.waitFor()
             }
-        } else {
-            proc.waitFor()
+        } catch (ie: InterruptedException) {
+            proc.destroyForcibly()
+            runCatching { proc.waitFor(2_000L, TimeUnit.MILLISECONDS) }
+            Thread.currentThread().interrupt()
+            throw ie
         }
 
         runCatching { readerThread.join(1_500L) }
         return exitCode
+    }
+
+    fun buildApkAssetStamp(
+        versionCode: Int,
+        versionName: String,
+        apkLastUpdateTime: Long,
+        apkFileLength: Long,
+    ): String = "$versionCode:$versionName:$apkLastUpdateTime:$apkFileLength"
+
+    fun currentApkAssetStamp(context: Context): String? {
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+        }.getOrNull()
+        val lastUpdate = pkgInfo?.lastUpdateTime ?: 0L
+        val apkLen = runCatching {
+            val dir = context.applicationInfo?.sourceDir
+            if (dir.isNullOrBlank()) 0L else File(dir).length()
+        }.getOrDefault(0L)
+        if (lastUpdate <= 0L && apkLen <= 0L) return null
+        return buildApkAssetStamp(
+            versionCode = BuildConfig.VERSION_CODE,
+            versionName = BuildConfig.VERSION_NAME,
+            apkLastUpdateTime = lastUpdate,
+            apkFileLength = apkLen,
+        )
     }
 
     fun extractShimsToDir(context: Context, shimsBase: File) {
@@ -416,6 +488,7 @@ object WineRuntimeUtils {
         target: File,
         bytes: ByteArray,
         executable: Boolean,
+        sync: Boolean = true,
     ): Boolean {
         val parent = target.parentFile ?: error("Missing parent for ${target.absolutePath}")
         parent.mkdirs()
@@ -436,7 +509,9 @@ object WineRuntimeUtils {
         try {
             FileOutputStream(temp).use { fos ->
                 fos.write(bytes)
-                fos.fd.sync()
+                if (sync) {
+                    fos.fd.sync()
+                }
             }
             setFileMode(temp, executable)
             if (!temp.renameTo(target)) {
@@ -559,7 +634,7 @@ object WineRuntimeUtils {
         val rootCanonFile = destDir.canonicalFile
         val canonicalRoot = rootCanonFile.path
         val deferredLinks = ArrayList<Pair<File, String>>()
-        val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+        val buf = ByteArray(64 * 1024)
         var entryCount = 0
 
         var entry: TarArchiveEntry? = tais.nextEntry
