@@ -624,6 +624,10 @@ jobs:
             echo "Refusing to overwrite immutable runtime tag runtime-bionic-11.18-r3" >&2
             exit 1
           fi
+          if [ "$RELEASE_TAG" = "runtime-bionic-11.18-r4" ]; then
+            echo "Refusing to overwrite immutable runtime tag runtime-bionic-11.18-r4" >&2
+            exit 1
+          fi
           SHA=$(awk '{print $1}' dist/vagwine-11.18-bionic-arm64ec.tar.xz.sha256)
           NOTES=$(printf '%s\n' \
             "Native Android Bionic ARM64EC Wine 11.18 bundle (\`${RELEASE_TAG}\`, commit \`${{ github.sha }}\`)." \

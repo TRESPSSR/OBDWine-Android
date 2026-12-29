@@ -156,8 +156,16 @@ class ExitCodeClassifierTest {
         val fromMscoree255 = ExitCodeClassifier.classify(
             exitCode = 255,
             recentLogLines = listOf("0024:err:mscoree:LoadLibraryShim error reading registry key"),
+            hasWineMono = false,
         )
         assertEquals(BannerSeverity.ERROR, fromMscoree255.single { it.code == "WINE_MONO_MISSING" }.severity)
+
+        val fromMscoree255WithMono = ExitCodeClassifier.classify(
+            exitCode = 255,
+            recentLogLines = listOf("0024:err:mscoree:LoadLibraryShim error reading registry key"),
+            hasWineMono = true,
+        )
+        assertTrue(fromMscoree255WithMono.none { it.code == "WINE_MONO_MISSING" })
     }
 
     @Test

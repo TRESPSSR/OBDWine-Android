@@ -64,10 +64,10 @@
     <string name="step3_auto_selected">Auto (%1$s)</string>
     <string name="step3_mode_title">Mode de lancement</string>
     <string name="helper_needed_title">Lanceur requis</string>
-    <string name="helper_needed_cable_serial">%1$s détecté (%2$s). Ce câble nécessite généralement VCDSLoader.exe.</string>
-    <string name="helper_needed_cable_hid">%1$s détecté (%2$s). Ce câble nécessite généralement VIIPlusLoader.exe.</string>
-    <string name="helper_needed_mode_serial">Le mode Lanceur FTDI est sélectionné, mais VCDSLoader.exe n’est pas installé.</string>
-    <string name="helper_needed_mode_hid">Le mode Lanceur HID STM32 est sélectionné, mais VIIPlusLoader.exe n’est pas installé.</string>
+    <string name="helper_needed_cable_serial">%1$s détecté (%2$s). Ce câble peut nécessiter un lanceur (ex. VCDSLoader.exe).</string>
+    <string name="helper_needed_cable_hid">%1$s détecté (%2$s). Ce câble peut nécessiter un lanceur (ex. VIIPlusLoader.exe).</string>
+    <string name="helper_needed_mode_serial">Le mode Lanceur FTDI est sélectionné, mais aucun lanceur série (ex. VCDSLoader.exe) n’est installé.</string>
+    <string name="helper_needed_mode_hid">Le mode Lanceur HID STM32 est sélectionné, mais aucun lanceur HID (ex. VIIPlusLoader.exe) n’est installé.</string>
     <string name="helper_use_direct">Utiliser l’EXE direct</string>
     <string name="helper_optional_hint">Besoin d’un lanceur pour le câble ? Ajoutez-le ou branchez votre câble pour le détecter.</string>
 
@@ -81,7 +81,7 @@
     <string name="guide_step2">2. À l’étape 2, sélectionnez votre installeur (.exe / .msi) ou archive (.zip / .7z).</string>
     <string name="guide_step3">3. Ajoutez un lanceur compatible (.exe) uniquement si votre interface en nécessite un.</string>
     <string name="guide_step4">4. Branchez d’abord le câble USB au téléphone et autorisez l’accès, puis connectez-le au véhicule (contact mis) et appuyez sur Lancer.</string>
-    <string name="guide_step5">5. Les versions russes (RUS) sont détectées automatiquement. Vous pouvez modifier l’encodage du texte dans Paramètres → Avancé.</string>
+    <string name="guide_step5">5. Les versions russes (RUS) sont détectées automatiquement. Vous pouvez modifier l’encodage du texte sur l’Accueil ou dans Paramètres → Logiciel de diagnostic.</string>
     <string name="guide_safety_note">Important : maintenez la tension de la batterie du véhicule au-dessus de 12,5 V et ne débranchez jamais le câble pendant un codage ou une adaptation.</string>
 
     <!-- Enum labels & descriptions -->
@@ -92,7 +92,7 @@
     <string name="mode_serial_title">Lanceur FTDI</string>
     <string name="mode_serial_desc">Pour les câbles USB FTDI (0403:FA24 / 0403:6001) utilisant un lanceur.</string>
     <string name="mode_hid_title">Lanceur HID STM32</string>
-    <string name="mode_hid_desc">Pour les câbles USB-HID STM32 (0483:A0CB) utilisant VIIPlusLoader.</string>
+    <string name="mode_hid_desc">Pour les câbles USB-HID STM32 (0483:A0CB) utilisant un lanceur HID (ex. VIIPlusLoader).</string>
 
     <string name="backend_bionic_label">Wine 11.18</string>
 
@@ -147,7 +147,7 @@
     <string name="settings_clean_caches">Vider les caches</string>
     <string name="settings_reset_app_files">Réinitialiser les fichiers</string>
     <string name="settings_reset_app_dialog_title">Réinitialiser les fichiers du logiciel ?</string>
-    <string name="settings_reset_app_dialog_body">Supprime les exécutables et les lanceurs installés pour permettre une réinstallation propre. Vos journaux, analyses, fichiers de débogage, Labels/User, VCDS.CFG et le moteur Wine sont conservés.</string>
+    <string name="settings_reset_app_dialog_body">Supprime les exécutables et les lanceurs installés pour permettre une réinstallation propre. Vos journaux, analyses, fichiers de débogage, données et réglages utilisateur (ex. Labels/User, VCDS.CFG) et le moteur Wine sont conservés.</string>
     <string name="settings_reset_app_dialog_confirm">Réinitialiser</string>
     <string name="action_cancel">Annuler</string>
     <string name="settings_runtime_ready">%1$s est installé.</string>
@@ -216,7 +216,7 @@
     <string name="settings_auto_updates_title">Rechercher les mises à jour au démarrage</string>
     <string name="settings_auto_updates_desc">Vérifie les versions GitHub au maximum une fois toutes les 24 heures.</string>
     <string name="settings_safety_title">Sécurité et mentions légales</string>
-    <string name="settings_safety_body">Utilitaire indépendant et libre (GNU GPLv3), sans affiliation avec Ross-Tech, LLC ou Volkswagen AG. Ne contient aucun logiciel de diagnostic ni fichier de libellés propriétaire. La modification du codage ou des adaptations d’un calculateur peut endommager définitivement les modules de commande ; maintenez une tension stable et sauvegardez d’abord le codage d’origine.</string>
+    <string name="settings_safety_body">Utilitaire indépendant et libre (GNU GPLv3+), sans affiliation avec aucun constructeur automobile ni éditeur d’outils de diagnostic. Ne contient aucun logiciel, pilote ni fichier de données propriétaire. La modification du codage ou des adaptations d’un calculateur peut endommager définitivement les modules de commande ; maintenez une tension stable et sauvegardez d’abord le codage d’origine.</string>
 
     <!-- Diagnostic Banners -->
     <string name="banner_exec_blocked_title">Impossible de démarrer le moteur Wine</string>
@@ -230,7 +230,7 @@
     <string name="banner_prefix_incomplete_title">Préfixe Wine incomplet</string>
     <string name="banner_prefix_incomplete_detail">Des fichiers système Windows essentiels (kernel32.dll) sont absents du préfixe. Dans les paramètres, appuyez sur Réparer Wine pour le réinitialiser sans supprimer vos fichiers de diagnostic.</string>
     <string name="banner_mono_missing_title">Exécution .NET (Wine Mono) requise</string>
-    <string name="banner_mono_missing_detail">Ce logiciel nécessite .NET pour démarrer. Ouvrez Paramètres → Avancé → Exécution .NET (Wine Mono), appuyez sur Installer puis relancez.</string>
+    <string name="banner_mono_missing_detail">Ce logiciel nécessite .NET pour démarrer. Ouvrez Paramètres → Environnement Wine → Exécution .NET (Wine Mono), appuyez sur Installer puis relancez.</string>
     <string name="banner_missing_app_dll_title">Fichiers du programme manquants (DLL)</string>
     <string name="banner_missing_app_dll_detail">Le logiciel n’a pas pu charger des bibliothèques requises (%1$s). Importez l’archive .zip / .7z complète ou lancez l’installeur au lieu de sélectionner un seul fichier .exe.</string>
     <string name="banner_dll_not_found_title">Bibliothèque ou fichier système manquant (code 53)</string>
@@ -269,7 +269,7 @@
     <string name="home_mono_required_hint">Ce logiciel nécessite .NET (Wine Mono, ~43 Mo) pour démarrer.</string>
     <string name="settings_mono_remove">Supprimer .NET</string>
     <string name="settings_usb_cable_title">USB et câble</string>
-    <string name="settings_ftdi_guide">Laissez Auto pour la plupart des câbles. Choisissez Pont D2XX pour les logiciels via ftd2xx.dll / RT-USB.dll (OP-COM, VCDS, Vasya). Choisissez Série COM1 pour les logiciels port série (Chevrolet Explorer, KKL 409.1, FORScan, INPA).</string>
+    <string name="settings_ftdi_guide">Laissez Auto pour la plupart des câbles. Choisissez Pont D2XX pour les logiciels via ftd2xx.dll / RT-USB.dll (OP-COM, VCDS, Vasya Diagnost). Choisissez Série COM1 pour les logiciels port série (Chevrolet Explorer, KKL 409.1, FORScan, INPA).</string>
     <string name="settings_ftdi_mode_title">Mode USB FTDI</string>
     <string name="ftdi_mode_auto_label">Auto</string>
     <string name="ftdi_mode_auto_desc">Recommandé : active automatiquement D2XX pour VCDS, OP-COM (0403:4F50) et OpenPort, et COM1 pour les câbles FT232R/KKL (0403:6001).</string>

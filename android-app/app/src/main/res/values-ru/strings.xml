@@ -64,10 +64,10 @@
     <string name="step3_auto_selected">Авто (%1$s)</string>
     <string name="step3_mode_title">Режим запуска</string>
     <string name="helper_needed_title">Нужен загрузчик</string>
-    <string name="helper_needed_cable_serial">Обнаружен кабель %1$s (%2$s). Обычно для него нужен VCDSLoader.exe.</string>
-    <string name="helper_needed_cable_hid">Обнаружен кабель %1$s (%2$s). Обычно для него нужен VIIPlusLoader.exe.</string>
-    <string name="helper_needed_mode_serial">Выбран режим FTDI Загрузчик, но VCDSLoader.exe ещё не добавлен.</string>
-    <string name="helper_needed_mode_hid">Выбран режим STM32 HID Загрузчик, но VIIPlusLoader.exe ещё не добавлен.</string>
+    <string name="helper_needed_cable_serial">Обнаружен кабель %1$s (%2$s). Для него может потребоваться загрузчик (например, VCDSLoader.exe).</string>
+    <string name="helper_needed_cable_hid">Обнаружен кабель %1$s (%2$s). Для него может потребоваться загрузчик (например, VIIPlusLoader.exe).</string>
+    <string name="helper_needed_mode_serial">Выбран режим FTDI Загрузчик, но загрузчик (например, VCDSLoader.exe) ещё не добавлен.</string>
+    <string name="helper_needed_mode_hid">Выбран режим STM32 HID Загрузчик, но загрузчик (например, VIIPlusLoader.exe) ещё не добавлен.</string>
     <string name="helper_use_direct">Прямой запуск</string>
     <string name="helper_optional_hint">Нужен загрузчик для кабеля? Добавьте его сейчас или подключите кабель для определения.</string>
 
@@ -81,18 +81,18 @@
     <string name="guide_step2">2. На шаге 2 выберите установщик (.exe / .msi) или архив программы (.zip / .7z).</string>
     <string name="guide_step3">3. Добавьте совместимый загрузчик (.exe), только если он требуется вашему интерфейсу.</string>
     <string name="guide_step4">4. Сначала подключите кабель к телефону и разрешите доступ, затем подключите к авто (зажигание ВКЛ) и нажмите «Запустить».</string>
-    <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить в Настройки -&gt; Расширенные.</string>
+    <string name="guide_step5">5. Русские сборки (RUS) определяются автоматически. При необходимости кодировку можно изменить на Главной или в Настройки → Диагностическое ПО.</string>
     <string name="guide_safety_note">Важно: поддерживайте напряжение АКБ выше 12,5 В и не отключайте кабель во время кодирования или адаптации.</string>
 
     <!-- Enum labels & descriptions -->
     <string name="mode_auto_title">Авто</string>
     <string name="mode_auto_desc">Определяет подключённый USB-чип и выбирает нужный способ запуска.</string>
     <string name="mode_direct_title">Прямой EXE</string>
-    <string name="mode_direct_desc">Запускает основной исполняемый файл напрямую (оригинальные адаптеры).</string>
+    <string name="mode_direct_desc">Запускает основной исполняемый файл напрямую (оригинальные адаптеры или прямые исполняемые файлы).</string>
     <string name="mode_serial_title">FTDI Загрузчик</string>
     <string name="mode_serial_desc">Для кабелей FTDI (0403:FA24 / 0403:6001) со вспомогательным загрузчиком.</string>
     <string name="mode_hid_title">STM32 HID Загрузчик</string>
-    <string name="mode_hid_desc">Для кабелей STM32 USB-HID (0483:A0CB) с загрузчиком VIIPlusLoader.</string>
+    <string name="mode_hid_desc">Для кабелей STM32 USB-HID (0483:A0CB) с загрузчиком HID (например, VIIPlusLoader).</string>
 
     <string name="backend_bionic_label">Wine 11.18</string>
 
@@ -108,7 +108,7 @@
     <string name="diag_loader_label">Сбои запуска</string>
     <string name="diag_loader_desc">Подробный журнал процессов и исключений SEH для поиска причин вылетов.</string>
     <string name="diag_usb_label">USB-трафик</string>
-    <string name="diag_usb_desc">Записывает hex-дампы пакетов USB, смену параметров FTDI и события HID.</string>
+    <string name="diag_usb_desc">Записывает hex-дампы пакетов USB, смену скорости и DTR/RTS FTDI и события HID.</string>
 
     <string name="wallpaper_default_label">Спортивный универсал и робот</string>
     <string name="wallpaper_garage_label">Спортивное купе и робот</string>
@@ -147,7 +147,7 @@
     <string name="settings_clean_caches">Очистить кэш</string>
     <string name="settings_reset_app_files">Сбросить файлы ПО</string>
     <string name="settings_reset_app_dialog_title">Сбросить файлы программы?</string>
-    <string name="settings_reset_app_dialog_body">Удалит установленные исполняемые файлы программы и загрузчики для чистой переустановки. Папки Logs, Scans, Debug, Labels/User, файл VCDS.CFG и движок запуска сохранятся.</string>
+    <string name="settings_reset_app_dialog_body">Удалит установленные исполняемые файлы программы и загрузчики для чистой переустановки. Логи, сканы, файлы отладки, пользовательские данные и настройки (например, Labels/User, VCDS.CFG) и движок запуска сохранятся.</string>
     <string name="settings_reset_app_dialog_confirm">Сбросить</string>
     <string name="action_cancel">Отмена</string>
     <string name="settings_runtime_ready">%1$s установлен.</string>
@@ -216,13 +216,13 @@
     <string name="settings_auto_updates_title">Проверять обновления при запуске</string>
     <string name="settings_auto_updates_desc">Проверяет релизы на GitHub не чаще раза в 24 часа.</string>
     <string name="settings_safety_title">Безопасность и право</string>
-    <string name="settings_safety_body">Независимая утилита с открытым исходным кодом (GNU GPLv3), не связанная с Ross-Tech, LLC или Volkswagen AG. Не содержит проприетарных программ и label-файлов. Запись кодировок и адаптаций может вывести ЭБУ из строя: следите за напряжением бортсети и сохраняйте исходную кодировку.</string>
+    <string name="settings_safety_body">Независимая утилита с открытым исходным кодом (GNU GPLv3+), не связанная ни с одним автопроизводителем или поставщиком диагностического ПО. Не содержит проприетарных программ, драйверов и файлов данных. Запись кодировок и адаптаций может вывести ЭБУ из строя: следите за напряжением бортсети и сохраняйте исходную кодировку.</string>
 
     <!-- Diagnostic Banners -->
     <string name="banner_exec_blocked_title">Не удалось запустить среду Wine</string>
     <string name="banner_exec_blocked_detail">Android заблокировал запуск бинарного файла движка. Переустановите APK или нажмите «Восстановить Wine» в Настройках.</string>
     <string name="banner_bg_killed_title">Android остановил сессию в фоне</string>
-    <string name="banner_bg_killed_detail">Система остановила фоновые процессы. Откройте Настройки -&gt; Расширенные -&gt; Разрешить фоновую работу.</string>
+    <string name="banner_bg_killed_detail">Система остановила фоновые процессы. Откройте Настройки → Расширенные → Разрешить фоновую работу.</string>
     <string name="banner_clean_exit_title">Сессия завершена</string>
     <string name="banner_clean_exit_detail">Сессия завершилась в штатном режиме.</string>
     <string name="banner_timeout_title">Превышено время ожидания</string>
@@ -230,7 +230,7 @@
     <string name="banner_prefix_incomplete_title">Префикс Wine повреждён</string>
     <string name="banner_prefix_incomplete_detail">В префиксе отсутствуют базовые системные файлы (kernel32.dll). Откройте Настройки и нажмите «Восстановить Wine» без удаления ваших отчётов.</string>
     <string name="banner_mono_missing_title">Требуется среда .NET (Wine Mono)</string>
-    <string name="banner_mono_missing_detail">Этой программе для запуска нужен .NET. Откройте Настройки → Расширенные → Среда .NET (Wine Mono), нажмите «Установить» и запустите снова.</string>
+    <string name="banner_mono_missing_detail">Этой программе для запуска нужен .NET. Откройте Настройки → Среда Wine → Среда .NET (Wine Mono), нажмите «Установить» и запустите снова.</string>
     <string name="banner_missing_app_dll_title">Не хватает файлов программы (DLL)</string>
     <string name="banner_missing_app_dll_detail">Программе не удалось загрузить нужные библиотеки (%1$s). Импортируйте полный .zip / .7z-архив программы или запустите установщик вместо выбора одного .exe-файла.</string>
     <string name="banner_dll_not_found_title">Отсутствует библиотека или системный файл (код 53)</string>

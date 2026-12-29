@@ -594,6 +594,7 @@ fun SettingsScreen(
                             DiagnosticPreset.entries.forEach { preset ->
                                 FilterChip(
                                     selected = settings.diagnosticPreset == preset,
+                                    enabled = !session.isBusy && !isOperationBusy,
                                     onClick = { onSelectDiagnosticPreset(preset) },
                                     label = { Text(stringResource(preset.labelRes()), maxLines = 1, softWrap = false) },
                                 )

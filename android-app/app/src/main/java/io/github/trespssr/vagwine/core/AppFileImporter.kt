@@ -586,6 +586,163 @@ class AppFileImporter {
         }
     }
 
+    internal sealed class SevenZipListingResult {
+        data class Valid(val entries: Int, val totalBytes: Long) : SevenZipListingResult()
+        data class Rejected(val reason: String) : SevenZipListingResult()
+    }
+
+    internal class SevenZipSltValidator(
+        private val maxEntries: Int = MAX_SEVEN_ZIP_ENTRIES,
+        private val maxTotalBytes: Long = MAX_SEVEN_ZIP_BYTES,
+    ) {
+        private var seenSeparator = false
+        private var rejection: String? = null
+        private var entryCount = 0
+        private var totalBytes = 0L
+
+        private var hasEntry = false
+        private var path: String? = null
+        private var sizeRaw: String? = null
+        private var isFolderField = false
+        private var attributes = ""
+        private var hasSymbolicLink = false
+
+        fun onLine(line: String) {
+            if (rejection != null) return
+            val trimmed = line.trim()
+            if (trimmed.startsWith("ERROR:", ignoreCase = true) ||
+                trimmed.startsWith("ERRORS:", ignoreCase = true)
+            ) {
+                rejection = "7zz archive listing reported an error"
+                return
+            }
+            if (!seenSeparator) {
+                if (trimmed == "----------") {
+                    seenSeparator = true
+                }
+                return
+            }
+            if (trimmed == "----------" || trimmed.isEmpty()) {
+                flushEntry()
+                return
+            }
+            val eqIdx = line.indexOf('=')
+            if (eqIdx <= 0) return
+            val key = line.substring(0, eqIdx).trim()
+            val rawVal = line.substring(eqIdx + 1)
+            val value = if (rawVal.startsWith(' ')) rawVal.substring(1) else rawVal
+            when (key) {
+                "Path" -> {
+                    hasEntry = true
+                    path = value
+                }
+                "Size" -> {
+                    hasEntry = true
+                    sizeRaw = value.trim()
+                }
+                "Folder" -> {
+                    hasEntry = true
+                    isFolderField = value.trim() == "+"
+                }
+                "Attributes" -> {
+                    hasEntry = true
+                    attributes = value
+                }
+                "Symbolic Link" -> {
+                    hasEntry = true
+                    hasSymbolicLink = true
+                }
+            }
+        }
+
+        fun finish(): SevenZipListingResult {
+            rejection?.let { return SevenZipListingResult.Rejected(it) }
+            if (!seenSeparator) {
+                return SevenZipListingResult.Rejected("7zz archive listing missing entry separator")
+            }
+            flushEntry()
+            rejection?.let { return SevenZipListingResult.Rejected(it) }
+            return SevenZipListingResult.Valid(entries = entryCount, totalBytes = totalBytes)
+        }
+
+        private fun flushEntry() {
+            if (!hasEntry || rejection != null) return
+            val curPath = path
+            val curSizeRaw = sizeRaw
+            val curFolder = isFolderField
+            val curAttrs = attributes
+            val curSymlink = hasSymbolicLink
+
+            hasEntry = false
+            path = null
+            sizeRaw = null
+            isFolderField = false
+            attributes = ""
+            hasSymbolicLink = false
+
+            if (curSymlink || isSymlinkAttributes(curAttrs)) {
+                rejection = "Blocked symbolic link inside 7z archive"
+                return
+            }
+            if (curPath.isNullOrBlank() || isUnsafeArchivePath(curPath)) {
+                rejection = "Blocked 7z archive with unsafe path"
+                return
+            }
+            entryCount++
+            if (entryCount > maxEntries) {
+                rejection = "Blocked 7z archive exceeding maximum entry limit ($maxEntries)"
+                return
+            }
+            val isDir = curFolder || isDirectoryAttributes(curAttrs)
+            if (!isDir) {
+                val size = curSizeRaw?.toLongOrNull()
+                if (size == null || size < 0L || size > maxTotalBytes - totalBytes) {
+                    rejection = "Blocked 7z archive exceeding maximum extracted size (2 GiB)"
+                    return
+                }
+                totalBytes += size
+            }
+        }
+
+        private fun isUnsafeArchivePath(rawPath: String): Boolean {
+            if (rawPath.contains('\u0000')) return true
+            val normalized = rawPath.replace('\\', '/')
+            if (normalized.startsWith('/')) return true
+            if (normalized.length >= 2 && normalized[0].isLetter() && normalized[1] == ':') return true
+            return normalized.split('/').any { it == ".." }
+        }
+
+        private fun isSymlinkAttributes(attrs: String): Boolean {
+            if (attrs.isBlank()) return false
+            val tokens = attrs.trim().split(WHITESPACE_REGEX)
+            return tokens.any { tok ->
+                (tok.length == 10 && tok[0] == 'l' && tok.substring(1).all { it in POSIX_MODE_CHARS }) ||
+                    (tok.length <= 16 && tok.contains('L') && tok.all { it.isUpperCase() || it == '_' || it == '.' })
+            }
+        }
+
+        private fun isDirectoryAttributes(attrs: String): Boolean {
+            if (attrs.isBlank()) return false
+            val tokens = attrs.trim().split(WHITESPACE_REGEX)
+            return tokens.any { tok ->
+                (tok.length == 10 && tok[0] == 'd' && tok.substring(1).all { it in POSIX_MODE_CHARS }) ||
+                    (tok.length <= 16 && tok.contains('D') && tok.all { it.isUpperCase() || it == '_' || it == '.' })
+            }
+        }
+    }
+
+    internal fun parse7zSltListing(
+        lines: Iterable<String>,
+        maxEntries: Int = MAX_SEVEN_ZIP_ENTRIES,
+        maxTotalBytes: Long = MAX_SEVEN_ZIP_BYTES,
+    ): SevenZipListingResult {
+        val validator = SevenZipSltValidator(maxEntries = maxEntries, maxTotalBytes = maxTotalBytes)
+        for (line in lines) {
+            validator.onLine(line)
+        }
+        return validator.finish()
+    }
+
     private fun extract7zSafely(
         context: Context,
         settings: AppSettings,
@@ -593,8 +750,8 @@ class AppFileImporter {
         destDir: File,
         onLog: (String) -> Unit,
     ): Boolean {
-        val maxEntries = 20_000
-        val maxTotalBytes = 2L * 1024L * 1024L * 1024L
+        val maxEntries = MAX_SEVEN_ZIP_ENTRIES
+        val maxTotalBytes = MAX_SEVEN_ZIP_BYTES
         val wineDir = BionicRuntimeBootstrapper.wineDir(context, settings)
         val sevenZipBin = File(wineDir, "bin/7zz")
         if (!sevenZipBin.isFile || !sevenZipBin.canExecute()) {
@@ -602,12 +759,8 @@ class AppFileImporter {
             return false
         }
         val libDir = File(wineDir, "lib").absolutePath
-        val sizeRegex = Regex("^\\s*(?:\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\s+(\\S{5})|([D.RHSA]{5}))\\s+(\\d+)\\b")
-        var listLines = 0
-        var listedBytes = 0L
-        var oversized = false
-        var unsafePath = false
-        val listPb = ProcessBuilder(listOf(sevenZipBin.absolutePath, "l", "-ba", archive.absolutePath)).apply {
+        val sltValidator = SevenZipSltValidator(maxEntries = maxEntries, maxTotalBytes = maxTotalBytes)
+        val listPb = ProcessBuilder(listOf(sevenZipBin.absolutePath, "l", "-slt", archive.absolutePath)).apply {
             directory(destDir)
             val existingLd = environment()["LD_LIBRARY_PATH"].orEmpty()
             environment()["LD_LIBRARY_PATH"] = if (existingLd.isBlank()) libDir else "$libDir:$existingLd"
@@ -620,29 +773,7 @@ class AppFileImporter {
                 timeoutMs = 30_000L,
                 onProcessStarted = { NsisPackageExtractor.registerActiveExtractProcess(it) },
             ) { line ->
-                if (line.isNotBlank()) {
-                    listLines++
-                    val m = sizeRegex.find(line)
-                    if (m != null) {
-                        val attr = m.groupValues[1].ifEmpty { m.groupValues[2] }
-                        if (!attr.startsWith('D')) {
-                            val size = m.groupValues[3].toLongOrNull()
-                            if (size == null || size > maxTotalBytes - listedBytes) {
-                                oversized = true
-                            } else {
-                                listedBytes += size
-                            }
-                        }
-                    }
-                    if (line.length > 53) {
-                        val rel = line.substring(53).trim()
-                        if (rel.startsWith("/") || rel.startsWith("\\") ||
-                            rel.replace('\\', '/').split('/').any { it == ".." }
-                        ) {
-                            unsafePath = true
-                        }
-                    }
-                }
+                sltValidator.onLine(line)
             }
         } finally {
             NsisPackageExtractor.clearActiveExtractProcess()
@@ -651,16 +782,9 @@ class AppFileImporter {
             onLog("7zz archive listing failed with code $listRc")
             return false
         }
-        if (unsafePath) {
-            onLog("Blocked 7z archive with unsafe path")
-            return false
-        }
-        if (listLines > maxEntries) {
-            onLog("Blocked 7z archive exceeding maximum entry limit ($maxEntries)")
-            return false
-        }
-        if (oversized) {
-            onLog("Blocked 7z archive exceeding maximum extracted size (2 GiB)")
+        val listingResult = sltValidator.finish()
+        if (listingResult is SevenZipListingResult.Rejected) {
+            onLog(listingResult.reason)
             return false
         }
         val pb = ProcessBuilder(
@@ -754,11 +878,30 @@ class AppFileImporter {
             } == true
         }
 
+    private fun isStandaloneInstallExeDir(dir: File, exe: File): Boolean {
+        val lower = exe.name.lowercase(Locale.US)
+        if (!lower.endsWith(".exe") || !lower.contains("install")) return false
+        val siblings = dir.listFiles() ?: return true
+        val hasSiblingDll = siblings.any {
+            it.isFile && it.name.lowercase(Locale.US).endsWith(".dll")
+        }
+        if (hasSiblingDll) return false
+        val hasSiblingAppExe = siblings.any { sibling ->
+            sibling.isFile &&
+                sibling.name != exe.name &&
+                !WineRuntimeUtils.isExcludedFromAppDiscovery(sibling.name) &&
+                !sibling.name.lowercase(Locale.US).contains("install") &&
+                PeHeaderParser.parseEntryPage(sibling) != null
+        }
+        return !hasSiblingAppExe
+    }
+
     internal fun findPrimaryAppRootDir(extractRoot: File): File? {
         val rootPath = extractRoot.toPath().normalize()
         return extractRoot.walkTopDown().maxDepth(3).mapNotNull { dir ->
             if (!dir.isDirectory) return@mapNotNull null
             val exe = WineRuntimeUtils.findPrimaryExeInDir(dir) ?: return@mapNotNull null
+            if (isStandaloneInstallExeDir(dir, exe)) return@mapNotNull null
             val depth = runCatching {
                 val rel = rootPath.relativize(dir.toPath().normalize())
                 if (rel.toString().isEmpty()) 0 else rel.nameCount
@@ -767,6 +910,13 @@ class AppFileImporter {
         }.maxWithOrNull(
             compareBy<Triple<File, Int, Int>> { it.second }.thenByDescending { it.third },
         )?.first
+    }
+
+    companion object {
+        private const val MAX_SEVEN_ZIP_ENTRIES = 20_000
+        private const val MAX_SEVEN_ZIP_BYTES = 2L * 1024L * 1024L * 1024L
+        private const val POSIX_MODE_CHARS = "rwxstST-"
+        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 
     internal fun sanitizeDirStem(fileName: String): String {

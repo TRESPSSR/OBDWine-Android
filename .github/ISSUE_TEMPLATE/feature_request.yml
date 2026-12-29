@@ -1,5 +1,5 @@
 name: Feature / Hardware Request
-description: Request support for a USB adapter, another Win32 VAG tool, or a UI/head-unit improvement
+description: Request support for a USB adapter, Windows diagnostic tool, or UI/head-unit improvement
 labels: ["enhancement"]
 body:
   - type: dropdown
@@ -8,7 +8,7 @@ body:
       label: Category
       options:
         - "USB Adapter / Cable Support"
-        - "Other Win32 Diagnostic Tool"
+        - "Windows Diagnostic Tool"
         - "UI / X11 / Head Unit"
         - "Other"
     validations:
@@ -18,7 +18,7 @@ body:
     id: details
     attributes:
       label: Details
-      description: For hardware requests, include USB VID:PID, chipset, and protocol (D2XX / VCP / HID / J2534). For features, describe the problem and expected behavior.
+      description: For hardware requests, include USB VID:PID, chipset, and protocol (D2XX / VCP / HID / J2534). For software requests, include target app, architecture (32/64-bit), and whether it requires .NET or a pass-thru DLL. For features, describe the problem and expected behavior.
     validations:
       required: true
 

@@ -122,6 +122,7 @@ typedef struct {
 #define MAX_FT_SLOTS 16u
 #define RX_BUF_CAP 65536u
 #define TX_BUF_CAP 8192u
+#define TX_SHORT_WRITE_MAX_RETRIES 8u
 #define ASYNC_TX_MIN_BAUD 38400u
 #define FT_HANDLE_TAG_MASK 0xFFFF0000u
 #define FT_HANDLE_TAG_VAL  0x46540000u
@@ -183,6 +184,8 @@ typedef struct FtDeviceCtx {
     HANDLE tx_pump_thread;
     volatile LONG tx_pump_active;
     volatile LONG tx_dead;
+    volatile LONG tx_error;
+    volatile LONG tx_purge_gen;
     volatile LONG last_baud;
     volatile LONG break_active;
     uint32_t tx_head;
@@ -813,7 +816,8 @@ static void tx_flush(FtDeviceCtx *ctx) {
         LeaveCriticalSection(&ctx->tx_cs);
         if (drained ||
             InterlockedCompareExchange(&ctx->closing, 0, 0) != 0 ||
-            InterlockedCompareExchange(&ctx->tx_dead, 0, 0) != 0) {
+            InterlockedCompareExchange(&ctx->tx_dead, 0, 0) != 0 ||
+            InterlockedCompareExchange(&ctx->tx_error, 0, 0) != (LONG)FT_OK) {
             break;
         }
         DWORD elapsed = (DWORD)(GetTickCount() - start_ms);
@@ -832,6 +836,8 @@ static void tx_purge_local(FtDeviceCtx *ctx) {
     if (!ctx) return;
     EnterCriticalSection(&ctx->tx_cs);
     local_tx_clear(ctx);
+    InterlockedIncrement(&ctx->tx_purge_gen);
+    InterlockedExchange(&ctx->tx_error, (LONG)FT_OK);
     if (ctx->tx_space_ev) SetEvent(ctx->tx_space_ev);
     if (!InterlockedCompareExchange(&ctx->closing, 0, 0) && ctx->tx_data_ev) {
         ResetEvent(ctx->tx_data_ev);
@@ -979,7 +985,8 @@ static DWORD WINAPI tx_pump_thread(LPVOID arg) {
     while (!InterlockedCompareExchange(&ctx->closing, 0, 0)) {
         uint32_t n = 0u;
         EnterCriticalSection(&ctx->tx_cs);
-        if (ctx->tx_count == 0u) {
+        if (ctx->tx_count == 0u ||
+            InterlockedCompareExchange(&ctx->tx_error, 0, 0) != (LONG)FT_OK) {
             if (!InterlockedCompareExchange(&ctx->closing, 0, 0) && ctx->tx_data_ev) {
                 ResetEvent(ctx->tx_data_ev);
             }
@@ -993,15 +1000,44 @@ static DWORD WINAPI tx_pump_thread(LPVOID arg) {
             continue;
         }
         n = local_tx_pop(ctx, ctx->tx_rpc_buf, TX_BUF_CAP);
+        LONG start_purge_gen = InterlockedCompareExchange(&ctx->tx_purge_gen, 0, 0);
         ctx->tx_in_flight = 1;
         ctx->tx_in_flight_bytes = n;
         if (ctx->tx_drained_ev) ResetEvent(ctx->tx_drained_ev);
         if (ctx->tx_space_ev) SetEvent(ctx->tx_space_ev);
         LeaveCriticalSection(&ctx->tx_cs);
 
-        uint32_t written = 0u;
-        uint32_t rlen = 0u;
-        FT_STATUS st = rpc_ctrl(ctx, CMD_WRITE, 0, ctx->tx_rpc_buf, n, &written, sizeof(written), &rlen);
+        uint32_t offset = 0u;
+        uint32_t retries = 0u;
+        FT_STATUS st = FT_OK;
+        while (offset < n &&
+               !InterlockedCompareExchange(&ctx->closing, 0, 0) &&
+               InterlockedCompareExchange(&ctx->tx_purge_gen, 0, 0) == start_purge_gen) {
+            uint32_t rem = n - offset;
+            uint32_t written = 0u;
+            uint32_t rlen = 0u;
+            st = rpc_ctrl(ctx, CMD_WRITE, 0, ctx->tx_rpc_buf + offset, rem, &written, sizeof(written), &rlen);
+            if (st != FT_OK) {
+                break;
+            }
+            if (rlen != (uint32_t)sizeof(written) || written > rem || written == 0u) {
+                st = FT_IO_ERROR;
+                break;
+            }
+            if (written == rem) {
+                offset = n;
+                break;
+            }
+            offset += written;
+            retries++;
+            if (retries >= TX_SHORT_WRITE_MAX_RETRIES) {
+                st = FT_IO_ERROR;
+                break;
+            }
+        }
+
+        int is_closing = (InterlockedCompareExchange(&ctx->closing, 0, 0) != 0);
+        int was_purged = (InterlockedCompareExchange(&ctx->tx_purge_gen, 0, 0) != start_purge_gen);
         if (st == FT_DEVICE_NOT_FOUND || st == FT_INVALID_HANDLE) {
             InterlockedExchange(&ctx->tx_dead, 1);
             EnterCriticalSection(&ctx->tx_cs);
@@ -1014,6 +1050,13 @@ static DWORD WINAPI tx_pump_thread(LPVOID arg) {
             break;
         }
         EnterCriticalSection(&ctx->tx_cs);
+        if (st != FT_OK && !is_closing && !was_purged &&
+            InterlockedCompareExchange(&ctx->closing, 0, 0) == 0 &&
+            InterlockedCompareExchange(&ctx->tx_purge_gen, 0, 0) == start_purge_gen) {
+            InterlockedCompareExchange(&ctx->tx_error, (LONG)st, (LONG)FT_OK);
+            local_tx_clear(ctx);
+            if (ctx->tx_space_ev) SetEvent(ctx->tx_space_ev);
+        }
         ctx->tx_in_flight = 0;
         ctx->tx_in_flight_bytes = 0u;
         if (ctx->tx_count == 0u) {
@@ -1384,6 +1427,8 @@ static FT_STATUS open_by_index(uint32_t idx, FT_HANDLE *pHandle) {
     ctx->tx_pump_thread = NULL;
     ctx->tx_pump_active = 0;
     ctx->tx_dead = 0;
+    ctx->tx_error = (LONG)FT_OK;
+    ctx->tx_purge_gen = 0;
     ctx->last_baud = 9600;
     ctx->break_active = 0;
     local_tx_clear(ctx);
@@ -1568,6 +1613,8 @@ FT_STATUS WINAPI FT_Close(FT_HANDLE ftHandle) {
     local_tx_clear(ctx);
     ctx->tx_in_flight = 0;
     ctx->tx_in_flight_bytes = 0u;
+    InterlockedExchange(&ctx->tx_error, (LONG)FT_OK);
+    InterlockedExchange(&ctx->tx_purge_gen, 0);
     LeaveCriticalSection(&ctx->tx_cs);
 
     local_rx_purge(ctx);
@@ -1943,6 +1990,14 @@ FT_STATUS WINAPI FT_GetStatus(FT_HANDLE ftHandle, DWORD *dwRxBytes, DWORD *dwTxB
         if (dwEventDWord) *dwEventDWord = 0u;
         release_handle(ctx);
         return FT_DEVICE_NOT_FOUND;
+    }
+    LONG tx_err = InterlockedCompareExchange(&ctx->tx_error, 0, 0);
+    if (tx_err != (LONG)FT_OK) {
+        if (dwRxBytes) *dwRxBytes = 0u;
+        if (dwTxBytes) *dwTxBytes = 0u;
+        if (dwEventDWord) *dwEventDWord = 0u;
+        release_handle(ctx);
+        return (FT_STATUS)tx_err;
     }
     if (InterlockedCompareExchange(&ctx->rx_pump_active, 0, 0) != 0) {
         EnterCriticalSection(&ctx->rx_buf_cs);
@@ -2326,6 +2381,11 @@ FT_STATUS WINAPI FT_Write(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToWr
         release_handle(ctx);
         return FT_DEVICE_NOT_FOUND;
     }
+    LONG tx_err = InterlockedCompareExchange(&ctx->tx_error, 0, 0);
+    if (tx_err != (LONG)FT_OK) {
+        release_handle(ctx);
+        return (FT_STATUS)tx_err;
+    }
 
     const uint8_t *src = (const uint8_t *)lpBuffer;
     uint32_t total_written = 0u;
@@ -2348,6 +2408,12 @@ FT_STATUS WINAPI FT_Write(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToWr
                 InterlockedCompareExchange(&ctx->rx_dead, 0, 0) != 0) {
                 LeaveCriticalSection(&ctx->tx_cs);
                 st = FT_DEVICE_NOT_FOUND;
+                break;
+            }
+            LONG loop_tx_err = InterlockedCompareExchange(&ctx->tx_error, 0, 0);
+            if (loop_tx_err != (LONG)FT_OK) {
+                LeaveCriticalSection(&ctx->tx_cs);
+                st = (FT_STATUS)loop_tx_err;
                 break;
             }
             uint32_t space = TX_BUF_CAP - ctx->tx_count;
@@ -2389,6 +2455,20 @@ FT_STATUS WINAPI FT_Write(FT_HANDLE ftHandle, LPVOID lpBuffer, DWORD dwBytesToWr
     }
 
     tx_flush(ctx);
+    if (InterlockedCompareExchange(&ctx->closing, 0, 0) != 0) {
+        release_handle(ctx);
+        return FT_INVALID_HANDLE;
+    }
+    if (InterlockedCompareExchange(&ctx->rx_dead, 0, 0) != 0 ||
+        InterlockedCompareExchange(&ctx->tx_dead, 0, 0) != 0) {
+        release_handle(ctx);
+        return FT_DEVICE_NOT_FOUND;
+    }
+    tx_err = InterlockedCompareExchange(&ctx->tx_error, 0, 0);
+    if (tx_err != (LONG)FT_OK) {
+        release_handle(ctx);
+        return (FT_STATUS)tx_err;
+    }
     while (total_written < (uint32_t)dwBytesToWrite) {
         uint32_t chunk = (uint32_t)dwBytesToWrite - total_written;
         if (chunk > 524288u) chunk = 524288u;

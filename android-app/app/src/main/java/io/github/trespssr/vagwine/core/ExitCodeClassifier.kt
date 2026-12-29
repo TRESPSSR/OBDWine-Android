@@ -111,7 +111,7 @@ object ExitCodeClassifier {
             missingDlls.any { it.lowercase() in CORE_PREFIX_DLLS }
         val monoMissing = sessionJoined.contains("Wine Mono is not installed", ignoreCase = true) ||
             sessionJoined.contains("Install Mono for Windows", ignoreCase = true) ||
-            sessionJoined.contains("err:mscoree:", ignoreCase = true) ||
+            (!hasWineMono && sessionJoined.contains("err:mscoree:", ignoreCase = true)) ||
             missingDlls.any { it.equals("mscoree.dll", ignoreCase = true) } ||
             (primaryExeRequiresDotNet && !hasWineMono && exitCode !in setOf(124, 126, 137))
         val appMissingDlls = missingDlls.filterNot {

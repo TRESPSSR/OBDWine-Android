@@ -10,6 +10,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -149,6 +150,142 @@ class AppFileImporterTest {
         msi.writeBytes(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte()))
         File(msiRoot, "readme.exe").writeBytes(pe32)
         assertEquals(msi.canonicalPath, importer.findInstallerInExtractedDir(msiRoot)?.canonicalPath)
+    }
+
+    @Test
+    fun standaloneInstallExeArchiveIsDeferredToInstallerDetection() {
+        val importer = AppFileImporter()
+        val pe32 = buildMinimalPe32Bytes()
+
+        val standaloneRoot = tempFolder.newFolder("standalone-install")
+        val installExe = File(standaloneRoot, "MyTool-Install.exe")
+        installExe.writeBytes(pe32)
+        File(standaloneRoot, "readme.txt").writeText("install me")
+        assertNull(importer.findPrimaryAppRootDir(standaloneRoot))
+        assertEquals(installExe.canonicalPath, importer.findInstallerInExtractedDir(standaloneRoot)?.canonicalPath)
+
+        val portableWithDllRoot = tempFolder.newFolder("portable-install-with-dll")
+        File(portableWithDllRoot, "Install_App.exe").writeBytes(pe32)
+        File(portableWithDllRoot, "runtime.dll").writeBytes(byteArrayOf(0x4D, 0x5A))
+        assertEquals(portableWithDllRoot.canonicalPath, importer.findPrimaryAppRootDir(portableWithDllRoot)?.canonicalPath)
+
+        val portableWithSiblingExeRoot = tempFolder.newFolder("portable-install-with-exe")
+        File(portableWithSiblingExeRoot, "Install_Helper.exe").writeBytes(pe32)
+        File(portableWithSiblingExeRoot, "MyTool.exe").writeBytes(pe32)
+        assertEquals(portableWithSiblingExeRoot.canonicalPath, importer.findPrimaryAppRootDir(portableWithSiblingExeRoot)?.canonicalPath)
+    }
+
+    @Test
+    fun parse7zSltListingValidatesPathsSymlinksAndLimits() {
+        val importer = AppFileImporter()
+
+        val valid = listOf(
+            "7-Zip (z) 24.09 (arm64)",
+            "--",
+            "Path = /data/local/tmp/bundle.7z",
+            "Type = 7z",
+            "",
+            "----------",
+            "Path = Ross-Tech\\VCDS",
+            "Folder = +",
+            "Size = 0",
+            "Attributes = D",
+            "",
+            "Path = Ross-Tech\\VCDS\\VCDS.exe",
+            "Size = 1024",
+            "Attributes = A_ -rwxr-xr-x",
+            "",
+            "Path = Ross-Tech\\VCDS\\empty.cfg",
+            "Size = 0",
+            "Attributes = A",
+        )
+        assertEquals(
+            AppFileImporter.SevenZipListingResult.Valid(entries = 3, totalBytes = 1024L),
+            importer.parse7zSltListing(valid),
+        )
+
+        val traversal = listOf(
+            "----------",
+            "Path = Ross-Tech\\..\\..\\evil.exe",
+            "Size = 16",
+            "Attributes = A",
+        )
+        assertTrue(importer.parse7zSltListing(traversal) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val absolutePath = listOf(
+            "----------",
+            "Path = /etc/passwd",
+            "Size = 16",
+            "Attributes = A",
+        )
+        assertTrue(importer.parse7zSltListing(absolutePath) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val driveLetter = listOf(
+            "----------",
+            "Path = C:\\Windows\\evil.dll",
+            "Size = 16",
+            "Attributes = A",
+        )
+        assertTrue(importer.parse7zSltListing(driveLetter) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val symlinkField = listOf(
+            "----------",
+            "Path = app/link",
+            "Size = 10",
+            "Attributes = L_ lrwxrwxrwx",
+            "Symbolic Link = ../secret",
+        )
+        assertTrue(importer.parse7zSltListing(symlinkField) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val symlinkAttrOnly = listOf(
+            "----------",
+            "Path = app/winlink",
+            "Size = 0",
+            "Attributes = L",
+        )
+        assertTrue(importer.parse7zSltListing(symlinkAttrOnly) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val symlinkLongWinAttrs = listOf(
+            "----------",
+            "Path = app/winreparse",
+            "Size = 0",
+            "Attributes = D.HSA.L",
+        )
+        assertTrue(importer.parse7zSltListing(symlinkLongWinAttrs) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val oversize = listOf(
+            "----------",
+            "Path = huge.bin",
+            "Size = ${2L * 1024L * 1024L * 1024L + 1L}",
+            "Attributes = A",
+        )
+        assertTrue(importer.parse7zSltListing(oversize) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val tooManyEntries = listOf(
+            "----------",
+            "Path = a.txt",
+            "Size = 1",
+            "",
+            "Path = b.txt",
+            "Size = 1",
+        )
+        assertTrue(
+            importer.parse7zSltListing(tooManyEntries, maxEntries = 1) is AppFileImporter.SevenZipListingResult.Rejected,
+        )
+
+        val missingSeparator = listOf(
+            "Listing archive: broken.7z",
+            "Path = broken.7z",
+        )
+        assertTrue(importer.parse7zSltListing(missingSeparator) is AppFileImporter.SevenZipListingResult.Rejected)
+
+        val errorLine = listOf(
+            "ERROR: Can not open archive",
+            "----------",
+            "Path = a.txt",
+            "Size = 1",
+        )
+        assertTrue(importer.parse7zSltListing(errorLine) is AppFileImporter.SevenZipListingResult.Rejected)
     }
 
     @Test

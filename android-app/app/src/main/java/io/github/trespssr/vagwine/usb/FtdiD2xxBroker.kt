@@ -1049,11 +1049,16 @@ class FtdiD2xxBroker(
                             }
                         }
                         3 -> {
-                            lastModemStatusNs = 0L
                             val handled = if (coalescer != null) {
+                                synchronized(usbIoLock) {
+                                    lastModemStatusNs = 0L
+                                }
                                 coalescer.onBreak(enabled = enabled, currentBaud = currentBaudRate, logs = extraLogs)
                             } else {
-                                val rc = synchronized(usbIoLock) { setBreakLocked(enabled) }
+                                val rc = synchronized(usbIoLock) {
+                                    lastModemStatusNs = 0L
+                                    setBreakLocked(enabled)
+                                }
                                 if (rc < 0) {
                                     return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_IO_ERROR)
                                 }
@@ -1131,7 +1136,10 @@ class FtdiD2xxBroker(
                     lastModemStatus
                 } else {
                     synchronized(usbIoLock) {
-                        val curConn = connection ?: return@synchronized null
+                        if (openHandle.get() != handle) {
+                            return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_INVALID_HANDLE)
+                        }
+                        val curConn = connection ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
                         val buf = ByteArray(2)
                         val rc = curConn.controlTransfer(FTDI_IN_REQTYPE, SIO_POLL_MODEM_STATUS, 0, ftdiChannelIndex, buf, 2, 1000)
                         if (rc >= 2) {
@@ -1143,7 +1151,7 @@ class FtdiD2xxBroker(
                         } else {
                             lastModemStatus
                         }
-                    } ?: return FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_DEVICE_NOT_FOUND)
+                    }
                 }
                 val out = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(ms).array()
                 FtdiD2xxProtocol.buildResponse(FtdiD2xxProtocol.FT_OK, out)

@@ -4,6 +4,26 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-29
+
+Summary of changes from `v0.2.1` to `v0.3.0` (see `0.3.0-beta.1`–`beta.9` below for detailed per-beta history).
+
+### Added
+- **Multi-brand USB & FTDI expansion:** Added generic FTDI (`0403:*`), Car2diag (`FA3E`/`FA3F`), and PL2303/CH343/CP2108/STM32-VCP support alongside `COM1` registry mapping, 1 ms FTDI latency, `.msi` installer support, optional **Wine Mono** (`.NET`), and a dedicated **USB & Cable** card (`Auto` / `COM1 Serial` / `D2XX Bridge`).
+- **Custom FTDI D2XX auto-shimming:** Auto-shims custom vendor FTDI D2XX DLLs (including Car2diag `vdusb.dll` and stdcall `_FT_*` exports for FTDI `03.02.16`).
+- **Direct `.zip` / `.7z` import:** Install App and Extra Installer accept `.zip` and `.7z` archives directly with magic-byte detection, safe `7zz l -slt` pre-extraction validation, post-extract traversal checks, and `*Install*.exe` installer classification.
+- **PE CLR `.NET` auto-detection & 1-tap Home install:** Detects `.NET` executables via PE DataDirectory[14] and surfaces an inline **Install .NET Runtime** prompt on Home when Wine Mono is missing, plus actionable exit-53 / missing-DLL / Wine Mono diagnostics.
+
+### Fixed
+- **Runtime `11.18-r4` (FEX + Wine serial/HID):** Includes adaptive per-page hot-SMC promotion (`fex-patches/03-adaptive-smc-full.patch` + `CONFIG_SMC_MTRACK` fix) and Wine `11.18-r2`/`r3` Android serial control bridge (`TCGETS2`/`TCSETS2` fallback, `PR_SET_TIMERSLACK=1`, and `winebus` locking fixes).
+- **Unified VCP + D2XX `KlineFastInitCoalescer`:** Verified 1 MHz on `FT232RQ` across Fast Init, 5-baud Slow Init, and `4800..500000` baud with atomic `CLOCK_MONOTONIC` deadline timing and break-echo RX purge replay.
+- **Full `FT_W32_*`, `FT_WaitOnMask`, `FT_EE_ReadEx`, and async TX reliability:** Replaced Win32 serial stubs with real implementations, added blocking `FT_WaitOnMask` and real USB manufacturer descriptor reporting, resolved OP-COM D2XX AutoScan/stall issues, and ensured async `tx_pump_thread` handles partial writes/`FT_IO_ERROR`.
+- **UI/X11 & `.NET` banner accuracy:** Added direct-touch double-tap snapping, raised X11 window limits past 128 viewable windows, and guarded `err+mscoree` detection with `!hasWineMono` so installed Wine Mono does not trigger false missing-runtime banners.
+
+### Changed
+- **Multi-brand generalization & license:** Relicensed to `GNU GPLv3+` (`GPL-3.0-or-later`); generalized docs, PR/issue templates, and 3-locale strings (EN/RU/FR); fixed stale `Settings` navigation path hints (`guide_step5`, `banner_mono_missing_detail`); removed deleted `COPYING.GPLv3` from `android-apk.yml`; and added an immutable publish guard for `runtime-bionic-11.18-r4`.
+- **Upgrade & version:** Bumped `versionCode = 28` (`0.3.0`). Updating from `v0.2.x` or `v0.3.0-beta.1`–`beta.8` prompts a 1-tap `runtime-bionic-11.18-r4` upgrade on Home while preserving `drive_c/`.
+
 ## [0.3.0-beta.9] - 2026-12-26
 
 ### Added
