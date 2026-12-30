@@ -143,11 +143,12 @@ object JetMdacManager {
         for (raw in recordedLines) {
             val rel = raw.trim()
             if (rel.isEmpty() || rel.startsWith("/") || rel.startsWith("\\")) continue
+            val parts = rel.split('/', '\\')
+            if (parts.any { it.isEmpty() || it == "." || it == ".." }) continue
             val candidate = File(prefixDir, rel)
-            if (candidate.name == "." || candidate.name == "..") continue
-            val candCanon = runCatching { candidate.canonicalFile.parentFile?.canonicalPath }.getOrNull()
+            val parentCanon = runCatching { candidate.parentFile?.canonicalPath }.getOrNull()
                 ?: continue
-            val fullCanon = candCanon.trimEnd(File.separatorChar) + File.separator + candidate.name
+            val fullCanon = parentCanon.trimEnd(File.separatorChar) + File.separator + candidate.name
             if (!fullCanon.startsWith(boundary)) continue
             result += candidate
         }
