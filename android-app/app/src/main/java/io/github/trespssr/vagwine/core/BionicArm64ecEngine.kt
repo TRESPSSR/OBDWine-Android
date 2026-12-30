@@ -281,11 +281,75 @@ object BionicArm64ecEngine : RuntimeEngine {
         )
     }
 
-    internal fun buildTargetWineArgs(targetName: String, geometryPreset: String): List<String> {
+    internal fun parseLaunchArgs(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        val args = mutableListOf<String>()
+        val buf = StringBuilder()
+        var inDouble = false
+        var inSingle = false
+        var hasToken = false
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            when {
+                inDouble -> {
+                    if (ch == '\\' && i + 1 < raw.length && raw[i + 1] == '"') {
+                        buf.append('"')
+                        i += 2
+                        continue
+                    } else if (ch == '"') {
+                        inDouble = false
+                    } else {
+                        buf.append(ch)
+                    }
+                }
+                inSingle -> {
+                    if (ch == '\'') {
+                        inSingle = false
+                    } else {
+                        buf.append(ch)
+                    }
+                }
+                ch.isWhitespace() -> {
+                    if (hasToken) {
+                        args += buf.toString()
+                        buf.setLength(0)
+                        hasToken = false
+                    }
+                }
+                ch == '"' -> {
+                    inDouble = true
+                    hasToken = true
+                }
+                ch == '\'' -> {
+                    inSingle = true
+                    hasToken = true
+                }
+                else -> {
+                    buf.append(ch)
+                    hasToken = true
+                }
+            }
+            i++
+        }
+        if (hasToken) {
+            args += buf.toString()
+        }
+        return args
+    }
+
+    internal fun buildTargetWineArgs(
+        targetName: String,
+        geometryPreset: String,
+        extraArgs: List<String> = emptyList(),
+    ): List<String> {
+        if (targetName.endsWith(".reg", ignoreCase = true)) {
+            return listOf("regedit", "/S", targetName)
+        }
         val baseCmd = if (targetName.endsWith(".msi", ignoreCase = true)) {
             listOf("msiexec", "/i", targetName)
         } else {
-            listOf(targetName)
+            listOf(targetName) + extraArgs
         }
         return if (geometryPreset.isNotBlank()) {
             listOf("explorer", "/desktop=OBDWine,$geometryPreset") + baseCmd
@@ -328,9 +392,13 @@ object BionicArm64ecEngine : RuntimeEngine {
         val appDir = BionicRuntimeBootstrapper.resolveVcdsDir(context, settings)
         val syswow64Dir = File(prefixDir, "drive_c/windows/syswow64")
         val system32Dir = File(prefixDir, "drive_c/windows/system32")
+        val passThruDirs = WineRuntimeUtils.discoverPassThruDriverDirs(prefixDir)
         WineRuntimeUtils.restoreOrphanedFtdiBackups(appDir, onLog)
         WineRuntimeUtils.restoreOrphanedFtdiBackups(syswow64Dir, onLog)
         WineRuntimeUtils.restoreOrphanedFtdiBackups(system32Dir, onLog)
+        for (ptDir in passThruDirs) {
+            WineRuntimeUtils.restoreOrphanedFtdiBackups(ptDir, onLog)
+        }
         cleanupOrphanTempExeMarker(appDir)
 
         var tempLink: File? = null
@@ -460,7 +528,12 @@ object BionicArm64ecEngine : RuntimeEngine {
                 startWineserverLinger(context, settings, posixLocale = resolvedLocale.posixLocale)
             }
 
-            val wineArgs = buildTargetWineArgs(targetExe.name, settings.geometryPreset)
+            val launchArgs = if (!isInstallerRun && !isLoader) {
+                parseLaunchArgs(settings.customLaunchArgs)
+            } else {
+                emptyList()
+            }
+            val wineArgs = buildTargetWineArgs(targetExe.name, settings.geometryPreset, launchArgs)
             val hasFtdiBroker = !isInstallerRun && ftdiBrokerPort != null && ftdiBrokerPort > 0
             val rt32Shim = File(wineDir, "vagwine-shims/win32/rt-usb.dll")
             val rt64Shim = File(wineDir, "vagwine-shims/win64/rtus64.dll")
@@ -572,14 +645,55 @@ object BionicArm64ecEngine : RuntimeEngine {
                     onLog,
                 )
             }
+            if (hasFtdiBroker && passThruDirs.isNotEmpty()) {
+                val stagedCanons = stagedDllDirs.mapNotNullTo(HashSet()) {
+                    runCatching { it.canonicalPath }.getOrNull()
+                }
+                for (ptDir in passThruDirs) {
+                    val ptCanon = runCatching { ptDir.canonicalPath }.getOrNull() ?: continue
+                    if (ptCanon in stagedCanons) continue
+                    val existingPtFtd2xx = WineRuntimeUtils.findCaseInsensitive(ptDir, "ftd2xx.dll")
+                    val hasExtra = extraSystemFtdiNames.any {
+                        WineRuntimeUtils.findCaseInsensitive(ptDir, it) != null
+                    }
+                    if (existingPtFtd2xx == null && !hasExtra) continue
+                    stagedDllDirs += ptDir
+                    stagedCanons += ptCanon
+                    if (existingPtFtd2xx != null) {
+                        val is64 = PeHeaderParser.isPe64Bit(existingPtFtd2xx) == true
+                        onLog(
+                            "[usb] Bridging J2534 FTDI DLL in ${ptDir.name}: ${existingPtFtd2xx.name} (${if (is64) "64-bit" else "32-bit"})",
+                        )
+                        WineRuntimeUtils.stageFtdiDllOverride(
+                            ptDir,
+                            if (is64) rt64Shim else rt32Shim,
+                            existingPtFtd2xx.name,
+                            swappedDllBackups,
+                            onLog,
+                            ownerToken = ftdiOwnerToken,
+                            sync = false,
+                        )
+                    }
+                    stageExistingCustomFtdiDlls(
+                        ptDir,
+                        extraSystemFtdiNames,
+                        rt32Shim,
+                        rt64Shim,
+                        swappedDllBackups,
+                        ftdiOwnerToken,
+                        onLog,
+                    )
+                }
+            }
 
             val displayDesc = if (x11SocketDir.isNotBlank()) {
                 "unix:${x11SocketDir.trimEnd('/')}/X$displayNumber"
             } else {
                 "none"
             }
+            val argsSuffix = if (launchArgs.isNotEmpty()) ", args=$launchArgs" else ""
             onLog(
-                "[bionic] Launching ${targetExe.name} (HODLL=${BionicRuntimeBootstrapper.FEX_HO_DLL_32}, HODLL64=${BionicRuntimeBootstrapper.FEX_HO_DLL_64}, locale=${resolvedLocale.posixLocale}, DISPLAY=$displayDesc)",
+                "[bionic] Launching ${targetExe.name}$argsSuffix (HODLL=${BionicRuntimeBootstrapper.FEX_HO_DLL_32}, HODLL64=${BionicRuntimeBootstrapper.FEX_HO_DLL_64}, locale=${resolvedLocale.posixLocale}, DISPLAY=$displayDesc)",
             )
             var rc = runWineCommand(
                 context = context,

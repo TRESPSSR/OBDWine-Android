@@ -322,6 +322,7 @@ fun VagWineApp(viewModel: VagWineViewModel = viewModel()) {
                 onPickExtraInstaller = { launchPicker(LocalPickerKind.EXTRA_INSTALLER) },
                 onPickLoaderExe = { launchPicker(LocalPickerKind.LOADER_EXE) },
                 onSelectTargetExe = viewModel::setCustomTargetExe,
+                onSetLaunchArgs = viewModel::setCustomLaunchArgs,
                 onConvertTo32Bit = onSwitch32Bit,
                 onCleanupCaches = viewModel::cleanupStorageCaches,
                 onResetAppFiles = viewModel::cleanInstalledAppFiles,

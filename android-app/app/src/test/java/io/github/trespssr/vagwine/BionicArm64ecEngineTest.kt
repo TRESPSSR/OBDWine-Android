@@ -99,19 +99,54 @@ class BionicArm64ecEngineTest {
     }
 
     @Test
-    fun `buildTargetWineArgs handles exe and msi with optional virtual desktop`() {
+    fun `parseLaunchArgs handles flags, quotes, escaped quotes, and windows paths`() {
+        assertEquals(emptyList<String>(), BionicArm64ecEngine.parseLaunchArgs(""))
+        assertEquals(emptyList<String>(), BionicArm64ecEngine.parseLaunchArgs("   \t  "))
+        assertEquals(listOf("/395070/VM:1"), BionicArm64ecEngine.parseLaunchArgs("/395070/VM:1"))
+        assertEquals(
+            listOf("/395070", "/VM:1", "-debug"),
+            BionicArm64ecEngine.parseLaunchArgs("  /395070   /VM:1\t-debug "),
+        )
+        assertEquals(
+            listOf("--cfg", "C:\\Program Files (x86)\\App\\cfg.ini", "/flag"),
+            BionicArm64ecEngine.parseLaunchArgs("--cfg \"C:\\Program Files (x86)\\App\\cfg.ini\" /flag"),
+        )
+        assertEquals(
+            listOf("say \"hi\"", "single 'quoted'"),
+            BionicArm64ecEngine.parseLaunchArgs("\"say \\\"hi\\\"\" 'single '\"'quoted'\""),
+        )
+        assertEquals(
+            listOf("a\\b\\c", "/name=Test App"),
+            BionicArm64ecEngine.parseLaunchArgs("a\\b\\c '/name=Test App'"),
+        )
+    }
+
+    @Test
+    fun `buildTargetWineArgs handles exe, args, msi, and reg with optional virtual desktop`() {
         assertEquals(listOf("MainMenu.exe"), BionicArm64ecEngine.buildTargetWineArgs("MainMenu.exe", ""))
         assertEquals(
-            listOf("explorer", "/desktop=OBDWine,1280x720", "MainMenu.exe"),
-            BionicArm64ecEngine.buildTargetWineArgs("MainMenu.exe", "1280x720"),
+            listOf("Techstream.exe", "/395070/VM:1"),
+            BionicArm64ecEngine.buildTargetWineArgs("Techstream.exe", "", listOf("/395070/VM:1")),
+        )
+        assertEquals(
+            listOf("explorer", "/desktop=OBDWine,1280x720", "Techstream.exe", "/395070", "/VM:1"),
+            BionicArm64ecEngine.buildTargetWineArgs("Techstream.exe", "1280x720", listOf("/395070", "/VM:1")),
         )
         assertEquals(
             listOf("msiexec", "/i", "mvci.msi"),
-            BionicArm64ecEngine.buildTargetWineArgs("mvci.msi", ""),
+            BionicArm64ecEngine.buildTargetWineArgs("mvci.msi", "", listOf("/ignored")),
         )
         assertEquals(
             listOf("explorer", "/desktop=OBDWine,1024x768", "msiexec", "/i", "driver.MSI"),
-            BionicArm64ecEngine.buildTargetWineArgs("driver.MSI", "1024x768"),
+            BionicArm64ecEngine.buildTargetWineArgs("driver.MSI", "1024x768", listOf("/ignored")),
+        )
+        assertEquals(
+            listOf("regedit", "/S", "mvci-x64.reg"),
+            BionicArm64ecEngine.buildTargetWineArgs("mvci-x64.reg", "", listOf("/ignored")),
+        )
+        assertEquals(
+            listOf("regedit", "/S", "MVCI.REG"),
+            BionicArm64ecEngine.buildTargetWineArgs("MVCI.REG", "1280x720", listOf("/ignored")),
         )
     }
 }

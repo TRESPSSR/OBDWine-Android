@@ -74,6 +74,7 @@ data class AppSettings(
     val useBuiltInFilePicker: Boolean = false,
     val checkUpdatesOnStartup: Boolean = true,
     val customTargetExePath: String = "",
+    val customLaunchArgs: String = "",
     val ftdiBridgeMode: FtdiBridgeMode = FtdiBridgeMode.AUTO,
 ) {
     fun effectiveBionicWineDir(context: Context): String = File(context.filesDir, "wine").absolutePath

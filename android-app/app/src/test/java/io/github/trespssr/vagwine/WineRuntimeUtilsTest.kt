@@ -543,6 +543,80 @@ class WineRuntimeUtilsTest {
         }
     }
 
+    @Test
+    fun parsePassThruFunctionLibrariesExtractsSupportedSectionsOnly() {
+        val reg = """
+            WINE REGISTRY Version 2
+
+            [Software\\OtherVendor\\Tool] 1700000000
+            "FunctionLibrary"="C:\\Program Files (x86)\\Other\\ignored.dll"
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\XHorse - MVCI] 1700000001
+            "Name"="XHorse - MVCI"
+            "FunctionLibrary"="C:\\Program Files (x86)\\XHorse Electronics\\MVCI Driver for TOYOTA TIS\\MVCI32.dll"
+
+            [Software\\PassThruSupport.05.00\\SampleJ2534] 1700000002
+            "functionlibrary"="c:\\j2534\\driver\\\"quoted\"\\pt50.dll"
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\Dup] 1700000003
+            "FunctionLibrary"="C:\\Program Files (x86)\\XHorse Electronics\\MVCI Driver for TOYOTA TIS\\MVCI32.dll"
+        """.trimIndent()
+
+        val libs = WineRuntimeUtils.parsePassThruFunctionLibraries(reg)
+        assertEquals(
+            listOf(
+                "C:\\Program Files (x86)\\XHorse Electronics\\MVCI Driver for TOYOTA TIS\\MVCI32.dll",
+                "c:\\j2534\\driver\\\"quoted\"\\pt50.dll",
+            ),
+            libs,
+        )
+    }
+
+    @Test
+    fun discoverPassThruDriverDirsResolvesCaseInsensitiveAndGuardsPaths() {
+        val prefix = tempFolder.newFolder("passthru-prefix")
+        val mvciDir = File(prefix, "drive_c/Program Files (x86)/XHorse Electronics/MVCI Driver for TOYOTA TIS").apply {
+            mkdirs()
+        }
+        val sys32Dir = File(prefix, "drive_c/windows/system32").apply { mkdirs() }
+        val syswowDir = File(prefix, "drive_c/windows/syswow64").apply { mkdirs() }
+        val pt50Dir = File(prefix, "drive_c/CustomJ2534").apply { mkdirs() }
+        assertTrue(sys32Dir.isDirectory && syswowDir.isDirectory)
+
+        File(prefix, "system.reg").writeText(
+            """
+            WINE REGISTRY Version 2
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\XHorse - MVCI] 1
+            "FunctionLibrary"="c:\\program files (x86)\\xhorse electronics\\mvci driver for toyota tis\\MVCI32.dll"
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\XHorse Dup] 2
+            "FunctionLibrary"="C:\\Program Files (x86)\\XHorse Electronics\\MVCI Driver for TOYOTA TIS\\other.dll"
+
+            [Software\\PassThruSupport.05.00\\Custom] 3
+            "FunctionLibrary"="C:/customj2534/pt50.dll"
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\Sys32] 4
+            "FunctionLibrary"="C:\\Windows\\System32\\foo.dll"
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\SysWow] 5
+            "FunctionLibrary"="C:\\Windows\\SysWOW64\\bar.dll"
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\Traversal] 6
+            "FunctionLibrary"="C:\\..\\outside\\evil.dll"
+
+            [Software\\Wow6432Node\\PassThruSupport.04.04\\Missing] 7
+            "FunctionLibrary"="C:\\DoesNotExist\\missing.dll"
+            """.trimIndent(),
+        )
+
+        val dirs = WineRuntimeUtils.discoverPassThruDriverDirs(prefix).map { it.canonicalPath }
+        assertEquals(
+            listOf(mvciDir.canonicalPath, pt50Dir.canonicalPath),
+            dirs,
+        )
+    }
+
     private fun buildMinimalPe32Bytes(): ByteArray {
         val buf = ByteArray(512)
         buf[0] = 0x4D

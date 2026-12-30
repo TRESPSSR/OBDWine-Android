@@ -271,8 +271,9 @@ class VagWineSessionService : Service() {
 
             if (!installerHostPath.isNullOrBlank()) {
                 val installerFile = File(installerHostPath)
-                val isMsiInstaller = installerFile.name.endsWith(".msi", ignoreCase = true)
-                if (installerFile.isFile && !preservePrimary && !isMsiInstaller) {
+                val lowerInstaller = installerFile.name.lowercase(Locale.US)
+                val isMsiOrRegInstaller = lowerInstaller.endsWith(".msi") || lowerInstaller.endsWith(".reg")
+                if (installerFile.isFile && !preservePrimary && !isMsiOrRegInstaller) {
                     if (NsisPackageExtractor.isHelperExecutableName(installerFile.name)) {
                         val appDir = engine.appDir(this, settings).apply { mkdirs() }
                         val dst = File(appDir, installerFile.name)
@@ -498,7 +499,9 @@ class VagWineSessionService : Service() {
                 handleUsbDetachEvent(UsbDetachEvent(gen, null, "startup check"))
             }
             publishActiveUsbBanner()
-            runCatching { x11Host.bringToForeground(this) }
+            if (installerHostPath?.endsWith(".reg", ignoreCase = true) != true) {
+                runCatching { x11Host.bringToForeground(this) }
+            }
 
             val outcome = engine.launchTargetApp(
                 context = this,

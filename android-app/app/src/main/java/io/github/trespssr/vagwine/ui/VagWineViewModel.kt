@@ -257,6 +257,11 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
         refreshEnvironment()
     }
 
+    fun setCustomLaunchArgs(args: String) {
+        val sanitized = args.replace("\r", "").replace("\n", "").take(512)
+        updateSettings { it.copy(customLaunchArgs = sanitized) }
+    }
+
     private fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = _settings.updateAndGet(transform)
         settingsStore.save(next)
@@ -397,7 +402,7 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 if (s.customTargetExePath.isNotBlank() && !File(s.customTargetExePath).isFile) {
-                    updateSettings { it.copy(customTargetExePath = "") }
+                    updateSettings { it.copy(customTargetExePath = "", customLaunchArgs = "") }
                 }
                 refreshStatusNowTracked(includeStorageScan = true)
                 val mb = freed / (1024 * 1024)

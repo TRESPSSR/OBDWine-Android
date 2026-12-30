@@ -259,9 +259,13 @@
     <string name="ui_language_legacy">На Android 9–12 OBDWine использует язык системы. Измените его в настройках Android.</string>
     <string name="step2_add_helper_optional">Добавить загрузчик (.exe) — необязательно</string>
     <string name="settings_active_exe_title">Запускаемый файл (.exe)</string>
+    <string name="settings_launch_args_label">Аргументы запуска (необязательно)</string>
+    <string name="settings_launch_args_placeholder">напр. /395070/VM:1</string>
+    <string name="settings_launch_args_hint">Передаются запускаемому .exe. Оставьте пустым по умолчанию.</string>
+    <string name="settings_launch_args_clear">Очистить аргументы</string>
     <string name="files_set_launch_app">Выбрать</string>
-    <string name="settings_run_extra_installer">Драйвер / доп. программа (.exe / .msi / .zip / .7z)</string>
-    <string name="picker_title_extra_installer">Выберите драйвер / доп. файл (.exe / .msi / .zip / .7z)</string>
+    <string name="settings_run_extra_installer">Драйвер / доп. программа (.exe / .msi / .reg / .zip / .7z)</string>
+    <string name="picker_title_extra_installer">Выберите драйвер / доп. файл (.exe / .msi / .reg / .zip / .7z)</string>
     <string name="settings_mono_title">Среда .NET (Wine Mono)</string>
     <string name="settings_mono_installed">Установлено (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Необязательно (~43 МБ) для программ Windows, которым требуется .NET Framework.</string>

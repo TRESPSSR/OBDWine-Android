@@ -1100,6 +1100,92 @@ object WineRuntimeUtils {
     fun computeAppStorageBytes(context: Context): Long =
         directorySizeBytes(context.filesDir) + directorySizeBytes(context.cacheDir)
 
+    private val PASS_THRU_FUNC_LIB_REGEX = Regex("^\"functionlibrary\"\\s*=\\s*\"(.*)\"\\s*$", RegexOption.IGNORE_CASE)
+    private val WINDOWS_DRIVE_C_PATH_REGEX = Regex("^[cC]:[\\\\/](.+)$")
+
+    private fun unescapeRegStringValue(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '\\' && i + 1 < raw.length) {
+                val next = raw[i + 1]
+                if (next == '\\' || next == '"') {
+                    sb.append(next)
+                    i += 2
+                    continue
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
+    }
+
+    internal fun parsePassThruFunctionLibraries(systemRegContent: String): List<String> {
+        val result = LinkedHashSet<String>()
+        var inPassThruSection = false
+        for (rawLine in systemRegContent.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith(";") || line.startsWith("#")) continue
+            if (line.startsWith("[")) {
+                val closeIdx = line.indexOf(']')
+                if (closeIdx > 1) {
+                    val section = line.substring(1, closeIdx)
+                        .replace("\\\\", "\\")
+                        .lowercase(Locale.US)
+                    inPassThruSection = section.contains("\\passthrusupport.04.04\\") ||
+                        section.contains("\\passthrusupport.05.00\\") ||
+                        section.startsWith("passthrusupport.04.04\\") ||
+                        section.startsWith("passthrusupport.05.00\\")
+                } else {
+                    inPassThruSection = false
+                }
+                continue
+            }
+            if (!inPassThruSection) continue
+            val match = PASS_THRU_FUNC_LIB_REGEX.matchEntire(line) ?: continue
+            val unescaped = unescapeRegStringValue(match.groupValues[1]).trim()
+            if (unescaped.isNotEmpty()) {
+                result += unescaped
+            }
+        }
+        return result.toList()
+    }
+
+    internal fun discoverPassThruDriverDirs(prefixDir: File): List<File> {
+        val systemReg = File(prefixDir, "system.reg")
+        if (!systemReg.isFile) return emptyList()
+        val driveC = File(prefixDir, "drive_c")
+        val driveCCanon = runCatching { driveC.canonicalPath }.getOrNull() ?: return emptyList()
+        val content = runCatching { systemReg.readText(Charsets.UTF_8) }.getOrNull() ?: return emptyList()
+        val seen = HashSet<String>()
+        val dirs = mutableListOf<File>()
+        for (libPath in parsePassThruFunctionLibraries(content)) {
+            val match = WINDOWS_DRIVE_C_PATH_REGEX.matchEntire(libPath) ?: continue
+            val rawParts = match.groupValues[1].split('\\', '/')
+            if (rawParts.size < 2) continue
+            val dirSegments = rawParts.dropLast(1)
+            if (dirSegments.any { it.isBlank() || it == "." || it == ".." }) continue
+            var cur: File? = driveC
+            for (seg in dirSegments) {
+                cur = cur?.listFiles()?.firstOrNull {
+                    it.isDirectory && it.name.equals(seg, ignoreCase = true)
+                }
+                if (cur == null) break
+            }
+            val resolved = cur ?: continue
+            val canon = runCatching { resolved.canonicalPath }.getOrNull() ?: continue
+            if (!canon.startsWith(driveCCanon + File.separator)) continue
+            val relLower = canon.substring(driveCCanon.length + 1).replace('\\', '/').lowercase(Locale.US)
+            if (relLower == "windows/system32" || relLower == "windows/syswow64") continue
+            if (seen.add(canon)) {
+                dirs += resolved
+            }
+        }
+        return dirs
+    }
+
     fun formatFileSize(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"
         val kb = bytes / 1024.0

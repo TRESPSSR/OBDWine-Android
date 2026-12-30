@@ -148,8 +148,12 @@ class AppFileImporter {
         onLog: (String) -> Unit,
     ): AppPackageStageResult? = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(context, fileUri) ?: "App-Installer.exe"
-        val isMsi = displayName.lowercase(Locale.US).endsWith(".msi")
-        val fallbackName = if (isMsi) "Installer.msi" else "App-Installer.exe"
+        val lowerDisplay = displayName.lowercase(Locale.US)
+        val fallbackName = when {
+            lowerDisplay.endsWith(".msi") -> "Installer.msi"
+            lowerDisplay.endsWith(".reg") -> "Import.reg"
+            else -> "App-Installer.exe"
+        }
         val safeName = sanitizeFileName(displayName, fallbackName)
         val archiveStage = File(context.cacheDir, "vagwine-archive-stage").apply {
             deleteRecursively()
@@ -213,8 +217,12 @@ class AppFileImporter {
         onLog: (String) -> Unit,
     ): File? = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(context, fileUri) ?: "VCDS-Installer.exe"
-        val isMsi = displayName.lowercase(Locale.US).endsWith(".msi")
-        val fallbackName = if (isMsi) "Installer.msi" else "VCDS-Installer.exe"
+        val lowerDisplay = displayName.lowercase(Locale.US)
+        val fallbackName = when {
+            lowerDisplay.endsWith(".msi") -> "Installer.msi"
+            lowerDisplay.endsWith(".reg") -> "Import.reg"
+            else -> "VCDS-Installer.exe"
+        }
         val safeName = sanitizeFileName(displayName, fallbackName)
         val stageDir = File(context.cacheDir, "vcds-installer").apply {
             deleteRecursively()

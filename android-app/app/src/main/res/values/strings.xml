@@ -259,9 +259,13 @@
     <string name="ui_language_legacy">On Android 9–12, OBDWine follows the system language. Change it in Android settings.</string>
     <string name="step2_add_helper_optional">Add launcher (.exe) – optional</string>
     <string name="settings_active_exe_title">Launch executable</string>
+    <string name="settings_launch_args_label">Launch arguments (optional)</string>
+    <string name="settings_launch_args_placeholder">e.g. /395070/VM:1</string>
+    <string name="settings_launch_args_hint">Passed to the app executable on launch. Leave blank for default.</string>
+    <string name="settings_launch_args_clear">Clear arguments</string>
     <string name="files_set_launch_app">Use as app</string>
-    <string name="settings_run_extra_installer">Run driver / add-on (.exe / .msi / .zip / .7z)</string>
-    <string name="picker_title_extra_installer">Choose Driver / Add-on (.exe / .msi / .zip / .7z)</string>
+    <string name="settings_run_extra_installer">Run driver / add-on (.exe / .msi / .reg / .zip / .7z)</string>
+    <string name="picker_title_extra_installer">Choose Driver / Add-on (.exe / .msi / .reg / .zip / .7z)</string>
     <string name="settings_mono_title">.NET Runtime (Wine Mono)</string>
     <string name="settings_mono_installed">Installed (Wine Mono %1$s)</string>
     <string name="settings_mono_desc">Optional (~43 MB download) for Windows apps requiring .NET Framework.</string>

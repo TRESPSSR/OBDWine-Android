@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Info
@@ -26,8 +28,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +51,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.trespssr.vagwine.BuildConfig
@@ -83,6 +88,7 @@ fun SettingsScreen(
     onPickExtraInstaller: () -> Unit,
     onPickLoaderExe: () -> Unit,
     onSelectTargetExe: (String) -> Unit,
+    onSetLaunchArgs: (String) -> Unit,
     onConvertTo32Bit: () -> Unit,
     onCleanupCaches: () -> Unit,
     onResetAppFiles: () -> Unit,
@@ -346,6 +352,35 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+
+                if (install.hasAnyExecutable) {
+                    OutlinedTextField(
+                        value = settings.customLaunchArgs,
+                        onValueChange = onSetLaunchArgs,
+                        enabled = canEditFiles,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.settings_launch_args_label)) },
+                        placeholder = { Text(stringResource(R.string.settings_launch_args_placeholder)) },
+                        supportingText = { Text(stringResource(R.string.settings_launch_args_hint)) },
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done,
+                        ),
+                        trailingIcon = if (settings.customLaunchArgs.isNotEmpty() && canEditFiles) {
+                            {
+                                IconButton(onClick = { onSetLaunchArgs("") }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.settings_launch_args_clear),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
                 }
 
                 if (needs32BitWarning && install.bundledInstallerPath.isNotBlank()) {
