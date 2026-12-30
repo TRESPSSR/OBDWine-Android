@@ -271,8 +271,8 @@ class VagWineSessionService : Service() {
 
             if (!installerHostPath.isNullOrBlank()) {
                 val installerFile = File(installerHostPath)
-                val lowerInstaller = installerFile.name.lowercase(Locale.US)
-                val isMsiOrRegInstaller = lowerInstaller.endsWith(".msi") || lowerInstaller.endsWith(".reg")
+                val isMsiOrRegInstaller = installerFile.name.endsWith(".msi", ignoreCase = true) ||
+                    installerFile.name.endsWith(".reg", ignoreCase = true)
                 if (installerFile.isFile && !preservePrimary && !isMsiOrRegInstaller) {
                     if (NsisPackageExtractor.isHelperExecutableName(installerFile.name)) {
                         val appDir = engine.appDir(this, settings).apply { mkdirs() }
