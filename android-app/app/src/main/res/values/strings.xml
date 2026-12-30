@@ -282,8 +282,8 @@
     <string name="ftdi_mode_d2xx_label">D2XX Bridge</string>
     <string name="ftdi_mode_d2xx_desc">Forces FTDI cables through ftd2xx.dll / RT-USB.dll. Use if a VCDS, Vasya, or OP-COM cable has a generic 0403:6001 ID and needs direct USB.</string>
     <string name="settings_jet_mdac_title">Jet 4.0 / MDAC 2.8 Database</string>
-    <string name="settings_jet_mdac_desc">Optional (~12 MB download) for apps using Microsoft Access/Jet databases (e.g. Toyota Techstream).</string>
-    <string name="settings_jet_mdac_installed">Installed (Jet 4.0 SP8 + MDAC 2.8 SP1)</string>
+    <string name="settings_jet_mdac_desc">Optional (~13 MB download) for apps using Microsoft Access/Jet and MSXML 3.0 (e.g. Toyota Techstream).</string>
+    <string name="settings_jet_mdac_installed">Installed (Jet 4.0 SP8 + MDAC 2.8 SP1 + MSXML 3.0)</string>
     <string name="settings_jet_mdac_install">Install Jet 4.0 / MDAC 2.8</string>
     <string name="settings_jet_mdac_remove">Remove Jet 4.0 / MDAC 2.8</string>
     <string name="settings_mvci_title">Open-Source MVCI J2534 Driver</string>

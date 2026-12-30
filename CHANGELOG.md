@@ -4,6 +4,15 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1-beta.2] - 2026-12-31
+
+### Fixed
+- **Bundled MSXML 3.0 SP7 (`msxml3.msi`) in `JetMdacManager`:** Fixes the `c0000005` crash when launching Toyota Techstream (and other COM XML apps) caused by dangling Wine 11.18 `syswow64/msxml3.dll` symlinks (no `libxml2`/`libxslt`). Extracts, verifies (SHA-256), installs `msxml3.dll`/`msxml3a.dll`/`msxml3r.dll`, registers `msxml3.dll` via `regsvr32`, and adds `"msxml3"="native,builtin"` to `DllOverrides`.
+- **Upgraded marker & symlink checks:** Bumped marker to `.vagwine-jet-mdac-v2` (cleaning `.vagwine-jet-mdac-v1` on reinstall/removal) and tightened `isInstalledInPrefix` to reject symlinks so `beta.1` users can re-run the Settings installer to add MSXML 3.0.
+
+### Changed
+- **Version:** Bumped `versionCode = 30` (`0.3.1-beta.2`). Updated Jet/MDAC strings (EN/RU/FR) to ~13 MB and include MSXML 3.0.
+
 ## [0.3.1-beta.1] - 2026-12-30
 
 ### Added

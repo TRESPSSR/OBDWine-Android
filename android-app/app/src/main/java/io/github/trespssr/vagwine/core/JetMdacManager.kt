@@ -11,7 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object JetMdacManager {
-    const val MARKER_FILE = ".vagwine-jet-mdac-v1"
+    const val MARKER_FILE = ".vagwine-jet-mdac-v2"
+    private const val LEGACY_MARKER_FILE = ".vagwine-jet-mdac-v1"
     private const val MIN_FREE_BYTES = 80L * 1024 * 1024
 
     val DLL_OVERRIDES = listOf(
@@ -22,6 +23,7 @@ object JetMdacManager {
         "mtxdm",
         "msdaps",
         "msdart",
+        "msxml3",
     )
 
     data class PackageSpec(
@@ -48,6 +50,14 @@ object JetMdacManager {
         ),
     )
 
+    val MSXML3_SP7 = PackageSpec(
+        fileName = "msxml3.msi",
+        sha256 = "f9c678f8217e9d4f9647e8a1f6d89a7c26a57b9e9e00d39f7487493dd7b4e36c",
+        urls = listOf(
+            "https://github.com/The412Banner/winlator-contents/releases/download/system-libraries-v1/msxml3.msi",
+        ),
+    )
+
     val VC6_REDIST = PackageSpec(
         fileName = "VC6RedistSetup_deu.exe",
         sha256 = "c2eb91d9c4448d50e46a32fecbcc3b418706d002beab9b5f4981de552098cee7",
@@ -61,6 +71,7 @@ object JetMdacManager {
         "msjet40.dll",
         "oledb32.dll",
         "msado15.dll",
+        "msxml3.dll",
     )
 
     private val EXTRA_REGSVR_SYSWOW64_DLLS = listOf(
@@ -98,7 +109,10 @@ object JetMdacManager {
     fun isInstalledInPrefix(prefixDir: File): Boolean {
         if (!File(prefixDir, MARKER_FILE).isFile) return false
         val syswow64 = File(prefixDir, "drive_c/windows/syswow64")
-        return CORE_VERIFY_DLLS.all { File(syswow64, it).isFile }
+        return CORE_VERIFY_DLLS.all { name ->
+            val dll = File(syswow64, name)
+            dll.isFile && !Files.isSymbolicLink(dll.toPath())
+        }
     }
 
     fun isInstalled(context: Context, settings: AppSettings): Boolean =
@@ -135,6 +149,16 @@ object JetMdacManager {
         } else {
             sourceName.lowercase(Locale.US)
         }
+
+    internal fun mapMsxml3TargetName(sourceName: String): String? {
+        val lower = sourceName.lowercase(Locale.US)
+        return when {
+            lower == "msxml3.dll" || lower.startsWith("msxml3.dll.") -> "msxml3.dll"
+            lower == "msxml3a.dll" || lower.startsWith("msxml3a.dll.") -> "msxml3a.dll"
+            lower == "msxml3r.dll" || lower.startsWith("msxml3r.dll.") -> "msxml3r.dll"
+            else -> null
+        }
+    }
 
     internal fun resolveRecordedFilesForRemoval(prefixDir: File, recordedLines: List<String>): List<File> {
         val prefixCanon = runCatching { prefixDir.canonicalPath }.getOrNull() ?: return emptyList()
@@ -302,6 +326,8 @@ object JetMdacManager {
             downloadedFiles += mdacExe
             val jetExe = downloadVerified(JET40_SP8, dlCache, onProgress, onLog)
             downloadedFiles += jetExe
+            val msxmlMsi = downloadVerified(MSXML3_SP7, dlCache, onProgress, onLog)
+            downloadedFiles += msxmlMsi
             val needMfc42 = !File(syswow64Dir, "mfc42.dll").isFile
             val vc6Exe = if (needMfc42) {
                 downloadVerified(VC6_REDIST, dlCache, onProgress, onLog).also { downloadedFiles += it }
@@ -347,6 +373,22 @@ object JetMdacManager {
                 error("Failed extracting jetsetup.cab")
             }
 
+            onProgress("Extracting MSXML 3.0 SP7...")
+            val msxmlStage = File(workDir, "msxml3")
+            if (!run7zzExtract(sevenZipBin, msxmlMsi, msxmlStage, onLog)) {
+                error("Failed extracting msxml3.msi")
+            }
+            var msxmlSearchDir = msxmlStage
+            if (msxmlStage.walkTopDown().none { it.isFile && mapMsxml3TargetName(it.name) != null }) {
+                val innerCab = msxmlStage.walkTopDown().firstOrNull {
+                    it.isFile && it.name.endsWith(".cab", ignoreCase = true)
+                } ?: error("msxml3.dll not found inside msxml3.msi")
+                msxmlSearchDir = File(workDir, "msxml3cab")
+                if (!run7zzExtract(sevenZipBin, innerCab, msxmlSearchDir, onLog)) {
+                    error("Failed extracting ${innerCab.name}")
+                }
+            }
+
             val vc6CabDir = if (vc6Exe != null) {
                 onProgress("Extracting MFC42 (VC6)...")
                 val vc6Stage = File(workDir, "vc6")
@@ -377,6 +419,19 @@ object JetMdacManager {
             val daoSrc = findFileRecursiveCaseInsensitive(jetCabDir, "dao360.dll")
             if (daoSrc != null) {
                 recordAndCopy(daoSrc, File(daoDir, "dao360.dll"), prefixDir, recorded)
+            }
+
+            val msxmlFiles = msxmlSearchDir.walkTopDown()
+                .filter { it.isFile && mapMsxml3TargetName(it.name) != null }
+                .sortedBy { it.name.lowercase(Locale.US) }
+                .toList()
+            for (src in msxmlFiles) {
+                val targetName = mapMsxml3TargetName(src.name) ?: continue
+                recordAndCopy(src, File(syswow64Dir, targetName), prefixDir, recorded)
+            }
+            val msxml3Dst = File(syswow64Dir, "msxml3.dll")
+            if (!msxml3Dst.isFile || Files.isSymbolicLink(msxml3Dst.toPath())) {
+                error("msxml3.dll missing after MSXML 3.0 SP7 extraction")
             }
 
             if (vc6CabDir != null) {
@@ -416,6 +471,7 @@ object JetMdacManager {
                 } else {
                     "C:\\windows\\syswow64\\msado15.dll"
                 },
+                "msxml3.dll" to "C:\\windows\\syswow64\\msxml3.dll",
             )
             for ((label, winPath) in coreTargets) {
                 val rc = BionicArm64ecEngine.runWineCommand(
@@ -462,8 +518,9 @@ object JetMdacManager {
 
             BionicArm64ecEngine.waitWineserver(context, settings, 15_000L, onLog)
             File(prefixDir, MARKER_FILE).writeText(recorded.joinToString("\n") + "\n", Charsets.UTF_8)
+            File(prefixDir, LEGACY_MARKER_FILE).delete()
             downloadedFiles.forEach { it.delete() }
-            onLog("[jet] Jet 4.0 SP8 + MDAC 2.8 SP1 ready")
+            onLog("[jet] Jet 4.0 SP8 + MDAC 2.8 SP1 + MSXML 3.0 SP7 ready")
             true
         } catch (t: Throwable) {
             onLog("[jet] Install failed: ${t.message}")
@@ -484,18 +541,27 @@ object JetMdacManager {
         try {
             val prefixDir = BionicRuntimeBootstrapper.winePrefixDir(context, settings)
             val marker = File(prefixDir, MARKER_FILE)
+            val legacyMarker = File(prefixDir, LEGACY_MARKER_FILE)
             BionicArm64ecEngine.stopAllProcesses(context, settings)
 
+            val recordedLines = linkedSetOf<String>()
             if (marker.isFile) {
-                val files = resolveRecordedFilesForRemoval(prefixDir, marker.readLines(Charsets.UTF_8))
+                recordedLines += marker.readLines(Charsets.UTF_8)
+            }
+            if (legacyMarker.isFile) {
+                recordedLines += legacyMarker.readLines(Charsets.UTF_8)
+            }
+            if (recordedLines.isNotEmpty()) {
+                val files = resolveRecordedFilesForRemoval(prefixDir, recordedLines.toList())
                 for (f in files) {
                     if (Files.isSymbolicLink(f.toPath()) || f.exists()) {
                         f.delete()
                     }
                 }
                 onLog("[jet] Removed ${files.size} installed DLL files")
-                marker.delete()
             }
+            marker.delete()
+            legacyMarker.delete()
 
             if (BionicRuntimeBootstrapper.isRuntimeReady(context, settings)) {
                 workDir.mkdirs()
