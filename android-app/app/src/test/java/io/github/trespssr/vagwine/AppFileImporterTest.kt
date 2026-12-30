@@ -290,9 +290,8 @@ class AppFileImporterTest {
 
     @Test
     fun installerPickersAcceptZipAnd7zArchives() {
-        val expected = setOf("exe", "msi", "zip", "7z")
-        assertEquals(expected, LocalPickerKind.INSTALLER_EXE.extensions)
-        assertEquals(expected, LocalPickerKind.EXTRA_INSTALLER.extensions)
+        assertEquals(setOf("exe", "msi", "zip", "7z"), LocalPickerKind.INSTALLER_EXE.extensions)
+        assertEquals(setOf("exe", "msi", "reg", "zip", "7z"), LocalPickerKind.EXTRA_INSTALLER.extensions)
     }
 
     private fun writeZip(target: File, charset: Charset, entries: List<Pair<String, String>>) {
