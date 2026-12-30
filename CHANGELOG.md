@@ -4,6 +4,16 @@ All notable changes to **OBDWine** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1-beta.1] - 2026-12-30
+
+### Added
+- **Custom launch arguments & `.reg` import:** Added optional command-line launch arguments in Settings (e.g. `/395070/VM:1`), silent `.reg` registry import via Extra Installer, and automatic FTDI D2XX bridging inside J2534 `PassThruSupport` directories.
+- **On-demand Jet 4.0 SP8 / MDAC 2.8 SP1 runtime:** Added `JetMdacManager` installer/uninstaller in Settings (~12 MB, SHA-256 verified, symlink-safe copying, optional VC6 `mfc42.dll`/`mfc42u.dll` when missing), enabled `err+oledb` in the Normal diagnostic preset, and added the `JET_OLEDB_MISSING` banner for apps using Microsoft Access/Jet databases (e.g. Toyota Techstream).
+- **Built-in open-source Mini-VCI (`XHorse - MVCI`) J2534 driver:** Vendored and hardened MIT-licensed `falcon35180/MVCI-J2534` (`mvci32.dll`, no WinLicense, all 14 J2534 v04.04 exports, smart COM1/D2XX selection), added a 1-tap Settings installer/uninstaller (`MvciDriverInstaller`), and added automatic launch-time replacement of WinLicense-packed `MVCI32.dll` files inside J2534 directories.
+
+### Changed
+- **Version:** Bumped `versionCode = 29` (`0.3.1-beta.1`).
+
 ## [0.3.0] - 2026-12-29
 
 Summary of changes from `v0.2.1` to `v0.3.0` (see `0.3.0-beta.1`–`beta.9` below for detailed per-beta history).
