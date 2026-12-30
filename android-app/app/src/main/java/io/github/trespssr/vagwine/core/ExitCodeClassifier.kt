@@ -44,6 +44,7 @@ object ExitCodeClassifier {
         userStopped: Boolean = false,
         primaryExeRequiresDotNet: Boolean = false,
         hasWineMono: Boolean = true,
+        hasJetMdac: Boolean = true,
     ): List<DiagnosticBanner> {
         if (exitCode == 0 || userStopped) return emptyList()
 
@@ -185,6 +186,26 @@ object ExitCodeClassifier {
                     )
                 }
             }
+        }
+
+        val jetOleDbMissing = !hasJetMdac &&
+            sessionJoined.contains("Microsoft.JET.OLEDB", ignoreCase = true) &&
+            sessionJoined.contains("not registered", ignoreCase = true)
+        if (jetOleDbMissing) {
+            banners += DiagnosticBanner(
+                code = "JET_OLEDB_MISSING",
+                title = str(
+                    context,
+                    R.string.banner_jet_mdac_missing_title,
+                    "Database runtime (Jet 4.0 / MDAC 2.8) required",
+                ),
+                detail = str(
+                    context,
+                    R.string.banner_jet_mdac_missing_detail,
+                    "This app requires Microsoft Jet 4.0 / MDAC 2.8 (e.g. Toyota Techstream). Open Settings, install Jet 4.0 / MDAC 2.8, then launch again.",
+                ),
+                severity = BannerSeverity.ERROR,
+            )
         }
 
         val hasTeardownMarker = joined.contains("Session stopped", ignoreCase = true) ||

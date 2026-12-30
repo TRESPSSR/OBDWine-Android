@@ -23,6 +23,7 @@ import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
 import io.github.trespssr.vagwine.core.CableCatalog
 import io.github.trespssr.vagwine.core.CableDetector
 import io.github.trespssr.vagwine.core.ExitCodeClassifier
+import io.github.trespssr.vagwine.core.JetMdacManager
 import io.github.trespssr.vagwine.core.LogRepository
 import io.github.trespssr.vagwine.core.NsisExtractOutcome
 import io.github.trespssr.vagwine.core.NsisPackageExtractor
@@ -555,6 +556,7 @@ class VagWineSessionService : Service() {
                 val launchedExeRequiresDotNet =
                     launchedExeForClassify?.let { PeHeaderParser.parseEntryPage(it)?.isDotNet } == true
                 val hasWineMono = WineMonoManager.isInstalled(this@VagWineSessionService)
+                val hasJetMdac = JetMdacManager.isInstalled(this@VagWineSessionService, settings)
                 val banners = ExitCodeClassifier.classify(
                     exitCode = rc,
                     recentLogLines = snapshotSessionLogs(),
@@ -562,6 +564,7 @@ class VagWineSessionService : Service() {
                     userStopped = userRequestedStop.get(),
                     primaryExeRequiresDotNet = launchedExeRequiresDotNet,
                     hasWineMono = hasWineMono,
+                    hasJetMdac = hasJetMdac,
                 )
                 _sessionState.update {
                     it.copy(
@@ -586,6 +589,7 @@ class VagWineSessionService : Service() {
                 val launchedExeRequiresDotNet =
                     launchedExeForClassify?.let { PeHeaderParser.parseEntryPage(it)?.isDotNet } == true
                 val hasWineMono = WineMonoManager.isInstalled(this@VagWineSessionService)
+                val hasJetMdac = JetMdacManager.isInstalled(this@VagWineSessionService, settings)
                 val banners = ExitCodeClassifier.classify(
                     exitCode = rc,
                     recentLogLines = snapshotSessionLogs(),
@@ -593,6 +597,7 @@ class VagWineSessionService : Service() {
                     userStopped = userRequestedStop.get(),
                     primaryExeRequiresDotNet = launchedExeRequiresDotNet,
                     hasWineMono = hasWineMono,
+                    hasJetMdac = hasJetMdac,
                 )
                 _sessionState.update {
                     it.copy(

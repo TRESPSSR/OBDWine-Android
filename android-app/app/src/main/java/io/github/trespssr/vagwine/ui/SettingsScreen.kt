@@ -94,6 +94,10 @@ fun SettingsScreen(
     onResetAppFiles: () -> Unit,
     onInstallWineMono: () -> Unit,
     onRemoveWineMono: () -> Unit,
+    onInstallJetMdac: () -> Unit,
+    onRemoveJetMdac: () -> Unit,
+    onInstallOpenMvciDriver: () -> Unit,
+    onRemoveOpenMvciDriver: () -> Unit,
     onSelectDiagnosticPreset: (DiagnosticPreset) -> Unit,
     onSelectFtdiBridgeMode: (FtdiBridgeMode) -> Unit,
     onToggleBuiltInFilePicker: (Boolean) -> Unit,
@@ -579,6 +583,56 @@ fun SettingsScreen(
                     Text(
                         text = stringResource(
                             if (install.hasWineMono) R.string.settings_mono_remove else R.string.settings_mono_install,
+                        ),
+                    )
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = stringResource(R.string.settings_jet_mdac_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(
+                        if (install.hasJetMdac) R.string.settings_jet_mdac_installed else R.string.settings_jet_mdac_desc,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = if (install.hasJetMdac) onRemoveJetMdac else onInstallJetMdac,
+                    enabled = !session.isBusy && !bootstrapping && !isOperationBusy && (install.hasJetMdac || runtimeReady),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (install.hasJetMdac) R.string.settings_jet_mdac_remove else R.string.settings_jet_mdac_install,
+                        ),
+                    )
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = stringResource(R.string.settings_mvci_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(
+                        if (install.hasOpenMvciDriver) R.string.settings_mvci_installed else R.string.settings_mvci_desc,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = if (install.hasOpenMvciDriver) onRemoveOpenMvciDriver else onInstallOpenMvciDriver,
+                    enabled = !session.isBusy && !bootstrapping && !isOperationBusy && (install.hasOpenMvciDriver || runtimeReady),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (install.hasOpenMvciDriver) R.string.settings_mvci_remove else R.string.settings_mvci_install,
                         ),
                     )
                 }

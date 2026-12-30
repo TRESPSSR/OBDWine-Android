@@ -211,6 +211,8 @@ object BionicRuntimeBootstrapper {
             primaryExePath = (primaryExeFile ?: backupExeFile)?.absolutePath ?: "",
             installedExePaths = discoveredApps,
             hasWineMono = WineMonoManager.isInstalled(context),
+            hasJetMdac = JetMdacManager.isInstalledInPrefix(prefixDir),
+            hasOpenMvciDriver = MvciDriverInstaller.isInstalledInPrefix(prefixDir),
         )
     }
 
@@ -219,11 +221,13 @@ object BionicRuntimeBootstrapper {
         val stampFile = File(shimsBase, ".vagwine-shims-ver")
         val expectedStamp = WineRuntimeUtils.currentApkAssetStamp(context)
         val rt32 = File(shimsBase, "win32/rt-usb.dll")
+        val mvci32 = File(shimsBase, "win32/mvci32.dll")
         val rt64 = File(shimsBase, "win64/rtus64.dll")
         val alreadyFresh = expectedStamp != null &&
             stampFile.isFile &&
             runCatching { stampFile.readText(Charsets.UTF_8).trim() == expectedStamp }.getOrDefault(false) &&
             rt32.isFile &&
+            mvci32.isFile &&
             rt64.isFile
         if (alreadyFresh) return
         WineRuntimeUtils.extractShimsToDir(context, shimsBase)

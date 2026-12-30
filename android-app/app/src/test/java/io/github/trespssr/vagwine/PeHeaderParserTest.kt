@@ -163,6 +163,38 @@ class PeHeaderParserTest {
         assertNull(PeHeaderParser.inspectFtdiD2xxDll(ByteArray(512)))
     }
 
+    @Test
+    fun detectsWinLicenseThemidaAndOreansSectionMarkers() {
+        assertTrue(PeHeaderParser.hasWinLicensePacker(buildSyntheticPeWithSections(listOf(".text", ".winlice"))))
+        assertTrue(PeHeaderParser.hasWinLicensePacker(buildSyntheticPeWithSections(listOf(".text", ".Themida"))))
+        assertTrue(PeHeaderParser.hasWinLicensePacker(buildSyntheticPeWithSections(listOf(".text", ".oreans"))))
+        assertFalse(PeHeaderParser.hasWinLicensePacker(buildSyntheticPeWithSections(listOf(".text", ".rdata", ".data", ".reloc"))))
+        assertFalse(PeHeaderParser.hasWinLicensePacker(ByteArray(32)))
+    }
+
+    private fun buildSyntheticPeWithSections(sectionNames: List<String>): ByteArray {
+        val buf = ByteArray(1024)
+        val peOff = 0x80
+        val sizeOfOpt = 224
+        val optOff = peOff + 24
+        val secOff = optOff + sizeOfOpt
+        buf[0] = 0x4D
+        buf[1] = 0x5A
+        writeU32(buf, 60, peOff.toLong())
+        buf[peOff] = 'P'.code.toByte()
+        buf[peOff + 1] = 'E'.code.toByte()
+        writeU16(buf, peOff + 4, 0x014C)
+        writeU16(buf, peOff + 6, sectionNames.size)
+        writeU16(buf, peOff + 20, sizeOfOpt)
+        writeU16(buf, peOff + 22, 0x2002)
+        writeU16(buf, optOff, 0x10B)
+        for ((idx, rawName) in sectionNames.withIndex()) {
+            val bytes = rawName.toByteArray(Charsets.US_ASCII)
+            bytes.copyInto(buf, secOff + idx * 40, endIndex = minOf(8, bytes.size))
+        }
+        return buf
+    }
+
     private fun buildSyntheticPeDllWithExports(
         magic: Int,
         exports: List<String>,

@@ -42,6 +42,8 @@ data class AppInstallSummary(
     val primaryExePath: String = "",
     val installedExePaths: List<String> = emptyList(),
     val hasWineMono: Boolean = false,
+    val hasJetMdac: Boolean = false,
+    val hasOpenMvciDriver: Boolean = false,
 ) {
     val hasAnyExecutable: Boolean
         get() = hasPrimaryExe || hasBackupExe || hasSerialHelper || hasHidHelper

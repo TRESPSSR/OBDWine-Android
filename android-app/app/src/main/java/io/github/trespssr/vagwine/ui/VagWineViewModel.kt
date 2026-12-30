@@ -17,7 +17,9 @@ import io.github.trespssr.vagwine.core.AppFilesBrowser
 import io.github.trespssr.vagwine.core.AppUpdateChecker
 import io.github.trespssr.vagwine.core.BionicRuntimeBootstrapper
 import io.github.trespssr.vagwine.core.CableDetector
+import io.github.trespssr.vagwine.core.JetMdacManager
 import io.github.trespssr.vagwine.core.LogRepository
+import io.github.trespssr.vagwine.core.MvciDriverInstaller
 import io.github.trespssr.vagwine.core.QuickFolder
 import io.github.trespssr.vagwine.core.RuntimeEngineRegistry
 import io.github.trespssr.vagwine.core.SettingsStore
@@ -525,6 +527,114 @@ class VagWineViewModel(application: Application) : AndroidViewModel(application)
                     _uiNotices.tryEmit("Wine Mono removed")
                 } else {
                     VagWineSessionService.updateStatusError("Wine Mono removal failed — check Logs")
+                }
+            } finally {
+                releaseBusy()
+                VagWineSessionService.updateBootstrapProgress(null)
+                refreshStatusNowTracked(includeStorageScan = true)
+            }
+        }
+    }
+
+    fun installJetMdac() {
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Preparing Jet 4.0 / MDAC 2.8...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                val ok = JetMdacManager.install(
+                    context = appContext,
+                    settings = s,
+                    onProgress = { VagWineSessionService.updateBootstrapProgress(it) },
+                    onLog = { LogRepository.append("jet", it) },
+                )
+                if (ok) {
+                    VagWineSessionService.clearErrorIfIdle()
+                    _uiNotices.tryEmit("Jet 4.0 / MDAC 2.8 installed")
+                } else {
+                    VagWineSessionService.updateStatusError("Jet 4.0 / MDAC 2.8 install failed — check Logs")
+                }
+            } catch (err: Throwable) {
+                LogRepository.append("jet", "Install error: ${err.message}")
+                VagWineSessionService.updateStatusError("Jet 4.0 / MDAC 2.8 install failed — check Logs")
+            } finally {
+                releaseBusy()
+                VagWineSessionService.updateBootstrapProgress(null)
+                refreshStatusNowTracked(includeStorageScan = true)
+            }
+        }
+    }
+
+    fun removeJetMdac() {
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Removing Jet 4.0 / MDAC 2.8...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                val ok = JetMdacManager.remove(
+                    context = appContext,
+                    settings = s,
+                    onLog = { LogRepository.append("jet", it) },
+                )
+                if (ok) {
+                    VagWineSessionService.clearErrorIfIdle()
+                    _uiNotices.tryEmit("Jet 4.0 / MDAC 2.8 removed")
+                } else {
+                    VagWineSessionService.updateStatusError("Jet 4.0 / MDAC 2.8 removal failed — check Logs")
+                }
+            } finally {
+                releaseBusy()
+                VagWineSessionService.updateBootstrapProgress(null)
+                refreshStatusNowTracked(includeStorageScan = true)
+            }
+        }
+    }
+
+    fun installOpenMvciDriver() {
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Installing MVCI J2534 driver...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                val ok = MvciDriverInstaller.install(
+                    context = appContext,
+                    settings = s,
+                    onProgress = { VagWineSessionService.updateBootstrapProgress(it) },
+                    onLog = { LogRepository.append("j2534", it) },
+                )
+                if (ok) {
+                    VagWineSessionService.clearErrorIfIdle()
+                    _uiNotices.tryEmit("Open-source MVCI J2534 driver installed")
+                } else {
+                    VagWineSessionService.updateStatusError("MVCI driver install failed — check Logs")
+                }
+            } catch (err: Throwable) {
+                LogRepository.append("j2534", "Install error: ${err.message}")
+                VagWineSessionService.updateStatusError("MVCI driver install failed — check Logs")
+            } finally {
+                releaseBusy()
+                VagWineSessionService.updateBootstrapProgress(null)
+                refreshStatusNowTracked(includeStorageScan = true)
+            }
+        }
+    }
+
+    fun removeOpenMvciDriver() {
+        if (!tryAcquireBusy()) return
+        VagWineSessionService.updateBootstrapProgress("Removing MVCI J2534 driver...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val s = _settings.value
+            try {
+                val ok = MvciDriverInstaller.remove(
+                    context = appContext,
+                    settings = s,
+                    onLog = { LogRepository.append("j2534", it) },
+                )
+                if (ok) {
+                    VagWineSessionService.clearErrorIfIdle()
+                    _uiNotices.tryEmit("MVCI J2534 driver removed")
+                } else {
+                    VagWineSessionService.updateStatusError("MVCI driver removal failed — check Logs")
                 }
             } finally {
                 releaseBusy()

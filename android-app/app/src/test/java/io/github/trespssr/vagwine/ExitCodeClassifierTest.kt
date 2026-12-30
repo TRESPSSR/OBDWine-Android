@@ -272,4 +272,25 @@ class ExitCodeClassifierTest {
         )
         assertEquals(BannerSeverity.ERROR, rc126.single { it.code == "W_XOR_X_126" }.severity)
     }
+
+    @Test
+    fun classifiesMissingJetOleDbOnExit1WhenNotInstalled() {
+        val logLines = listOf(
+            "0024:err:oledb:get_data_source provider L\"Microsoft.JET.OLEDB.4.0\" not registered",
+        )
+        val missing = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = logLines,
+            hasJetMdac = false,
+        )
+        val banner = missing.single { it.code == "JET_OLEDB_MISSING" }
+        assertEquals(BannerSeverity.ERROR, banner.severity)
+
+        val installed = ExitCodeClassifier.classify(
+            exitCode = 1,
+            recentLogLines = logLines,
+            hasJetMdac = true,
+        )
+        assertTrue(installed.none { it.code == "JET_OLEDB_MISSING" })
+    }
 }

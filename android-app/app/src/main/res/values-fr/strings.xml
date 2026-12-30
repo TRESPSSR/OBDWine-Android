@@ -281,4 +281,16 @@
     <string name="ftdi_mode_com_desc">Force les câbles FTDI sur COM1 (latence 1 ms). Utile pour KKL 409.1, Chevrolet Explorer, FORScan, INPA ou tout logiciel demandant un port COM.</string>
     <string name="ftdi_mode_d2xx_label">Pont D2XX</string>
     <string name="ftdi_mode_d2xx_desc">Force les câbles FTDI via ftd2xx.dll / RT-USB.dll. Utile si un câble VCDS, Vasya ou OP-COM utilise un ID générique 0403:6001.</string>
+    <string name="settings_jet_mdac_title">Base de données Jet 4.0 / MDAC 2.8</string>
+    <string name="settings_jet_mdac_desc">Optionnel (~12 Mo) pour les logiciels utilisant Microsoft Access/Jet (ex. Toyota Techstream).</string>
+    <string name="settings_jet_mdac_installed">Installé (Jet 4.0 SP8 + MDAC 2.8 SP1)</string>
+    <string name="settings_jet_mdac_install">Installer Jet 4.0 / MDAC 2.8</string>
+    <string name="settings_jet_mdac_remove">Supprimer Jet 4.0 / MDAC 2.8</string>
+    <string name="settings_mvci_title">Pilote MVCI J2534 open source</string>
+    <string name="settings_mvci_desc">Installe le pilote intégré open source Mini-VCI (XHorse - MVCI) J2534 sans WinLicense.</string>
+    <string name="settings_mvci_installed">Installé (pilote open source XHorse - MVCI)</string>
+    <string name="settings_mvci_install">Installer le pilote MVCI J2534</string>
+    <string name="settings_mvci_remove">Supprimer le pilote MVCI J2534</string>
+    <string name="banner_jet_mdac_missing_title">Composant Jet 4.0 / MDAC 2.8 requis</string>
+    <string name="banner_jet_mdac_missing_detail">Ce logiciel nécessite Microsoft Jet 4.0 / MDAC 2.8 (ex. Toyota Techstream). Ouvrez Paramètres, installez Jet 4.0 / MDAC 2.8 puis relancez.</string>
 </resources>

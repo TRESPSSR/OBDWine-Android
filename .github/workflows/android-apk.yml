@@ -129,6 +129,7 @@ jobs:
           with zipfile.ZipFile(apk_path, "r") as zf, open(apk_path, "rb") as raw:
               required_assets = [
                   "assets/shims/win32/rt-usb.dll",
+                  "assets/shims/win32/mvci32.dll",
                   "assets/shims/win64/rtus64.dll",
                   "assets/xkb/rules/evdev",
                   "lib/arm64-v8a/libXlorie.so",
@@ -230,6 +231,7 @@ jobs:
           ]
           required_assets = [
               "assets/shims/win32/rt-usb.dll",
+              "assets/shims/win32/mvci32.dll",
               "assets/shims/win64/rtus64.dll",
               "assets/xkb/rules/evdev",
               "lib/arm64-v8a/libXlorie.so",

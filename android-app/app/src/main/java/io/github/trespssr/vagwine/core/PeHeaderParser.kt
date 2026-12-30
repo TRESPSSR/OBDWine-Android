@@ -45,6 +45,39 @@ object PeHeaderParser {
         "FT_Write",
         "FT_ListDevices",
     )
+    private val WINLICENSE_SECTION_MARKERS = listOf("winlic", "themida", "oreans")
+
+    fun hasWinLicensePacker(file: File): Boolean {
+        if (!file.isFile) return false
+        val head = ByteArray(4096)
+        val n = runCatching { file.inputStream().use { it.read(head) } }.getOrDefault(0)
+        if (n < 64) return false
+        return hasWinLicensePacker(head.copyOf(n))
+    }
+
+    internal fun hasWinLicensePacker(headerBytes: ByteArray): Boolean {
+        if (headerBytes.size < 64 || readU16(headerBytes, 0) != DOS_MAGIC) return false
+        val peOffLong = readU32(headerBytes, 60)
+        if (peOffLong !in 64L..(headerBytes.size.toLong() - 24L)) return false
+        val peOff = peOffLong.toInt()
+        if (readU32(headerBytes, peOff) != PE_SIGNATURE) return false
+        val numberOfSections = readU16(headerBytes, peOff + 6)
+        if (numberOfSections !in 1..96) return false
+        val sizeOfOptionalHeader = readU16(headerBytes, peOff + 20)
+        val secTableOff = peOff + 24 + sizeOfOptionalHeader
+        for (i in 0 until numberOfSections) {
+            val off = secTableOff + i * 40
+            if (off < 0 || off + 8 > headerBytes.size) break
+            var end = off
+            while (end < off + 8 && headerBytes[end] != 0.toByte()) {
+                end++
+            }
+            if (end == off) continue
+            val name = String(headerBytes, off, end - off, Charsets.ISO_8859_1).lowercase(Locale.US)
+            if (WINLICENSE_SECTION_MARKERS.any { name.contains(it) }) return true
+        }
+        return false
+    }
 
     private fun isFtdiExportName(name: String): Boolean =
         name.startsWith("FT_") || name.startsWith("_FT_")

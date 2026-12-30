@@ -536,6 +536,7 @@ object BionicArm64ecEngine : RuntimeEngine {
             val wineArgs = buildTargetWineArgs(targetExe.name, settings.geometryPreset, launchArgs)
             val hasFtdiBroker = !isInstallerRun && ftdiBrokerPort != null && ftdiBrokerPort > 0
             val rt32Shim = File(wineDir, "vagwine-shims/win32/rt-usb.dll")
+            val mvci32Shim = File(wineDir, "vagwine-shims/win32/mvci32.dll")
             val rt64Shim = File(wineDir, "vagwine-shims/win64/rtus64.dll")
 
             if (hasFtdiBroker && dllDir.isDirectory) {
@@ -645,10 +646,10 @@ object BionicArm64ecEngine : RuntimeEngine {
                     onLog,
                 )
             }
+            val stagedCanons = stagedDllDirs.mapNotNullTo(HashSet()) {
+                runCatching { it.canonicalPath }.getOrNull()
+            }
             if (hasFtdiBroker && passThruDirs.isNotEmpty()) {
-                val stagedCanons = stagedDllDirs.mapNotNullTo(HashSet()) {
-                    runCatching { it.canonicalPath }.getOrNull()
-                }
                 for (ptDir in passThruDirs) {
                     val ptCanon = runCatching { ptDir.canonicalPath }.getOrNull() ?: continue
                     if (ptCanon in stagedCanons) continue
@@ -682,6 +683,29 @@ object BionicArm64ecEngine : RuntimeEngine {
                         swappedDllBackups,
                         ftdiOwnerToken,
                         onLog,
+                    )
+                }
+            }
+            if (!isInstallerRun && passThruDirs.isNotEmpty() && mvci32Shim.isFile) {
+                for (ptDir in passThruDirs) {
+                    val existingMvci = WineRuntimeUtils.findCaseInsensitive(ptDir, "mvci32.dll") ?: continue
+                    if (PeHeaderParser.isPe64Bit(existingMvci) == true) continue
+                    if (!PeHeaderParser.hasWinLicensePacker(existingMvci)) continue
+                    val ptCanon = runCatching { ptDir.canonicalPath }.getOrNull()
+                    if (ptCanon != null && stagedCanons.add(ptCanon)) {
+                        stagedDllDirs += ptDir
+                    }
+                    onLog(
+                        "[j2534] Replacing WinLicense-packed ${existingMvci.name} in ${ptDir.name} with open-source mvci32.dll shim",
+                    )
+                    WineRuntimeUtils.stageFtdiDllOverride(
+                        ptDir,
+                        mvci32Shim,
+                        existingMvci.name,
+                        swappedDllBackups,
+                        onLog,
+                        ownerToken = ftdiOwnerToken,
+                        sync = false,
                     )
                 }
             }
